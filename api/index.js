@@ -1,3 +1,4 @@
+const express = require('express');
 const { createApp } = require('../src/app');
 
 let appPromise = null;
@@ -12,7 +13,14 @@ function getApp() {
   return appPromise;
 }
 
-module.exports = async function handler(req, res) {
-  const { app } = await getApp();
-  return app(req, res);
-};
+const handler = express();
+handler.use(async (req, res, next) => {
+  try {
+    const { app } = await getApp();
+    return app(req, res, next);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = handler;

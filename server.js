@@ -1,8 +1,32 @@
 const os = require('node:os');
+const express = require('express');
 const { createApp } = require('./src/app');
 
 const PORT = Number.parseInt(process.env.PORT || '3000', 10);
 const HOST = process.env.HOST || '0.0.0.0';
+
+let appPromise = null;
+
+function getReadyApp() {
+  if (!appPromise) {
+    appPromise = createApp().catch((err) => {
+      appPromise = null;
+      throw err;
+    });
+  }
+  return appPromise;
+}
+
+// Synchronous Express wrapper exported for Vercel serverless / Express runtime
+const vercelApp = express();
+vercelApp.use(async (req, res, next) => {
+  try {
+    const { app } = await getReadyApp();
+    return app(req, res, next);
+  } catch (err) {
+    return next(err);
+  }
+});
 
 function getLanAddresses() {
   const nets = os.networkInterfaces();
@@ -17,8 +41,8 @@ function getLanAddresses() {
   return addresses;
 }
 
-async function main() {
-  const { app, db } = await createApp();
+async function startLocalServer() {
+  const { app, db } = await getReadyApp();
 
   const server = app.listen(PORT, HOST, () => {
     console.log('');
@@ -50,7 +74,11 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((err) => {
-  console.error('Failed to start Rabbit server:', err);
-  process.exit(1);
-});
+if (require.main === module && process.env.VERCEL !== '1') {
+  startLocalServer().catch((err) => {
+    console.error('Failed to start Rabbit server:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = vercelApp;
