@@ -1,0 +1,23 @@
+{
+  "name": "rabbit-reading-journal",
+  "version": "1.0.0",
+  "description": "Rabbit (Reading Habit Activity) - Reading journal web app for Labschool Cibubur Friday Book Club",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/api.test.js"
+  },
+  "keywords": [
+    "reading-journal",
+    "library",
+    "book-club",
+    "labschool-cibubur"
+  ],
+  "author": "Labschool Cibubur Library",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^5.2.1",
+    "pg": "^8.23.1"
+  }
+}

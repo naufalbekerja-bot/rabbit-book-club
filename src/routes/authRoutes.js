@@ -1,0 +1,175 @@
+const express = require('express');
+const {
+  hashPassword,
+  verifyPassword,
+  createSessionToken,
+  setSessionCookie,
+  clearSessionCookie,
+} = require('../auth');
+const { AVATAR_COLORS, getSetting } = require('../db');
+
+function createAuthRoutes(db, sessionSecret, authMiddleware) {
+  const router = express.Router();
+
+  router.get('/club-info', async (_req, res) => {
+    const [school_name, club_name] = await Promise.all([
+      getSetting(db, 'school_name', 'Labschool Cibubur'),
+      getSetting(db, 'club_name', 'Friday Book Club'),
+    ]);
+    res.json({
+      app_name: 'Rabbit',
+      app_subtitle: 'Reading Habit Activity',
+      school_name,
+      club_name,
+    });
+  });
+
+  router.get('/me', (req, res) => {
+    if (!req.user) {
+      return res.json({ user: null });
+    }
+    return res.json({ user: req.user });
+  });
+
+  router.post('/register', async (req, res) => {
+    const {
+      full_name = '',
+      username = '',
+      email = '',
+      grade_class = '',
+      password = '',
+      club_code = '',
+    } = req.body || {};
+
+    const cleanName = String(full_name).trim();
+    const cleanUsername = String(username).trim().toLowerCase();
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanClass = String(grade_class).trim();
+    const cleanCode = String(club_code).trim();
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      return res.status(400).json({ error: 'Please enter your full name (2–80 characters).' });
+    }
+    if (!/^[a-z0-9._-]{3,30}$/.test(cleanUsername)) {
+      return res.status(400).json({
+        error: 'Username must be 3–30 characters using letters, numbers, dots, underscores, or hyphens.',
+      });
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+    }
+    if (!cleanClass || cleanClass.length > 24) {
+      return res.status(400).json({ error: 'Please enter your grade/class (e.g. 8A or 10 IPA 1).' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    const activeClubCode = await getSetting(db, 'club_code', 'FRIDAYBOOK2026');
+    if (cleanCode.toUpperCase() !== activeClubCode.toUpperCase()) {
+      return res.status(403).json({
+        error: 'Invalid Friday Book Club join code. Ask your librarian for the current code.',
+      });
+    }
+
+    const existingUsername = await db.get(
+      'SELECT id FROM users WHERE LOWER(username) = ?',
+      cleanUsername
+    );
+    if (existingUsername) {
+      return res.status(409).json({ error: 'That username is already taken. Try another one.' });
+    }
+
+    if (cleanEmail) {
+      const existingEmail = await db.get(
+        'SELECT id FROM users WHERE LOWER(email) = ?',
+        cleanEmail
+      );
+      if (existingEmail) {
+        return res.status(409).json({ error: 'An account with that email already exists.' });
+      }
+    }
+
+    const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+    const result = await db.run(
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+       VALUES (?, ?, ?, ?, 'student', ?, ?)`,
+      cleanUsername,
+      cleanEmail || null,
+      cleanName,
+      hashPassword(password),
+      cleanClass,
+      color
+    );
+
+    const newUser = await db.get(
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, created_at
+       FROM users WHERE id = ?`,
+      result.lastInsertRowid
+    );
+
+    const token = createSessionToken(newUser, sessionSecret);
+    setSessionCookie(res, token, req);
+    return res.status(201).json({ user: newUser });
+  });
+
+  router.post('/login', async (req, res) => {
+    const { identifier = '', password = '' } = req.body || {};
+    const cleanId = String(identifier).trim().toLowerCase();
+
+    if (!cleanId || !password) {
+      return res.status(400).json({ error: 'Please enter your username/email and password.' });
+    }
+
+    const userRow = await db.get(
+      'SELECT * FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?',
+      cleanId,
+      cleanId
+    );
+
+    if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+      return res.status(401).json({ error: 'Incorrect username/email or password.' });
+    }
+
+    const user = {
+      id: userRow.id,
+      username: userRow.username,
+      email: userRow.email,
+      full_name: userRow.full_name,
+      role: userRow.role,
+      grade_class: userRow.grade_class,
+      avatar_color: userRow.avatar_color,
+      created_at: userRow.created_at,
+    };
+
+    const token = createSessionToken(user, sessionSecret);
+    setSessionCookie(res, token, req);
+    return res.json({ user });
+  });
+
+  router.post('/logout', (req, res) => {
+    clearSessionCookie(res, req);
+    res.json({ ok: true });
+  });
+
+  router.post('/password', authMiddleware.requireAuth, async (req, res) => {
+    const { current_password = '', new_password = '' } = req.body || {};
+    if (String(new_password).length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+    const row = await db.get('SELECT password_hash FROM users WHERE id = ?', req.user.id);
+    if (!row || !verifyPassword(current_password, row.password_hash)) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+    await db.run(
+      'UPDATE users SET password_hash = ? WHERE id = ?',
+      hashPassword(new_password),
+      req.user.id
+    );
+    return res.json({ ok: true });
+  });
+
+  return router;
+}
+
+module.exports = { createAuthRoutes };
