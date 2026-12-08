@@ -5,6 +5,20 @@ const { computeStudentStats, shiftDateISO } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 
 const ALLOWED_REACTIONS = new Set(['', '👏', '⭐', '💡', '📖', '🎉']);
+const ALLOWED_MOODS = new Set(['', '🤩', '😊', '🤔', '👍']);
+const COVER_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
+
+function validateCartCover(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) &&
+    trimmed.length <= 700000
+  ) {
+    return trimmed;
+  }
+  return '';
+}
 
 function csvCell(value) {
   const raw = value === null || value === undefined ? '' : String(value);
@@ -66,8 +80,9 @@ function createLibrarianRoutes(db, authMiddleware) {
       })
     );
 
-    const recentLogs = await db.all(
+    const studentLogs = await db.all(
       `SELECT l.*,
+              'student_log' AS feed_type,
               u.full_name AS student_name, u.username AS student_username, u.grade_class AS student_class, u.avatar_color AS student_color,
               b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_color AS book_cover_color, b.cover_image AS book_cover_image, b.book_source AS book_source,
               p.full_name AS peer_comment_author, p.grade_class AS peer_comment_class
@@ -75,10 +90,33 @@ function createLibrarianRoutes(db, authMiddleware) {
        JOIN users u ON u.id = l.user_id
        JOIN books b ON b.id = l.book_id
        LEFT JOIN users p ON p.id = l.peer_comment_by
-       WHERE u.role = 'student'
+       WHERE u.role = 'student' AND l.activity_mode != 'storytelling'
        ORDER BY l.log_date DESC, l.id DESC
        LIMIT 30`
     );
+
+    const teacherSessions = await db.all(
+      `SELECT s.*,
+              'teacher_session' AS feed_type,
+              s.session_date AS log_date,
+              COALESCE(t.full_name, 'Guru Kelas') AS student_name,
+              COALESCE(t.username, 'teacher') AS student_username,
+              s.grade_class AS student_class,
+              COALESCE(t.avatar_color, '#1F4D3A') AS student_color,
+              s.cover_color AS book_cover_color,
+              s.cover_image AS book_cover_image,
+              'school_library' AS book_source,
+              s.notes AS reflection,
+              'Storytelling / Read Aloud' AS tag
+       FROM classroom_sessions s
+       LEFT JOIN users t ON t.id = s.teacher_id
+       ORDER BY s.session_date DESC, s.id DESC
+       LIMIT 15`
+    );
+
+    const recentLogs = [...studentLogs, ...teacherSessions]
+      .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
+      .slice(0, 35);
 
     res.json({
       summary: {
@@ -165,6 +203,167 @@ function createLibrarianRoutes(db, authMiddleware) {
     return res.json({ log: updated });
   });
 
+  // Librarian feedback on a teacher's Storytelling / Read Aloud session
+  router.post('/sessions/:sessionId/feedback', async (req, res) => {
+    const sessionId = Number.parseInt(req.params.sessionId, 10);
+    const existing = await db.get('SELECT id FROM classroom_sessions WHERE id = ?', sessionId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Classroom session not found.' });
+    }
+
+    const { note = '', reaction = '' } = req.body || {};
+    const cleanNote = String(note).trim();
+    const cleanReaction = String(reaction).trim();
+
+    if (cleanNote.length > 500) {
+      return res.status(400).json({ error: 'Feedback note must be under 500 characters.' });
+    }
+    if (!ALLOWED_REACTIONS.has(cleanReaction)) {
+      return res.status(400).json({ error: 'Invalid reaction badge.' });
+    }
+
+    await db.run(
+      `UPDATE classroom_sessions
+       SET librarian_note = ?, librarian_reaction = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      cleanNote,
+      cleanReaction,
+      req.user.id,
+      sessionId
+    );
+
+    const updated = await db.get('SELECT * FROM classroom_sessions WHERE id = ?', sessionId);
+    return res.json({ session: updated });
+  });
+
+  // Record a student's in-library reading visit (book, pages read, and student reaction)
+  router.post('/library-reading', async (req, res) => {
+    const {
+      student_id,
+      book_title = '',
+      book_author = '',
+      total_pages = 60,
+      pages_read,
+      finished = false,
+      mood_reaction = '😊',
+      note = '',
+      log_date,
+      cover_image = '',
+      isbn = '',
+    } = req.body || {};
+
+    const student = await db.get(
+      "SELECT id, full_name FROM users WHERE id = ? AND role = 'student'",
+      Number.parseInt(student_id, 10)
+    );
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found.' });
+    }
+
+    const cleanTitle = String(book_title).trim();
+    if (!cleanTitle || cleanTitle.length > 140) {
+      return res.status(400).json({ error: 'Book title is required (up to 140 characters).' });
+    }
+
+    const cleanDate =
+      typeof log_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(log_date)
+        ? log_date
+        : todayISO();
+    const cleanMood = ALLOWED_MOODS.has(mood_reaction) ? mood_reaction : '😊';
+    const validCover = validateCartCover(cover_image);
+    const cleanIsbn = String(isbn || '').replace(/[^0-9xX]/g, '').toUpperCase().slice(0, 13);
+
+    let book = await db.get(
+      'SELECT * FROM books WHERE user_id = ? AND LOWER(title) = LOWER(?) LIMIT 1',
+      student.id,
+      cleanTitle
+    );
+
+    if (!book) {
+      const estPages = Math.max(1, Number.parseInt(total_pages, 10) || 60);
+      const bRes = await db.run(
+        `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, started_at)
+         VALUES (?, ?, ?, 'Perpustakaan', ?, 0, 'reading', ?, ?, 'school_library', ?, ?)`,
+        student.id,
+        cleanTitle,
+        String(book_author || '').trim(),
+        estPages,
+        COVER_COLORS[Math.floor(Math.random() * COVER_COLORS.length)],
+        validCover,
+        cleanIsbn,
+        cleanDate
+      );
+      book = await db.get('SELECT * FROM books WHERE id = ?', bRes.lastInsertRowid);
+    } else if (validCover && !book.cover_image) {
+      await db.run('UPDATE books SET cover_image = ? WHERE id = ?', validCover, book.id);
+      book.cover_image = validCover;
+    }
+
+    const pageFrom = book.current_page;
+    const isFinished = Boolean(finished);
+    const parsedPages =
+      pages_read !== undefined && pages_read !== null && pages_read !== ''
+        ? Math.max(1, Number.parseInt(pages_read, 10) || 1)
+        : null;
+
+    let actualPagesRead;
+    let pageTo;
+    let nextTotalPages = book.total_pages;
+
+    if (parsedPages !== null) {
+      actualPagesRead = parsedPages;
+      pageTo = pageFrom + actualPagesRead;
+      if (pageTo > nextTotalPages) {
+        nextTotalPages = pageTo;
+      }
+    } else if (isFinished) {
+      pageTo = nextTotalPages;
+      actualPagesRead = Math.max(1, pageTo - pageFrom);
+    } else {
+      actualPagesRead = 10;
+      pageTo = Math.min(nextTotalPages, pageFrom + actualPagesRead);
+    }
+
+    const statusAfter = isFinished || pageTo >= nextTotalPages ? 'finished' : 'reading';
+    const reflection =
+      String(note || '').trim() ||
+      `Membaca di perpustakaan: "${book.title}" (${actualPagesRead} halaman)`;
+
+    const logRes = await db.run(
+      `INSERT INTO reading_logs (
+         user_id, book_id, log_date, page_from, page_to, pages_read,
+         reflection, tag, logged_by, activity_mode, mood_reaction
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'library_visit', ?)`,
+      student.id,
+      book.id,
+      cleanDate,
+      pageFrom,
+      pageTo,
+      actualPagesRead,
+      reflection,
+      statusAfter === 'finished' ? 'Book Finished' : 'Reflection',
+      req.user.id,
+      cleanMood
+    );
+
+    await db.run(
+      `UPDATE books
+       SET total_pages = ?, current_page = ?, status = ?,
+           finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE finished_at END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      nextTotalPages,
+      pageTo,
+      statusAfter,
+      statusAfter,
+      cleanDate,
+      book.id
+    );
+
+    const log = await db.get('SELECT * FROM reading_logs WHERE id = ?', logRes.lastInsertRowid);
+    return res.status(201).json({ log });
+  });
+
   router.post('/students/:id/reset-password', async (req, res) => {
     const studentId = Number.parseInt(req.params.id, 10);
     const { new_password = '' } = req.body || {};
@@ -201,13 +400,21 @@ function createLibrarianRoutes(db, authMiddleware) {
   });
 
   router.get('/settings', async (_req, res) => {
-    const [school_name, club_name, club_code, librarians] = await Promise.all([
+    const [school_name, club_name, club_code, librarians, teachers, carts] = await Promise.all([
       getSetting(db, 'school_name', 'Labschool Cibubur'),
       getSetting(db, 'club_name', 'Friday Book Club'),
       getSetting(db, 'club_code', 'FRIDAYBOOK2026'),
       db.all(
         `SELECT id, username, email, full_name, created_at
          FROM users WHERE role = 'librarian' ORDER BY id ASC`
+      ),
+      db.all(
+        `SELECT id, username, email, full_name, grade_class, created_at
+         FROM users WHERE role = 'teacher' ORDER BY grade_class ASC, id ASC`
+      ),
+      db.all(
+        `SELECT c.*, (SELECT COUNT(*) FROM cart_books cb WHERE cb.cart_id = c.id) AS book_count
+         FROM book_carts c ORDER BY c.id ASC`
       ),
     ]);
 
@@ -216,6 +423,8 @@ function createLibrarianRoutes(db, authMiddleware) {
       club_name,
       club_code,
       librarians,
+      teachers,
+      carts: carts.map((c) => ({ ...c, book_count: Number(c.book_count) || 0 })),
     });
   });
 
@@ -291,6 +500,167 @@ function createLibrarianRoutes(db, authMiddleware) {
     );
 
     return res.status(201).json({ librarian });
+  });
+
+  // Create a Teacher account (only librarian can create teacher accounts)
+  router.post('/teachers', async (req, res) => {
+    const { full_name = '', username = '', grade_class = '', password = '' } = req.body || {};
+    const cleanName = String(full_name).trim();
+    const cleanUsername = String(username).trim().toLowerCase();
+    const cleanClass = String(grade_class).trim();
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      return res.status(400).json({ error: 'Teacher name must be 2–80 characters.' });
+    }
+    if (!/^[a-z0-9._-]{3,30}$/.test(cleanUsername)) {
+      return res.status(400).json({ error: 'Invalid username format.' });
+    }
+    if (!cleanClass || cleanClass.length > 30) {
+      return res.status(400).json({ error: 'Assigned class is required (e.g. 1 Bintang).' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    const exists = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', cleanUsername);
+    if (exists) {
+      return res.status(409).json({ error: 'Username already exists.' });
+    }
+
+    const color = AVATAR_COLORS[0];
+    const result = await db.run(
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+       VALUES (?, NULL, ?, ?, 'teacher', ?, ?)`,
+      cleanUsername,
+      cleanName,
+      hashPassword(password),
+      cleanClass,
+      color
+    );
+
+    const teacher = await db.get(
+      'SELECT id, username, full_name, grade_class, created_at FROM users WHERE id = ?',
+      result.lastInsertRowid
+    );
+    return res.status(201).json({ teacher });
+  });
+
+  router.delete('/teachers/:id', async (req, res) => {
+    const teacherId = Number.parseInt(req.params.id, 10);
+    const result = await db.run(
+      "DELETE FROM users WHERE id = ? AND role = 'teacher'",
+      teacherId
+    );
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'Teacher account not found.' });
+    }
+    return res.json({ ok: true });
+  });
+
+  // Rotate / reassign a Book Cart to another class
+  router.patch('/carts/:id', async (req, res) => {
+    const cartId = Number.parseInt(req.params.id, 10);
+    const nextClass = String((req.body && req.body.assigned_class) || '').trim();
+    if (!nextClass) {
+      return res.status(400).json({ error: 'Class name is required.' });
+    }
+    const result = await db.run(
+      'UPDATE book_carts SET assigned_class = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      nextClass,
+      cartId
+    );
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'Book cart not found.' });
+    }
+    const cart = await db.get('SELECT * FROM book_carts WHERE id = ?', cartId);
+    return res.json({ cart });
+  });
+
+  // Create a new Book Cart
+  router.post('/carts', async (req, res) => {
+    const name = String((req.body && req.body.name) || '').trim();
+    const assigned_class = String((req.body && req.body.assigned_class) || '').trim();
+    const notes = String((req.body && req.body.notes) || '').trim();
+    if (!name || !assigned_class) {
+      return res.status(400).json({ error: 'Cart name and assigned class are required.' });
+    }
+    const resIns = await db.run(
+      'INSERT INTO book_carts (name, assigned_class, notes) VALUES (?, ?, ?)',
+      name,
+      assigned_class,
+      notes
+    );
+    const cart = await db.get('SELECT * FROM book_carts WHERE id = ?', resIns.lastInsertRowid);
+    return res.status(201).json({ cart });
+  });
+
+  // List books inside a specific Book Cart (Librarian only)
+  router.get('/carts/:cartId/books', async (req, res) => {
+    const cartId = Number.parseInt(req.params.cartId, 10);
+    const cart = await db.get('SELECT * FROM book_carts WHERE id = ?', cartId);
+    if (!cart) {
+      return res.status(404).json({ error: 'Book cart not found.' });
+    }
+    const books = await db.all('SELECT * FROM cart_books WHERE cart_id = ? ORDER BY id DESC', cartId);
+    return res.json({ cart, books });
+  });
+
+  // Add a book to a Book Cart (Librarian only)
+  router.post('/carts/:cartId/books', async (req, res) => {
+    const cartId = Number.parseInt(req.params.cartId, 10);
+    const cart = await db.get('SELECT * FROM book_carts WHERE id = ?', cartId);
+    if (!cart) {
+      return res.status(404).json({ error: 'Book cart not found.' });
+    }
+
+    const {
+      title = '',
+      author = '',
+      genre = 'Cerita Anak',
+      total_pages = 32,
+      cover_color = '#1F4D3A',
+      cover_image = '',
+      isbn = '',
+    } = req.body || {};
+
+    const cleanTitle = String(title).trim();
+    if (!cleanTitle || cleanTitle.length > 140) {
+      return res.status(400).json({ error: 'Book title is required (up to 140 characters).' });
+    }
+    const pagesNum = Math.max(1, Math.min(2000, Number.parseInt(total_pages, 10) || 32));
+    const chosenColor = COVER_COLORS.includes(cover_color) ? cover_color : '#1F4D3A';
+    const cleanCover = validateCartCover(cover_image);
+    const cleanIsbn = String(isbn || '').replace(/[^0-9xX]/g, '').toUpperCase().slice(0, 13);
+
+    const ins = await db.run(
+      `INSERT INTO cart_books (cart_id, title, author, genre, total_pages, cover_color, cover_image, isbn)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      cartId,
+      cleanTitle,
+      String(author || '').trim(),
+      String(genre || 'Cerita Anak').trim() || 'Cerita Anak',
+      pagesNum,
+      chosenColor,
+      cleanCover,
+      cleanIsbn
+    );
+    const book = await db.get('SELECT * FROM cart_books WHERE id = ?', ins.lastInsertRowid);
+    return res.status(201).json({ book });
+  });
+
+  // Remove a book from a Book Cart (Librarian only)
+  router.delete('/carts/:cartId/books/:bookId', async (req, res) => {
+    const cartId = Number.parseInt(req.params.cartId, 10);
+    const bookId = Number.parseInt(req.params.bookId, 10);
+    const result = await db.run(
+      'DELETE FROM cart_books WHERE id = ? AND cart_id = ?',
+      bookId,
+      cartId
+    );
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'Book not found in this cart.' });
+    }
+    return res.json({ ok: true });
   });
 
   router.get('/export.csv', async (_req, res) => {

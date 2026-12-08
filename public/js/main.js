@@ -22,6 +22,8 @@
 
     if (currentUser.role === 'librarian') {
       window.RabbitLibrarianView.render(appRoot, currentUser, clubInfo, () => renderForUser(null));
+    } else if (currentUser.role === 'teacher') {
+      window.RabbitTeacherView.render(appRoot, currentUser, clubInfo, () => renderForUser(null));
     } else {
       window.RabbitStudentView.render(appRoot, currentUser, clubInfo, () => renderForUser(null));
     }

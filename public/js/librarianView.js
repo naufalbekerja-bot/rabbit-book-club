@@ -3,6 +3,7 @@ window.RabbitLibrarianView = (() => {
     escapeHtml,
     initials,
     formatDate,
+    compressImageFile,
     renderBookThumb,
     renderSourceBadge,
     renderPeerCommentBox,
@@ -13,6 +14,13 @@ window.RabbitLibrarianView = (() => {
     bindTopbarEvents,
   } = window.RabbitUI;
   const { t, translateTag, translateDay } = window.RabbitI18n;
+
+  const MOODS = [
+    { val: '🤩', key: 'mood_wow' },
+    { val: '😊', key: 'mood_happy' },
+    { val: '🤔', key: 'mood_curious' },
+    { val: '👍', key: 'mood_done' },
+  ];
 
   function reactionOptions() {
     return [
@@ -47,6 +55,236 @@ window.RabbitLibrarianView = (() => {
       overview = ov;
       settings = st;
       draw();
+    }
+
+    function openLibraryReadingModal(preselectedStudentId = null, onDoneRefresh = null) {
+      const students = overview?.students || [];
+      if (!students.length) {
+        showToast(t('empty_roster_title'), true);
+        return;
+      }
+
+      const defaultStudent =
+        students.find((s) => s.id === preselectedStudentId) || students[0];
+      let selectedMood = '🤩';
+      let coverImage = '';
+      let isFinished = false;
+      let keepOpenAfterSave = false;
+
+      openModal({
+        title: t('modal_lib_reading_title'),
+        wide: true,
+        bodyHtml: `
+          <form id="lib-reading-form" class="form-grid">
+            <div id="lr-err" class="form-error" style="display:none"></div>
+            <p class="field-hint" style="margin:0;">${escapeHtml(t('hint_lib_reading'))}</p>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="lr-student">${escapeHtml(t('lbl_select_student'))}</label>
+                <select id="lr-student" class="select" required>
+                  ${students
+                    .map(
+                      (s) => `
+                    <option value="${s.id}" ${s.id === defaultStudent.id ? 'selected' : ''}>
+                      ${escapeHtml(s.full_name)} (${escapeHtml(s.grade_class)})
+                    </option>
+                  `
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="lr-date">${escapeHtml(t('lbl_date'))}</label>
+                <input id="lr-date" class="input" type="date" required value="${new Date().toISOString().slice(0, 10)}" />
+              </div>
+            </div>
+
+            <div id="lr-resume-wrap" style="display:none;"></div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="lr-title">${escapeHtml(t('lbl_book_title'))}</label>
+                <input id="lr-title" class="input" type="text" required placeholder="${escapeHtml(t('ph_book_title'))}" />
+              </div>
+              <div class="field">
+                <label for="lr-author">${escapeHtml(t('lbl_author'))}</label>
+                <input id="lr-author" class="input" type="text" placeholder="${escapeHtml(t('ph_author'))}" />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="lr-pages-read">${escapeHtml(t('t_lbl_pages_read_count'))}</label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input id="lr-pages-read" class="input" type="number" min="1" max="1000" value="10" required />
+                  <button type="button" class="btn btn-secondary btn-sm" data-lr-quick="10">+10</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-lr-quick="20">+20</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="lr-btn-finish">${escapeHtml(t('t_btn_quick_finished'))}</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>${escapeHtml(t('lbl_cover_photo'))}</label>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                    ${escapeHtml(t('btn_take_photo'))}
+                    <input id="lr-cam" type="file" accept="image/*" capture="environment" hidden />
+                  </label>
+                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                    ${escapeHtml(t('btn_upload_photo'))}
+                    <input id="lr-file" type="file" accept="image/*" hidden />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div id="lr-preview" class="cover-preview-wrap" style="display:none;">
+              <img id="lr-img" class="cover-preview-img" alt="Cover preview" />
+              <button type="button" class="btn btn-danger btn-sm" id="lr-remove-cover">${escapeHtml(t('btn_remove_photo'))}</button>
+            </div>
+
+            <div class="field">
+              <label>${escapeHtml(t('lbl_child_reaction'))}</label>
+              <div class="reaction-row">
+                ${MOODS.map(
+                  (m) => `
+                  <button type="button" class="reaction-btn ${m.val === selectedMood ? 'selected' : ''}" data-lr-mood="${m.val}" style="padding:7px 13px;font-size:0.96rem;">
+                    ${m.val} ${escapeHtml(t(m.key))}
+                  </button>
+                `
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="lr-note">${escapeHtml(t('t_lbl_optional_note'))}</label>
+              <input id="lr-note" class="input" type="text" placeholder="${escapeHtml(t('t_ph_optional_note'))}" />
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+              <button type="submit" class="btn btn-secondary" id="lr-save-another">${escapeHtml(t('btn_save_another_student'))}</button>
+              <button type="submit" class="btn btn-accent" id="lr-save-close">${escapeHtml(t('t_btn_save_checkin'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const errBox = body.querySelector('#lr-err');
+          const studentSelect = body.querySelector('#lr-student');
+          const resumeWrap = body.querySelector('#lr-resume-wrap');
+          const titleInput = body.querySelector('#lr-title');
+          const authorInput = body.querySelector('#lr-author');
+          const pagesInput = body.querySelector('#lr-pages-read');
+          const previewWrap = body.querySelector('#lr-preview');
+          const previewImg = body.querySelector('#lr-img');
+
+          const setPreview = (url) => {
+            coverImage = url || '';
+            if (coverImage) {
+              previewImg.src = coverImage;
+              previewWrap.style.display = 'flex';
+            } else {
+              previewImg.removeAttribute('src');
+              previewWrap.style.display = 'none';
+            }
+          };
+
+          const updateResumeChip = () => {
+            const st = students.find((s) => s.id === Number(studentSelect.value));
+            if (st && st.current_book && st.current_book.status !== 'finished') {
+              const b = st.current_book;
+              resumeWrap.style.display = 'block';
+              resumeWrap.innerHTML = `
+                <button type="button" class="btn btn-secondary btn-sm" id="lr-btn-resume">
+                  📖 ${escapeHtml(t('btn_resume_book', { title: b.title, cur: b.current_page, total: b.total_pages }))}
+                </button>
+              `;
+              resumeWrap.querySelector('#lr-btn-resume').addEventListener('click', () => {
+                titleInput.value = b.title;
+                authorInput.value = b.author || '';
+                if (b.cover_image && !coverImage) setPreview(b.cover_image);
+              });
+            } else {
+              resumeWrap.style.display = 'none';
+              resumeWrap.innerHTML = '';
+            }
+          };
+
+          updateResumeChip();
+          studentSelect.addEventListener('change', updateResumeChip);
+
+          const handleFile = async (el) => {
+            const f = el.files && el.files[0];
+            if (!f) return;
+            try {
+              setPreview(await compressImageFile(f));
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          };
+          body.querySelector('#lr-cam').addEventListener('change', (e) => handleFile(e.target));
+          body.querySelector('#lr-file').addEventListener('change', (e) => handleFile(e.target));
+          body.querySelector('#lr-remove-cover').addEventListener('click', () => setPreview(''));
+
+          body.querySelectorAll('[data-lr-quick]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              pagesInput.value = btn.dataset.lrQuick;
+              isFinished = false;
+            });
+          });
+          body.querySelector('#lr-btn-finish').addEventListener('click', () => {
+            isFinished = true;
+            showToast('✓ ' + t('t_btn_quick_finished'));
+          });
+
+          body.querySelectorAll('[data-lr-mood]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              selectedMood = btn.dataset.lrMood;
+              body.querySelectorAll('[data-lr-mood]').forEach((b) => b.classList.remove('selected'));
+              btn.classList.add('selected');
+            });
+          });
+
+          body.querySelector('#lr-save-another').addEventListener('click', () => {
+            keepOpenAfterSave = true;
+          });
+          body.querySelector('#lr-save-close').addEventListener('click', () => {
+            keepOpenAfterSave = false;
+          });
+
+          body.querySelector('#lib-reading-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch('/api/librarian/library-reading', {
+                method: 'POST',
+                body: {
+                  student_id: Number(studentSelect.value),
+                  book_title: titleInput.value,
+                  book_author: authorInput.value,
+                  pages_read: Number.parseInt(pagesInput.value, 10) || 10,
+                  finished: isFinished,
+                  mood_reaction: selectedMood,
+                  note: body.querySelector('#lr-note').value,
+                  log_date: body.querySelector('#lr-date').value,
+                  cover_image: coverImage,
+                },
+              });
+              showToast(t('toast_lib_reading_saved'));
+              close();
+              await load();
+              if (onDoneRefresh) {
+                await onDoneRefresh();
+              } else if (keepOpenAfterSave) {
+                openLibraryReadingModal();
+              }
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
     }
 
     function openFeedbackModal(log, onSaved) {
@@ -94,7 +332,11 @@ window.RabbitLibrarianView = (() => {
           body.querySelector('#feedback-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             try {
-              await apiFetch(`/api/librarian/logs/${log.id}/feedback`, {
+              const endpoint =
+                log.feed_type === 'teacher_session'
+                  ? `/api/librarian/sessions/${log.id}/feedback`
+                  : `/api/librarian/logs/${log.id}/feedback`;
+              await apiFetch(endpoint, {
                 method: 'POST',
                 body: {
                   reaction: chosenReaction,
@@ -132,6 +374,7 @@ window.RabbitLibrarianView = (() => {
                 </div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-accent btn-sm" id="btn-detail-lib-reading">${escapeHtml(t('btn_log_library_reading'))}</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-student-pw">${escapeHtml(t('btn_reset_pw'))}</button>
                 <button type="button" class="btn btn-danger btn-sm" id="btn-delete-student">${escapeHtml(t('btn_remove_student'))}</button>
               </div>
@@ -226,12 +469,13 @@ window.RabbitLibrarianView = (() => {
                   <div class="card journal-card">
                     <div class="journal-head">
                       <div>
-                        <div class="journal-book">${escapeHtml(l.book_title)}</div>
+                        <div class="journal-book">${escapeHtml(l.book_title)} ${escapeHtml(l.mood_reaction || '')}</div>
                         <div class="journal-meta">
                           <span>${escapeHtml(formatDate(l.log_date))}</span>
                           <span>·</span>
                           <span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
                           <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>
+                          ${l.activity_mode === 'library_visit' ? `<span class="badge badge-library">${escapeHtml(t('badge_library_visit'))}</span>` : ''}
                         </div>
                       </div>
                       <button type="button" class="btn btn-secondary btn-sm" data-detail-feedback="${l.id}">
@@ -259,6 +503,11 @@ window.RabbitLibrarianView = (() => {
             }
           `,
           onMount: (body) => {
+            body.querySelector('#btn-detail-lib-reading').addEventListener('click', () => {
+              closeModal();
+              openLibraryReadingModal(studentId, () => openStudentDetail(studentId));
+            });
+
             body.querySelectorAll('[data-detail-feedback]').forEach((btn) => {
               btn.addEventListener('click', () => {
                 const log = logs.find((l) => l.id === Number(btn.dataset.detailFeedback));
@@ -340,6 +589,191 @@ window.RabbitLibrarianView = (() => {
       }
     }
 
+    async function openManageCartModal(cartId) {
+      try {
+        const res = await apiFetch(`/api/librarian/carts/${cartId}/books`);
+        const { cart, books } = res;
+        let coverImage = '';
+
+        openModal({
+          title: t('t_modal_manage_cart', { name: cart.name }),
+          wide: true,
+          bodyHtml: `
+            <div style="display:grid;gap:20px;">
+              <form id="lib-add-cart-book" class="form-grid" style="background:var(--bg);padding:14px;border-radius:12px;border:1px solid var(--border);">
+                <div id="lcb-err" class="form-error" style="display:none"></div>
+                <strong style="font-size:0.95rem;">${escapeHtml(t('t_btn_add_cart_book'))}</strong>
+                <div class="isbn-row">
+                  <input id="lcb-isbn" class="input" type="text" placeholder="${escapeHtml(t('ph_isbn'))}" />
+                  <button type="button" class="btn btn-primary btn-sm" id="lcb-isbn-find">${escapeHtml(t('btn_find_isbn'))}</button>
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="lcb-title">${escapeHtml(t('lbl_book_title'))}</label>
+                    <input id="lcb-title" class="input" type="text" required placeholder="${escapeHtml(t('t_ph_story_book'))}" />
+                  </div>
+                  <div class="field">
+                    <label for="lcb-author">${escapeHtml(t('lbl_author'))}</label>
+                    <input id="lcb-author" class="input" type="text" placeholder="${escapeHtml(t('t_ph_story_author'))}" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="lcb-pages">${escapeHtml(t('lbl_total_pages'))}</label>
+                    <input id="lcb-pages" class="input" type="number" min="1" max="2000" value="32" required />
+                  </div>
+                  <div class="field">
+                    <label>${escapeHtml(t('lbl_cover_photo'))}</label>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                        ${escapeHtml(t('btn_take_photo'))}
+                        <input id="lcb-cam" type="file" accept="image/*" capture="environment" hidden />
+                      </label>
+                      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                        ${escapeHtml(t('btn_upload_photo'))}
+                        <input id="lcb-file" type="file" accept="image/*" hidden />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div id="lcb-preview" class="cover-preview-wrap" style="display:none;">
+                  <img id="lcb-img" class="cover-preview-img" alt="Cover preview" />
+                  <button type="button" class="btn btn-danger btn-sm" id="lcb-remove">${escapeHtml(t('btn_remove_photo'))}</button>
+                </div>
+                <div style="display:flex;justify-content:flex-end;">
+                  <button type="submit" class="btn btn-accent btn-sm">${escapeHtml(t('t_btn_add_to_cart'))}</button>
+                </div>
+              </form>
+
+              <div>
+                <h4 style="margin-bottom:10px;">${escapeHtml(t('t_tab_cart', { count: books.length }))}</h4>
+                <div class="cart-grid">
+                  ${books
+                    .map(
+                      (b) => `
+                    <article class="card book-card">
+                      <div class="book-spine" style="background:${escapeHtml(b.cover_color)}"></div>
+                      <div class="book-body">
+                        <div class="book-card-row">
+                          ${renderBookThumb(b.cover_image, b.title, true)}
+                          <div style="flex:1;min-width:0;">
+                            <div style="font-weight:700;">${escapeHtml(b.title)}</div>
+                            <div style="font-size:0.82rem;color:var(--text-muted);">${escapeHtml(b.author || '-')} · ${b.total_pages}p</div>
+                          </div>
+                        </div>
+                        <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                          <button type="button" class="btn btn-ghost btn-sm" data-lib-del-cb="${b.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                        </div>
+                      </div>
+                    </article>
+                  `
+                    )
+                    .join('')}
+                </div>
+              </div>
+            </div>
+          `,
+          onMount: (body, close) => {
+            const errBox = body.querySelector('#lcb-err');
+            const preview = body.querySelector('#lcb-preview');
+            const imgEl = body.querySelector('#lcb-img');
+
+            const setPreview = (url) => {
+              coverImage = url || '';
+              if (coverImage) {
+                imgEl.src = coverImage;
+                preview.style.display = 'flex';
+              } else {
+                imgEl.removeAttribute('src');
+                preview.style.display = 'none';
+              }
+            };
+
+            const handleFile = async (el) => {
+              const f = el.files && el.files[0];
+              if (!f) return;
+              try {
+                setPreview(await compressImageFile(f));
+              } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+              }
+            };
+
+            body.querySelector('#lcb-cam').addEventListener('change', (e) => handleFile(e.target));
+            body.querySelector('#lcb-file').addEventListener('change', (e) => handleFile(e.target));
+            body.querySelector('#lcb-remove').addEventListener('click', () => setPreview(''));
+
+            const findBtn = body.querySelector('#lcb-isbn-find');
+            findBtn.addEventListener('click', async () => {
+              const code = body.querySelector('#lcb-isbn').value.trim();
+              if (!code) return;
+              errBox.style.display = 'none';
+              findBtn.disabled = true;
+              try {
+                const r = await apiFetch(`/api/books/isbn/${encodeURIComponent(code)}`);
+                if (r.book) {
+                  if (r.book.title) body.querySelector('#lcb-title').value = r.book.title;
+                  if (r.book.author) body.querySelector('#lcb-author').value = r.book.author;
+                  if (r.book.total_pages) body.querySelector('#lcb-pages').value = r.book.total_pages;
+                  if (r.book.cover_image && !coverImage) setPreview(r.book.cover_image);
+                  showToast(t('toast_isbn_found'));
+                }
+              } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+              } finally {
+                findBtn.disabled = false;
+              }
+            });
+
+            body.querySelector('#lib-add-cart-book').addEventListener('submit', async (e) => {
+              e.preventDefault();
+              errBox.style.display = 'none';
+              try {
+                await apiFetch(`/api/librarian/carts/${cartId}/books`, {
+                  method: 'POST',
+                  body: {
+                    isbn: body.querySelector('#lcb-isbn').value,
+                    title: body.querySelector('#lcb-title').value,
+                    author: body.querySelector('#lcb-author').value,
+                    total_pages: Number.parseInt(body.querySelector('#lcb-pages').value, 10) || 32,
+                    cover_image: coverImage,
+                  },
+                });
+                showToast(t('t_toast_cart_book_added'));
+                close();
+                await load();
+                await openManageCartModal(cartId);
+              } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = 'block';
+              }
+            });
+
+            body.querySelectorAll('[data-lib-del-cb]').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                if (!confirm(t('t_confirm_del_cart_book'))) return;
+                try {
+                  await apiFetch(`/api/librarian/carts/${cartId}/books/${btn.dataset.libDelCb}`, {
+                    method: 'DELETE',
+                  });
+                  showToast(t('toast_book_removed'));
+                  close();
+                  await load();
+                  await openManageCartModal(cartId);
+                } catch (err) {
+                  showToast(err.message, true);
+                }
+              });
+            });
+          },
+        });
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
     function filteredStudents() {
       if (!overview) return [];
       const q = searchQuery.trim().toLowerCase();
@@ -383,7 +817,8 @@ window.RabbitLibrarianView = (() => {
               </p>
             </div>
             <div class="hero-cta">
-              <a class="btn btn-accent" href="/api/librarian/export.xlsx">${escapeHtml(t('btn_export_excel'))}</a>
+              <button type="button" class="btn btn-accent" id="btn-log-library-reading">${escapeHtml(t('btn_log_library_reading'))}</button>
+              <a class="btn btn-secondary" href="/api/librarian/export.xlsx">${escapeHtml(t('btn_export_excel'))}</a>
               <a class="btn btn-secondary" href="/api/librarian/export.csv">${escapeHtml(t('btn_export_csv'))}</a>
             </div>
           </section>
@@ -548,12 +983,18 @@ window.RabbitLibrarianView = (() => {
                               <div class="journal-meta">
                                 <span>${escapeHtml(formatDate(l.log_date))}</span>
                                 <span>·</span>
-                                <span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
-                                <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>
+                                ${
+                                  l.feed_type === 'teacher_session'
+                                    ? `<span class="badge badge-orange">${escapeHtml(t('t_badge_teacher_readaloud', { count: l.present_count || 0 }))}</span>`
+                                    : `<span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
+                                       ${l.mood_reaction ? `<span>${escapeHtml(l.mood_reaction)}</span>` : ''}
+                                       ${l.activity_mode === 'library_visit' ? `<span class="badge badge-library">${escapeHtml(t('badge_library_visit'))}</span>` : ''}
+                                       <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>`
+                                }
                               </div>
                             </div>
                           </div>
-                          <button type="button" class="btn btn-secondary btn-sm" data-feed-feedback="${l.id}">
+                          <button type="button" class="btn btn-secondary btn-sm" data-feed-feedback="${escapeHtml(l.feed_type || 'student_log')}:${l.id}">
                             ${escapeHtml(l.librarian_note || l.librarian_reaction ? t('btn_edit_note') : t('btn_encourage'))}
                           </button>
                         </div>
@@ -623,45 +1064,144 @@ window.RabbitLibrarianView = (() => {
                 </div>
               </section>
 
-              <section class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_librarians_title'))}</h2>
-                <div style="display:grid;gap:8px;margin-bottom:18px;">
-                  ${settings.librarians
-                    .map(
-                      (lib) => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
-                      <div>
-                        <strong>${escapeHtml(lib.full_name)}</strong>
-                        <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(lib.username)}</div>
+              <section style="display:grid;gap:20px;">
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_teachers_title'))}</h2>
+                  <div style="display:grid;gap:8px;margin-bottom:16px;">
+                    ${
+                      (settings.teachers || []).length === 0
+                        ? `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_no_teachers'))}</p>`
+                        : (settings.teachers || [])
+                            .map(
+                              (tc) => `
+                        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;gap:8px;">
+                          <div>
+                            <strong>${escapeHtml(tc.full_name)}</strong>
+                            <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(tc.username)} · ${escapeHtml(t('role_class_prefix', { cls: tc.grade_class }))}</div>
+                          </div>
+                          <div style="display:flex;gap:6px;align-items:center;">
+                            <span class="badge badge-orange">${escapeHtml(t('role_teacher_short'))}</span>
+                            <button type="button" class="btn btn-ghost btn-sm" data-del-teacher="${tc.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                          </div>
+                        </div>
+                      `
+                            )
+                            .join('')
+                    }
+                  </div>
+
+                  <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_teacher_title'))}</h3>
+                  <form id="add-teacher-form" class="form-grid">
+                    <div id="add-tc-err" class="form-error" style="display:none"></div>
+                    <div class="form-row-2">
+                      <div class="field">
+                        <label for="tc-name">${escapeHtml(t('lbl_full_name'))}</label>
+                        <input id="tc-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_teacher_name'))}" />
                       </div>
-                      <span class="badge badge-green">${escapeHtml(t('role_librarian'))}</span>
+                      <div class="field">
+                        <label for="tc-class">${escapeHtml(t('lbl_assigned_class'))}</label>
+                        <input id="tc-class" class="input" type="text" required placeholder="${escapeHtml(t('ph_assigned_class'))}" />
+                      </div>
                     </div>
-                  `
-                    )
-                    .join('')}
+                    <div class="form-row-2">
+                      <div class="field">
+                        <label for="tc-user">${escapeHtml(t('lbl_username'))}</label>
+                        <input id="tc-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_teacher_user'))}" />
+                      </div>
+                      <div class="field">
+                        <label for="tc-pw">${escapeHtml(t('lbl_password'))}</label>
+                        <input id="tc-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
+                      </div>
+                    </div>
+                    <div>
+                      <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_create_teacher'))}</button>
+                    </div>
+                  </form>
                 </div>
 
-                <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_lib_title'))}</h3>
-                <form id="add-librarian-form" class="form-grid">
-                  <div id="add-lib-err" class="form-error" style="display:none"></div>
-                  <div class="field">
-                    <label for="lib-name">${escapeHtml(t('lbl_full_name'))}</label>
-                    <input id="lib-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_name'))}" />
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_carts_title'))}</h2>
+                  <div style="display:grid;gap:10px;margin-bottom:16px;">
+                    ${
+                      (settings.carts || []).length === 0
+                        ? `<p style="font-size:0.86rem;color:var(--text-muted);">-</p>`
+                        : (settings.carts || [])
+                            .map(
+                              (c) => `
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;flex-wrap:wrap;">
+                          <div>
+                            <strong>${escapeHtml(c.name)}</strong>
+                            <div style="font-size:0.8rem;color:var(--text-muted);">${c.book_count} ${escapeHtml(t('t_books_unit'))} · ${escapeHtml(t('lbl_assigned_class'))}: <strong>${escapeHtml(c.assigned_class)}</strong></div>
+                          </div>
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-primary btn-sm" data-manage-cart="${c.id}">
+                              ${escapeHtml(t('t_btn_manage_cart_books'))}
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm" data-rotate-cart="${c.id}" data-cart-cls="${escapeHtml(c.assigned_class)}">
+                              ${escapeHtml(t('btn_rotate_cart'))}
+                            </button>
+                          </div>
+                        </div>
+                      `
+                            )
+                            .join('')
+                    }
                   </div>
-                  <div class="form-row-2">
-                    <div class="field">
-                      <label for="lib-user">${escapeHtml(t('lbl_username'))}</label>
-                      <input id="lib-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_user'))}" />
+                  <form id="add-cart-form" class="form-grid">
+                    <div class="form-row-2">
+                      <div class="field">
+                        <input id="nc-name" class="input" type="text" required placeholder="${escapeHtml(t('t_ph_cart_name'))}" />
+                      </div>
+                      <div class="field">
+                        <input id="nc-cls" class="input" type="text" required placeholder="${escapeHtml(t('ph_assigned_class'))}" />
+                      </div>
                     </div>
-                    <div class="field">
-                      <label for="lib-pw">${escapeHtml(t('lbl_password'))}</label>
-                      <input id="lib-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
+                    <div>
+                      <button type="submit" class="btn btn-secondary btn-sm">${escapeHtml(t('t_btn_new_cart'))}</button>
                     </div>
+                  </form>
+                </div>
+
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_librarians_title'))}</h2>
+                  <div style="display:grid;gap:8px;margin-bottom:18px;">
+                    ${settings.librarians
+                      .map(
+                        (lib) => `
+                      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+                        <div>
+                          <strong>${escapeHtml(lib.full_name)}</strong>
+                          <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(lib.username)}</div>
+                        </div>
+                        <span class="badge badge-green">${escapeHtml(t('role_librarian'))}</span>
+                      </div>
+                    `
+                      )
+                      .join('')}
                   </div>
-                  <div>
-                    <button type="submit" class="btn btn-secondary">${escapeHtml(t('btn_create_librarian'))}</button>
-                  </div>
-                </form>
+
+                  <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_lib_title'))}</h3>
+                  <form id="add-librarian-form" class="form-grid">
+                    <div id="add-lib-err" class="form-error" style="display:none"></div>
+                    <div class="field">
+                      <label for="lib-name">${escapeHtml(t('lbl_full_name'))}</label>
+                      <input id="lib-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_name'))}" />
+                    </div>
+                    <div class="form-row-2">
+                      <div class="field">
+                        <label for="lib-user">${escapeHtml(t('lbl_username'))}</label>
+                        <input id="lib-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_user'))}" />
+                      </div>
+                      <div class="field">
+                        <label for="lib-pw">${escapeHtml(t('lbl_password'))}</label>
+                        <input id="lib-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
+                      </div>
+                    </div>
+                    <div>
+                      <button type="submit" class="btn btn-secondary">${escapeHtml(t('btn_create_librarian'))}</button>
+                    </div>
+                  </form>
+                </div>
               </section>
             </div>
           `
@@ -670,6 +1210,10 @@ window.RabbitLibrarianView = (() => {
       `;
 
       bindTopbarEvents(root, onLogout);
+
+      root
+        .querySelector('#btn-log-library-reading')
+        .addEventListener('click', () => openLibraryReadingModal());
 
       root.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -708,7 +1252,11 @@ window.RabbitLibrarianView = (() => {
       if (activeTab === 'feed') {
         root.querySelectorAll('[data-feed-feedback]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const log = recent_logs.find((l) => l.id === Number(btn.dataset.feedFeedback));
+            const [fType, idStr] = btn.dataset.feedFeedback.split(':');
+            const idNum = Number(idStr);
+            const log = recent_logs.find(
+              (l) => (l.feed_type || 'student_log') === fType && l.id === idNum
+            );
             if (log) openFeedbackModal(log, load);
           });
         });
@@ -748,7 +1296,12 @@ window.RabbitLibrarianView = (() => {
         root.querySelector('#btn-load-demo-nov').addEventListener('click', async () => {
           try {
             const res = await apiFetch('/api/librarian/load-demo-november', { method: 'POST' });
-            showToast(t('toast_demo_loaded', { count: res.students_restored || 0 }));
+            showToast(
+              t('toast_demo_loaded', {
+                count: res.students_restored || 0,
+                c1: res.class_1_bintang_students || 0,
+              })
+            );
             await load();
           } catch (err) {
             showToast(err.message, true);
@@ -773,6 +1326,81 @@ window.RabbitLibrarianView = (() => {
           } catch (err) {
             showToast(err.message, true);
           }
+        });
+
+        root.querySelector('#add-teacher-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const errBox = root.querySelector('#add-tc-err');
+          errBox.style.display = 'none';
+          try {
+            await apiFetch('/api/librarian/teachers', {
+              method: 'POST',
+              body: {
+                full_name: root.querySelector('#tc-name').value,
+                grade_class: root.querySelector('#tc-class').value,
+                username: root.querySelector('#tc-user').value,
+                password: root.querySelector('#tc-pw').value,
+              },
+            });
+            showToast(t('toast_teacher_created'));
+            await load();
+          } catch (err) {
+            errBox.textContent = err.message;
+            errBox.style.display = 'block';
+          }
+        });
+
+        root.querySelectorAll('[data-del-teacher]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!confirm(t('confirm_delete_teacher'))) return;
+            try {
+              await apiFetch(`/api/librarian/teachers/${btn.dataset.delTeacher}`, {
+                method: 'DELETE',
+              });
+              showToast(t('toast_teacher_removed'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+
+        root.querySelectorAll('[data-manage-cart]').forEach((btn) => {
+          btn.addEventListener('click', () => openManageCartModal(Number(btn.dataset.manageCart)));
+        });
+
+        root.querySelector('#add-cart-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            await apiFetch('/api/librarian/carts', {
+              method: 'POST',
+              body: {
+                name: root.querySelector('#nc-name').value,
+                assigned_class: root.querySelector('#nc-cls').value,
+              },
+            });
+            showToast(t('t_toast_cart_created'));
+            await load();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+
+        root.querySelectorAll('[data-rotate-cart]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const nextCls = prompt(t('prompt_rotate_cart'), btn.dataset.cartCls || '');
+            if (!nextCls || !nextCls.trim()) return;
+            try {
+              await apiFetch(`/api/librarian/carts/${btn.dataset.rotateCart}`, {
+                method: 'PATCH',
+                body: { assigned_class: nextCls.trim() },
+              });
+              showToast(t('toast_cart_rotated'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
         });
 
         root.querySelector('#add-librarian-form').addEventListener('submit', async (e) => {

@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { hashPassword } = require('./auth');
-const { buildDemoStudents } = require('./demoSeedData');
+const { buildDemoStudents, buildClass1BintangDemo } = require('./demoSeedData');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'rabbit.db');
 
@@ -108,7 +108,7 @@ function createPostgresAdapter(connectionString) {
     async run(sql, ...params) {
       let pgSql = toPgParams(sql).trim();
       const isInsertWithId =
-        /^INSERT\s+INTO\s+(users|books|reading_logs)\b/i.test(pgSql) &&
+        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions)\b/i.test(pgSql) &&
         !/\bRETURNING\b/i.test(pgSql);
       if (isInsertWithId) {
         pgSql = `${pgSql.replace(/;$/, '')} RETURNING id`;
@@ -144,7 +144,7 @@ async function initSqliteSchema(db) {
       email TEXT UNIQUE COLLATE NOCASE,
       full_name TEXT NOT NULL,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('student', 'librarian')),
+      role TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'librarian')),
       grade_class TEXT NOT NULL DEFAULT '',
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -186,13 +186,84 @@ async function initSqliteSchema(db) {
       peer_comment TEXT NOT NULL DEFAULT '',
       peer_comment_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       peer_comment_at TEXT,
+      logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      activity_mode TEXT NOT NULL DEFAULT 'self',
+      mood_reaction TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS book_carts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      assigned_class TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS cart_books (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cart_id INTEGER NOT NULL REFERENCES book_carts(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT '',
+      genre TEXT NOT NULL DEFAULT 'Cerita Anak',
+      total_pages INTEGER NOT NULL DEFAULT 32 CHECK (total_pages > 0),
+      cover_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      cover_image TEXT NOT NULL DEFAULT '',
+      isbn TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS classroom_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      grade_class TEXT NOT NULL,
+      session_date TEXT NOT NULL,
+      activity_type TEXT NOT NULL DEFAULT 'storytelling',
+      book_title TEXT NOT NULL,
+      book_author TEXT NOT NULL DEFAULT '',
+      cover_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      cover_image TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      present_count INTEGER NOT NULL DEFAULT 0,
+      librarian_note TEXT NOT NULL DEFAULT '',
+      librarian_reaction TEXT NOT NULL DEFAULT '',
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
+    CREATE INDEX IF NOT EXISTS idx_cart_books_cart ON cart_books(cart_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_class ON classroom_sessions(grade_class, session_date DESC);
   `);
+
+  const userTableDef = await db.get(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+  );
+  if (userTableDef && userTableDef.sql && !userTableDef.sql.includes("'teacher'")) {
+    await db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        email TEXT UNIQUE COLLATE NOCASE,
+        full_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'librarian')),
+        grade_class TEXT NOT NULL DEFAULT '',
+        avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO users_new (id, username, email, full_name, password_hash, role, grade_class, avatar_color, created_at)
+      SELECT id, username, email, full_name, password_hash, role, grade_class, avatar_color, created_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
 
   const hasCol = async (table, col) => {
     const cols = await db.all(`PRAGMA table_info(${table})`);
@@ -222,6 +293,33 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('books', 'isbn'))) {
     await db.exec("ALTER TABLE books ADD COLUMN isbn TEXT NOT NULL DEFAULT '';");
   }
+  if (!(await hasCol('reading_logs', 'logged_by'))) {
+    await db.exec('ALTER TABLE reading_logs ADD COLUMN logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (!(await hasCol('reading_logs', 'activity_mode'))) {
+    await db.exec("ALTER TABLE reading_logs ADD COLUMN activity_mode TEXT NOT NULL DEFAULT 'self';");
+  }
+  if (!(await hasCol('reading_logs', 'mood_reaction'))) {
+    await db.exec("ALTER TABLE reading_logs ADD COLUMN mood_reaction TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('classroom_sessions', 'cover_color'))) {
+    await db.exec("ALTER TABLE classroom_sessions ADD COLUMN cover_color TEXT NOT NULL DEFAULT '#1F4D3A';");
+  }
+  if (!(await hasCol('classroom_sessions', 'cover_image'))) {
+    await db.exec("ALTER TABLE classroom_sessions ADD COLUMN cover_image TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('classroom_sessions', 'librarian_note'))) {
+    await db.exec("ALTER TABLE classroom_sessions ADD COLUMN librarian_note TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('classroom_sessions', 'librarian_reaction'))) {
+    await db.exec("ALTER TABLE classroom_sessions ADD COLUMN librarian_reaction TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('classroom_sessions', 'reviewed_by'))) {
+    await db.exec('ALTER TABLE classroom_sessions ADD COLUMN reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (!(await hasCol('classroom_sessions', 'reviewed_at'))) {
+    await db.exec('ALTER TABLE classroom_sessions ADD COLUMN reviewed_at TEXT;');
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -238,7 +336,7 @@ async function initPostgresSchema(db) {
       email TEXT UNIQUE,
       full_name TEXT NOT NULL,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('student', 'librarian')),
+      role TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'librarian')),
       grade_class TEXT NOT NULL DEFAULT '',
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
@@ -280,12 +378,72 @@ async function initPostgresSchema(db) {
       peer_comment TEXT NOT NULL DEFAULT '',
       peer_comment_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       peer_comment_at TEXT,
+      logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      activity_mode TEXT NOT NULL DEFAULT 'self',
+      mood_reaction TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS book_carts (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      assigned_class TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS cart_books (
+      id SERIAL PRIMARY KEY,
+      cart_id INTEGER NOT NULL REFERENCES book_carts(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT '',
+      genre TEXT NOT NULL DEFAULT 'Cerita Anak',
+      total_pages INTEGER NOT NULL DEFAULT 32 CHECK (total_pages > 0),
+      cover_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      cover_image TEXT NOT NULL DEFAULT '',
+      isbn TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS classroom_sessions (
+      id SERIAL PRIMARY KEY,
+      teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      grade_class TEXT NOT NULL,
+      session_date TEXT NOT NULL,
+      activity_type TEXT NOT NULL DEFAULT 'storytelling',
+      book_title TEXT NOT NULL,
+      book_author TEXT NOT NULL DEFAULT '',
+      cover_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      cover_image TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      present_count INTEGER NOT NULL DEFAULT 0,
+      librarian_note TEXT NOT NULL DEFAULT '',
+      librarian_reaction TEXT NOT NULL DEFAULT '',
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
+    CREATE INDEX IF NOT EXISTS idx_cart_books_cart ON cart_books(cart_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_class ON classroom_sessions(grade_class, session_date DESC);
+  `);
+
+  await db.exec(`
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('student', 'teacher', 'librarian'));
+    ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS activity_mode TEXT NOT NULL DEFAULT 'self';
+    ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS mood_reaction TEXT NOT NULL DEFAULT '';
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS cover_color TEXT NOT NULL DEFAULT '#1F4D3A';
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS cover_image TEXT NOT NULL DEFAULT '';
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS librarian_note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS librarian_reaction TEXT NOT NULL DEFAULT '';
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
   `);
 }
 
@@ -478,7 +636,227 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     }
   }
 
-  return { students_restored: addedStudents };
+  // Pass 4: ensure Class 1 Bintang teacher, Gerobak Buku, 15 students, and Tuesday literacy logs
+  const c1 = buildClass1BintangDemo();
+  let teacherRow = await db.get(
+    'SELECT id FROM users WHERE LOWER(username) = ?',
+    c1.teacher.username
+  );
+  if (!teacherRow) {
+    const tRes = await db.run(
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+       VALUES (?, ?, ?, ?, 'teacher', ?, ?)`,
+      c1.teacher.username,
+      c1.teacher.email,
+      c1.teacher.full_name,
+      hashPassword('guru123'),
+      c1.teacher.grade_class,
+      c1.teacher.color
+    );
+    teacherRow = { id: tRes.lastInsertRowid };
+    addedStudents++;
+  }
+  const teacherId = teacherRow.id;
+
+  let cartRow = await db.get(
+    'SELECT id FROM book_carts WHERE assigned_class = ? LIMIT 1',
+    c1.teacher.grade_class
+  );
+  if (!cartRow) {
+    const cRes = await db.run(
+      `INSERT INTO book_carts (name, assigned_class, notes)
+       VALUES (?, ?, ?)`,
+      c1.cartName,
+      c1.teacher.grade_class,
+      'Gerobak buku bergambar untuk kegiatan Selasa Literasi Kelas 1 Bintang'
+    );
+    cartRow = { id: cRes.lastInsertRowid };
+
+    for (const cb of c1.cartBooks) {
+      await db.run(
+        `INSERT INTO cart_books (cart_id, title, author, genre, total_pages, cover_color, cover_image)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        cartRow.id,
+        cb.title,
+        cb.author,
+        cb.genre,
+        cb.total_pages,
+        cb.cover_color,
+        cb.cover_image || ''
+      );
+    }
+  }
+
+  const c1StudentIds = [];
+  for (const st of c1.students) {
+    let existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', st.username);
+    if (!existing) {
+      const sRes = await db.run(
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+         VALUES (?, ?, ?, ?, 'student', ?, ?)`,
+        st.username,
+        null,
+        st.full_name,
+        demoPassHash,
+        c1.teacher.grade_class,
+        st.color
+      );
+      existing = { id: sRes.lastInsertRowid };
+      addedStudents++;
+    }
+    c1StudentIds.push({ ...st, id: existing.id });
+  }
+
+  // Seed classroom sessions & reading logs for 1 Bintang if not yet present
+  const existingSessions = await db.get(
+    'SELECT COUNT(*) AS cnt FROM classroom_sessions WHERE grade_class = ?',
+    c1.teacher.grade_class
+  );
+  if (!existingSessions || Number(existingSessions.cnt) === 0) {
+    const libRow = await db.get("SELECT id FROM users WHERE role = 'librarian' ORDER BY id ASC LIMIT 1");
+    const libId = libRow ? libRow.id : null;
+    for (let si = 0; si < c1.sessions.length; si++) {
+      const sess = c1.sessions[si];
+      const hasNote = si === 1 && libId;
+      await db.run(
+        `INSERT INTO classroom_sessions (
+           teacher_id, grade_class, session_date, activity_type, book_title, book_author,
+           cover_color, cover_image, notes, present_count, librarian_note, librarian_reaction, reviewed_by, reviewed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        teacherId,
+        c1.teacher.grade_class,
+        sess.session_date,
+        sess.activity_type,
+        sess.book_title,
+        sess.book_author,
+        sess.cover_color || '#1F4D3A',
+        sess.cover_image || '',
+        sess.notes,
+        c1StudentIds.length,
+        hasNote ? 'Kegiatan read aloud yang seru sekali, Bu Rina! Anak-anak kelas 1 Bintang jadi makin percaya diri.' : '',
+        hasNote ? '⭐' : '',
+        hasNote ? libId : null,
+        hasNote ? `${sess.session_date} 15:00:00` : null
+      );
+    }
+
+    // Add independent cart check-ins + storytelling logs per student across Nov & early Dec
+    const checkInDates = ['2026-11-03', '2026-11-17', '2026-12-01'];
+    for (let idx = 0; idx < c1StudentIds.length; idx++) {
+      const st = c1StudentIds[idx];
+      const bookCount = await db.get('SELECT COUNT(*) AS cnt FROM books WHERE user_id = ?', st.id);
+      if (bookCount && Number(bookCount.cnt) > 0) continue;
+
+      const favBook = c1.cartBooks[st.favIdx % c1.cartBooks.length];
+      const secondBook = c1.cartBooks[(st.favIdx + 1) % c1.cartBooks.length];
+
+      const b1Res = await db.run(
+        `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'finished', ?, ?, 'school_library', ?, ?)`,
+        st.id,
+        favBook.title,
+        favBook.author,
+        favBook.genre,
+        favBook.total_pages,
+        favBook.total_pages,
+        favBook.cover_color,
+        favBook.cover_image,
+        '2026-11-03',
+        '2026-11-17'
+      );
+
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+         VALUES (?, ?, ?, 0, ?, ?, ?, 'Reflection', ?, 'cart_checkin', ?)`,
+        st.id,
+        b1Res.lastInsertRowid,
+        checkInDates[0],
+        Math.floor(favBook.total_pages / 2),
+        Math.floor(favBook.total_pages / 2),
+        `Selasa Literasi: Memilih "${favBook.title}" dari Gerobak Kelas 1 Bintang.`,
+        teacherId,
+        st.mood
+      );
+
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Book Finished', ?, 'cart_checkin', ?)`,
+        st.id,
+        b1Res.lastInsertRowid,
+        checkInDates[1],
+        Math.floor(favBook.total_pages / 2),
+        favBook.total_pages,
+        favBook.total_pages - Math.floor(favBook.total_pages / 2),
+        `Selesai membaca "${favBook.title}" di Selasa Literasi!`,
+        teacherId,
+        st.mood
+      );
+
+      // Storytelling session log
+      const storySess = c1.sessions[1];
+      const bStoryRes = await db.run(
+        `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, started_at, finished_at)
+         VALUES (?, ?, ?, 'Cerita Karakter', ?, ?, 'finished', ?, ?, 'school_library', ?, ?)`,
+        st.id,
+        storySess.book_title,
+        storySess.book_author,
+        storySess.total_pages,
+        storySess.total_pages,
+        storySess.cover_color,
+        storySess.cover_image,
+        storySess.session_date,
+        storySess.session_date
+      );
+
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+         VALUES (?, ?, ?, 0, ?, ?, ?, 'Club Discussion Idea', ?, 'storytelling', '🤩')`,
+        st.id,
+        bStoryRes.lastInsertRowid,
+        storySess.session_date,
+        storySess.total_pages,
+        storySess.total_pages,
+        storySess.notes,
+        teacherId
+      );
+
+      // Early December check-in for most students
+      if (idx < 12) {
+        const b2Res = await db.run(
+          `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, started_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'reading', ?, ?, 'school_library', ?)`,
+          st.id,
+          secondBook.title,
+          secondBook.author,
+          secondBook.genre,
+          secondBook.total_pages,
+          Math.min(secondBook.total_pages, 18),
+          secondBook.cover_color,
+          secondBook.cover_image,
+          checkInDates[2]
+        );
+
+        await db.run(
+          `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+           VALUES (?, ?, ?, 0, ?, ?, ?, 'Reflection', ?, 'cart_checkin', ?)`,
+          st.id,
+          b2Res.lastInsertRowid,
+          checkInDates[2],
+          Math.min(secondBook.total_pages, 18),
+          Math.min(secondBook.total_pages, 18),
+          `Selasa Literasi Desember: Mulai membaca "${secondBook.title}" dari gerobak.`,
+          teacherId,
+          st.mood
+        );
+      }
+    }
+  }
+
+  return {
+    students_restored: addedStudents,
+    teacher_ready: Boolean(teacherId),
+    class_1_bintang_students: c1StudentIds.length,
+  };
 }
 
 module.exports = {

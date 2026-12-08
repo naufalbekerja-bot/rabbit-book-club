@@ -1,0 +1,509 @@
+const express = require('express');
+const crypto = require('node:crypto');
+const { hashPassword } = require('../auth');
+const { AVATAR_COLORS, todayISO } = require('../db');
+const { computeStudentStats } = require('../stats');
+
+const ALLOWED_SESSION_TYPES = new Set(['storytelling', 'read_together']);
+const ALLOWED_MOODS = new Set(['', '🤩', '😊', '🤔', '👍']);
+const COVER_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
+
+function slugUsername(cls, name) {
+  const cleanCls = String(cls || 'kelas')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const cleanName = String(name || 'siswa')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 14);
+  const rand = crypto.randomBytes(2).toString('hex');
+  return `${cleanCls}.${cleanName || 'siswa'}.${rand}`.slice(0, 30);
+}
+
+function validateOptionalCover(raw) {
+  if (!raw) return '';
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) &&
+    trimmed.length <= 700000
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+function createTeacherRoutes(db, authMiddleware) {
+  const router = express.Router();
+  router.use(authMiddleware.requireRole('teacher'));
+
+  async function ensureClassCart(gradeClass) {
+    let cart = await db.get(
+      'SELECT * FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) ORDER BY id ASC LIMIT 1',
+      gradeClass
+    );
+    if (!cart) {
+      const res = await db.run(
+        `INSERT INTO book_carts (name, assigned_class, notes) VALUES (?, ?, ?)`,
+        `Gerobak Kelas ${gradeClass}`,
+        gradeClass,
+        `Gerobak buku untuk kegiatan Selasa Literasi kelas ${gradeClass}`
+      );
+      cart = await db.get('SELECT * FROM book_carts WHERE id = ?', res.lastInsertRowid);
+    }
+    return cart;
+  }
+
+  async function findOrCreateStudentBook(studentId, info) {
+    const cleanTitle = String(info.title || '').trim();
+    const existing = await db.get(
+      'SELECT * FROM books WHERE user_id = ? AND LOWER(title) = LOWER(?) LIMIT 1',
+      studentId,
+      cleanTitle
+    );
+    const validCover = validateOptionalCover(info.cover_image);
+    if (existing) {
+      if (validCover && !existing.cover_image) {
+        await db.run('UPDATE books SET cover_image = ? WHERE id = ?', validCover, existing.id);
+        existing.cover_image = validCover;
+      }
+      return existing;
+    }
+
+    const totalPages = Math.max(1, Number.parseInt(info.total_pages || '32', 10) || 32);
+    const today = todayISO();
+    const source = info.book_source === 'personal' ? 'personal' : 'school_library';
+    const res = await db.run(
+      `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, started_at)
+       VALUES (?, ?, ?, ?, ?, 0, 'reading', ?, ?, ?, ?)`,
+      studentId,
+      cleanTitle,
+      String(info.author || '').trim(),
+      String(info.genre || 'Cerita Anak').trim() || 'Cerita Anak',
+      totalPages,
+      COVER_COLORS.includes(info.cover_color) ? info.cover_color : '#1F4D3A',
+      validCover,
+      source,
+      today
+    );
+    return db.get('SELECT * FROM books WHERE id = ?', res.lastInsertRowid);
+  }
+
+  // Full teacher dashboard for their assigned class
+  router.get('/dashboard', async (req, res) => {
+    const gradeClass = req.user.grade_class || '1 Bintang';
+    const today = todayISO();
+
+    const students = await db.all(
+      `SELECT id, username, full_name, grade_class, avatar_color, created_at
+       FROM users
+       WHERE role = 'student' AND LOWER(grade_class) = LOWER(?)
+       ORDER BY LOWER(full_name) ASC`,
+      gradeClass
+    );
+
+    const studentRoster = await Promise.all(
+      students.map(async (s) => {
+        const [stats, latestLog, todayLogs, latestBook] = await Promise.all([
+          computeStudentStats(db, s.id),
+          db.get(
+            `SELECT l.log_date, l.mood_reaction, l.activity_mode, l.pages_read, b.title AS book_title
+             FROM reading_logs l
+             JOIN books b ON b.id = l.book_id
+             WHERE l.user_id = ?
+             ORDER BY l.log_date DESC, l.id DESC
+             LIMIT 1`,
+            s.id
+          ),
+          db.all(
+            `SELECT l.id, l.pages_read, l.mood_reaction, l.activity_mode, b.title AS book_title, b.cover_image AS book_cover_image
+             FROM reading_logs l
+             JOIN books b ON b.id = l.book_id
+             WHERE l.user_id = ? AND l.log_date = ?
+             ORDER BY l.id DESC`,
+            s.id,
+            today
+          ),
+          db.get(
+            `SELECT title, current_page, total_pages, status, cover_image
+             FROM books
+             WHERE user_id = ?
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 1`,
+            s.id
+          ),
+        ]);
+
+        return {
+          ...s,
+          stats,
+          logged_today: todayLogs.length > 0,
+          today_count: todayLogs.length,
+          today_logs: todayLogs,
+          latest_log: latestLog || null,
+          latest_book: latestBook || null,
+        };
+      })
+    );
+
+    const cart = await ensureClassCart(gradeClass);
+    const cartBooks = await db.all(
+      'SELECT * FROM cart_books WHERE cart_id = ? ORDER BY id DESC',
+      cart.id
+    );
+
+    const sessions = await db.all(
+      `SELECT * FROM classroom_sessions
+       WHERE LOWER(grade_class) = LOWER(?)
+       ORDER BY session_date DESC, id DESC
+       LIMIT 30`,
+      gradeClass
+    );
+
+    const topBooks = await db.all(
+      `SELECT b.title, b.author, b.cover_image, b.cover_color, COUNT(l.id) AS read_count
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       JOIN books b ON b.id = l.book_id
+       WHERE u.role = 'student' AND LOWER(u.grade_class) = LOWER(?)
+       GROUP BY b.title, b.author, b.cover_image, b.cover_color
+       ORDER BY read_count DESC, b.title ASC
+       LIMIT 5`,
+      gradeClass
+    );
+
+    const totalPagesClass = studentRoster.reduce((acc, s) => acc + s.stats.total_pages_logged, 0);
+    const totalBooksFinished = studentRoster.reduce((acc, s) => acc + s.stats.books_finished, 0);
+    const totalLogsClass = studentRoster.reduce((acc, s) => acc + s.stats.total_logs, 0);
+    const topReaders = [...studentRoster]
+      .sort((a, b) => b.stats.total_logs - a.stats.total_logs || b.stats.total_pages_logged - a.stats.total_pages_logged)
+      .slice(0, 5)
+      .map((s) => ({
+        id: s.id,
+        full_name: s.full_name,
+        avatar_color: s.avatar_color,
+        total_logs: s.stats.total_logs,
+        books_finished: s.stats.books_finished,
+        total_pages_logged: s.stats.total_pages_logged,
+      }));
+
+    res.json({
+      teacher: req.user,
+      grade_class: gradeClass,
+      summary: {
+        total_students: studentRoster.length,
+        logged_today_count: studentRoster.filter((s) => s.logged_today).length,
+        total_sessions: sessions.length,
+        total_pages: totalPagesClass,
+        total_books_finished: totalBooksFinished,
+        total_logs: totalLogsClass,
+        cart_book_count: cartBooks.length,
+      },
+      students: studentRoster,
+      cart,
+      cart_books: cartBooks,
+      sessions,
+      appreciation: {
+        top_books: topBooks.map((b) => ({ ...b, read_count: Number(b.read_count) || 0 })),
+        top_readers: topReaders,
+      },
+    });
+  });
+
+  // Add a student to the teacher's class
+  router.post('/students', async (req, res) => {
+    const cleanName = String((req.body && req.body.full_name) || '').trim();
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      return res.status(400).json({ error: 'Student name must be 2–80 characters.' });
+    }
+
+    const gradeClass = req.user.grade_class || '1 Bintang';
+    const username = slugUsername(gradeClass, cleanName);
+    const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+    const randomPass = hashPassword(crypto.randomBytes(8).toString('hex'));
+
+    const result = await db.run(
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+       VALUES (?, NULL, ?, ?, 'student', ?, ?)`,
+      username,
+      cleanName,
+      randomPass,
+      gradeClass,
+      color
+    );
+
+    const student = await db.get(
+      'SELECT id, username, full_name, grade_class, avatar_color, created_at FROM users WHERE id = ?',
+      result.lastInsertRowid
+    );
+    return res.status(201).json({ student });
+  });
+
+  router.get('/students/:id', async (req, res) => {
+    const studentId = Number.parseInt(req.params.id, 10);
+    const gradeClass = req.user.grade_class || '1 Bintang';
+    const student = await db.get(
+      `SELECT id, username, full_name, grade_class, avatar_color, created_at
+       FROM users
+       WHERE id = ? AND role = 'student' AND LOWER(grade_class) = LOWER(?)`,
+      studentId,
+      gradeClass
+    );
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found in your class.' });
+    }
+
+    const [stats, books, logs] = await Promise.all([
+      computeStudentStats(db, studentId),
+      db.all('SELECT * FROM books WHERE user_id = ? ORDER BY updated_at DESC, id DESC', studentId),
+      db.all(
+        `SELECT l.*, b.title AS book_title, b.author AS book_author, b.cover_image AS book_cover_image
+         FROM reading_logs l
+         JOIN books b ON b.id = l.book_id
+         WHERE l.user_id = ?
+         ORDER BY l.log_date DESC, l.id DESC`,
+        studentId
+      ),
+    ]);
+
+    return res.json({ student, stats, books, logs });
+  });
+
+  // Record a collective Teacher Storytelling / Read Aloud session
+  router.post('/sessions', async (req, res) => {
+    const {
+      session_date,
+      activity_type = 'storytelling',
+      book_title = '',
+      book_author = '',
+      total_pages = 32,
+      cover_image = '',
+      cover_color = '#1F4D3A',
+      notes = '',
+      student_ids = [],
+    } = req.body || {};
+
+    const cleanTitle = String(book_title).trim();
+    if (!cleanTitle || cleanTitle.length > 140) {
+      return res.status(400).json({ error: 'Book title is required.' });
+    }
+    const cleanDate =
+      typeof session_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(session_date)
+        ? session_date
+        : todayISO();
+    const cleanType = ALLOWED_SESSION_TYPES.has(activity_type) ? activity_type : 'storytelling';
+    const cleanNotes = String(notes || '').trim().slice(0, 1000);
+    const pagesNum = Math.max(1, Math.min(2000, Number.parseInt(total_pages, 10) || 32));
+    const safeCover = validateOptionalCover(cover_image);
+    const safeColor = COVER_COLORS.includes(cover_color) ? cover_color : '#1F4D3A';
+    const gradeClass = req.user.grade_class || '1 Bintang';
+
+    const classStudents = await db.all(
+      `SELECT id FROM users WHERE role = 'student' AND LOWER(grade_class) = LOWER(?)`,
+      gradeClass
+    );
+    const allowedIds = new Set(classStudents.map((s) => s.id));
+    const selectedIds = Array.isArray(student_ids)
+      ? student_ids.map((id) => Number(id)).filter((id) => allowedIds.has(id))
+      : [];
+
+    if (selectedIds.length === 0) {
+      return res.status(400).json({ error: 'Please select at least one attending student.' });
+    }
+
+    const sessRes = await db.run(
+      `INSERT INTO classroom_sessions (
+         teacher_id, grade_class, session_date, activity_type, book_title, book_author,
+         cover_color, cover_image, notes, present_count
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      req.user.id,
+      gradeClass,
+      cleanDate,
+      cleanType,
+      cleanTitle,
+      String(book_author || '').trim(),
+      safeColor,
+      safeCover,
+      cleanNotes,
+      selectedIds.length
+    );
+
+    const reflectionText =
+      cleanNotes ||
+      `Selasa Literasi (Storytelling / Read Aloud Guru): "${cleanTitle}"`;
+
+    for (const sid of selectedIds) {
+      const book = await findOrCreateStudentBook(sid, {
+        title: cleanTitle,
+        author: book_author,
+        total_pages: pagesNum,
+        cover_image: safeCover,
+        cover_color: safeColor,
+      });
+
+      const pageFrom = book.current_page;
+      const pageTo = book.total_pages;
+      const pagesRead = Math.max(1, pageTo - pageFrom);
+
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Club Discussion Idea', ?, ?, '🤩')`,
+        sid,
+        book.id,
+        cleanDate,
+        pageFrom,
+        pageTo,
+        pagesRead,
+        reflectionText,
+        req.user.id,
+        cleanType
+      );
+
+      await db.run(
+        `UPDATE books SET current_page = ?, status = 'finished', finished_at = COALESCE(finished_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        pageTo,
+        cleanDate,
+        book.id
+      );
+    }
+
+    const session = await db.get(
+      'SELECT * FROM classroom_sessions WHERE id = ?',
+      sessRes.lastInsertRowid
+    );
+    return res.status(201).json({ session, logged_students: selectedIds.length });
+  });
+
+  // Record a student's independent reading ("Baca Buku Bersama") — supports camera cover photo, pages read, student-chosen mood, and multiple books per day
+  router.post('/checkin', async (req, res) => {
+    const {
+      student_id,
+      cart_book_id,
+      book_title = '',
+      book_author = '',
+      total_pages = 32,
+      pages_read,
+      cover_image = '',
+      cover_color = '#1F4D3A',
+      finished = false,
+      mood_reaction = '😊',
+      note = '',
+      log_date,
+    } = req.body || {};
+
+    const gradeClass = req.user.grade_class || '1 Bintang';
+    const student = await db.get(
+      `SELECT id, full_name FROM users WHERE id = ? AND role = 'student' AND LOWER(grade_class) = LOWER(?)`,
+      Number.parseInt(student_id, 10),
+      gradeClass
+    );
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found in your class.' });
+    }
+
+    let bookMeta = {
+      title: String(book_title).trim(),
+      author: String(book_author || '').trim(),
+      genre: 'Cerita Anak',
+      total_pages: Math.max(1, Number.parseInt(total_pages, 10) || 32),
+      cover_image: validateOptionalCover(cover_image),
+      cover_color,
+      book_source: cart_book_id ? 'school_library' : 'personal',
+    };
+
+    if (cart_book_id) {
+      const cb = await db.get('SELECT * FROM cart_books WHERE id = ?', Number(cart_book_id));
+      if (cb) {
+        bookMeta = {
+          title: cb.title,
+          author: cb.author,
+          genre: cb.genre,
+          total_pages: cb.total_pages,
+          cover_image: bookMeta.cover_image || cb.cover_image,
+          cover_color: cb.cover_color,
+          book_source: 'school_library',
+        };
+      }
+    }
+
+    if (!bookMeta.title) {
+      return res.status(400).json({ error: 'Please choose a book from the cart or enter a title.' });
+    }
+
+    const cleanDate =
+      typeof log_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(log_date)
+        ? log_date
+        : todayISO();
+    const cleanMood = ALLOWED_MOODS.has(mood_reaction) ? mood_reaction : '😊';
+
+    const book = await findOrCreateStudentBook(student.id, bookMeta);
+    const pageFrom = book.current_page;
+    const isFinished = Boolean(finished);
+
+    const parsedPagesRead =
+      pages_read !== undefined && pages_read !== null && pages_read !== ''
+        ? Math.max(1, Number.parseInt(pages_read, 10) || 1)
+        : null;
+
+    let pageTo;
+    let actualPagesRead;
+    let nextTotalPages = book.total_pages;
+
+    if (parsedPagesRead !== null) {
+      actualPagesRead = parsedPagesRead;
+      pageTo = pageFrom + actualPagesRead;
+      if (pageTo > nextTotalPages) {
+        nextTotalPages = pageTo;
+      }
+    } else if (isFinished) {
+      pageTo = nextTotalPages;
+      actualPagesRead = Math.max(1, pageTo - pageFrom);
+    } else {
+      actualPagesRead = Math.max(1, Math.min(15, nextTotalPages - pageFrom || 10));
+      pageTo = Math.min(nextTotalPages, pageFrom + actualPagesRead);
+    }
+
+    const statusAfter = isFinished || pageTo >= nextTotalPages ? 'finished' : 'reading';
+
+    const reflection =
+      String(note || '').trim() ||
+      `Baca Buku Bersama: Membaca "${book.title}" (${actualPagesRead} halaman)`;
+
+    const logRes = await db.run(
+      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cart_checkin', ?)`,
+      student.id,
+      book.id,
+      cleanDate,
+      pageFrom,
+      pageTo,
+      actualPagesRead,
+      reflection,
+      statusAfter === 'finished' ? 'Book Finished' : 'Reflection',
+      req.user.id,
+      cleanMood
+    );
+
+    await db.run(
+      `UPDATE books
+       SET total_pages = ?, current_page = ?, status = ?,
+           finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE finished_at END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      nextTotalPages,
+      pageTo,
+      statusAfter,
+      statusAfter,
+      cleanDate,
+      book.id
+    );
+
+    const log = await db.get('SELECT * FROM reading_logs WHERE id = ?', logRes.lastInsertRowid);
+    return res.status(201).json({ log });
+  });
+
+  return router;
+}
+
+module.exports = { createTeacherRoutes };

@@ -790,11 +790,12 @@ window.RabbitStudentView = (() => {
                           <div style="flex:1;min-width:0;">
                             <div class="journal-head">
                               <div>
-                                <div class="journal-book">${escapeHtml(l.book_title)}</div>
+                                <div class="journal-book">${escapeHtml(l.book_title)} ${escapeHtml(l.mood_reaction || '')}</div>
                                 <div class="journal-meta">
                                   <span>${escapeHtml(formatDate(l.log_date))}</span>
                                   <span>·</span>
                                   <span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
+                                  ${l.activity_mode === 'library_visit' ? `<span class="badge badge-library">${escapeHtml(t('badge_library_visit'))}</span>` : ''}
                                   <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>
                                 </div>
                               </div>
@@ -860,9 +861,10 @@ window.RabbitStudentView = (() => {
                 <div class="feed-grid">
                   ${visibleFeed
                     .map((p) => {
-                      const isOwnPost = p.user_id === user.id;
-                      const isMyComment = p.peer_comment_by === user.id;
-                      const hasOtherComment = Boolean(p.peer_comment) && !isMyComment;
+                      const isTeacherSession = p.feed_type === 'teacher_session';
+                      const isOwnPost = isTeacherSession || p.user_id === user.id;
+                      const isMyComment = !isTeacherSession && p.peer_comment_by === user.id;
+                      const hasOtherComment = !isTeacherSession && Boolean(p.peer_comment) && !isMyComment;
                       const pct = p.book_total_pages
                         ? Math.min(100, Math.round((p.book_current_page / p.book_total_pages) * 100))
                         : 0;
@@ -887,8 +889,14 @@ window.RabbitStudentView = (() => {
                                       <span>·</span>
                                       <span>${escapeHtml(formatDate(p.log_date))}</span>
                                       <span>·</span>
-                                      <span>${escapeHtml(t('pages_jump', { from: p.page_from, to: p.page_to, read: p.pages_read }))} (${pct}%)</span>
-                                      <span class="badge badge-green">${escapeHtml(translateTag(p.tag))}</span>
+                                      ${
+                                        isTeacherSession
+                                          ? `<span class="badge badge-orange">${escapeHtml(t('t_badge_teacher_readaloud', { count: p.present_count || 0 }))}</span>`
+                                          : `<span>${escapeHtml(t('pages_jump', { from: p.page_from, to: p.page_to, read: p.pages_read }))} (${pct}%)</span>
+                                             ${p.mood_reaction ? `<span>${escapeHtml(p.mood_reaction)}</span>` : ''}
+                                             ${p.activity_mode === 'library_visit' ? `<span class="badge badge-library">${escapeHtml(t('badge_library_visit'))}</span>` : ''}
+                                             <span class="badge badge-green">${escapeHtml(translateTag(p.tag))}</span>`
+                                      }
                                     </div>
                                   </div>
                                 </div>

@@ -1,0 +1,512 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createApp } = require('../src/app');
+const { lookupIsbn } = require('../src/isbnLookup');
+
+function extractCookie(setCookieHeader) {
+  if (!setCookieHeader) return '';
+  const first = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
+  return first.split(';')[0];
+}
+
+async function startTestServer() {
+  const mockIsbnLookup = async (raw) => {
+    if (raw === '9786022916628') {
+      return {
+        book: {
+          isbn: '9786022916628',
+          title: 'Laskar Pelangi',
+          author: 'Andrea Hirata',
+          total_pages: 529,
+          genre: 'Indonesian Literature',
+          cover_image: '',
+        },
+      };
+    }
+    return { error: 'Invalid ISBN. Please enter 10 or 13 digits.', status: 400 };
+  };
+  const { app, db } = await createApp({
+    dbPath: ':memory:',
+    seedDemo: true,
+    sessionSecret: 'test-secret',
+    isbnLookup: mockIsbnLookup,
+  });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function request(path, options = {}) {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: options.method || 'GET',
+      headers: {
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.cookie ? { Cookie: options.cookie } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // non-JSON (e.g. CSV)
+    }
+    return { status: res.status, headers: res.headers, text, json };
+  }
+
+  return { server, db, baseUrl, request };
+}
+
+test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', async (t) => {
+  const { server, db, baseUrl, request } = await startTestServer();
+  t.after(async () => {
+    server.close();
+    await db.close();
+  });
+
+  // 1. Public club info does not leak club_code
+  const info = await request('/api/auth/club-info');
+  assert.equal(info.status, 200);
+  assert.equal(info.json.school_name, 'Labschool Cibubur');
+  assert.equal(info.json.club_name, 'Friday Book Club');
+  assert.equal(info.json.club_code, undefined);
+
+  // 2. Student registration rejects wrong club code
+  const badReg = await request('/api/auth/register', {
+    method: 'POST',
+    body: {
+      full_name: 'Dewi Lestari',
+      username: 'dewi.lestari',
+      grade_class: '7A',
+      password: 'password123',
+      club_code: 'WRONGCODE',
+    },
+  });
+  assert.equal(badReg.status, 403);
+
+  // 3. Student registration succeeds with valid club code
+  const goodReg = await request('/api/auth/register', {
+    method: 'POST',
+    body: {
+      full_name: 'Dewi Lestari',
+      username: 'dewi.lestari',
+      grade_class: '7A',
+      password: 'password123',
+      club_code: 'fridaybook2026', // case-insensitive check
+    },
+  });
+  assert.equal(goodReg.status, 201);
+  assert.equal(goodReg.json.user.role, 'student');
+  const studentCookie = extractCookie(goodReg.headers.get('set-cookie'));
+  assert.ok(studentCookie.includes('rabbit_session='));
+
+  // 4. Student cannot access librarian endpoints
+  const forbidden = await request('/api/librarian/overview', { cookie: studentCookie });
+  assert.equal(forbidden.status, 403);
+
+  // 5. Student adds a book (with cover photo) and logs reading progress + reflection
+  const tinyJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP///8A/wD/AP//2wBDAP///8A/wD/AP//wgARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdAB//2Q==';
+  const badCover = await request('/api/student/books', {
+    method: 'POST',
+    cookie: studentCookie,
+    body: {
+      title: 'Bad Cover Book',
+      total_pages: 100,
+      cover_image: 'not-an-image',
+    },
+  });
+  assert.equal(badCover.status, 400);
+
+  const addBook = await request('/api/student/books', {
+    method: 'POST',
+    cookie: studentCookie,
+    body: {
+      title: 'Perahu Kertas',
+      author: 'Dee Lestari',
+      genre: 'Indonesian Literature',
+      total_pages: 444,
+      current_page: 20,
+      status: 'reading',
+      book_source: 'school_library',
+      isbn: '9789791227780',
+      cover_image: tinyJpeg,
+    },
+  });
+  assert.equal(addBook.status, 201);
+  assert.equal(addBook.json.book.cover_image, tinyJpeg);
+  assert.equal(addBook.json.book.book_source, 'school_library');
+  assert.equal(addBook.json.book.isbn, '9789791227780');
+  const bookId = addBook.json.book.id;
+
+  // 5b. ISBN lookup endpoint works for authenticated users
+  const isbnOk = await request('/api/books/isbn/9786022916628', { cookie: studentCookie });
+  assert.equal(isbnOk.status, 200);
+  assert.equal(isbnOk.json.book.title, 'Laskar Pelangi');
+  assert.equal(isbnOk.json.book.total_pages, 529);
+
+  const logEntry = await request('/api/student/logs', {
+    method: 'POST',
+    cookie: studentCookie,
+    body: {
+      book_id: bookId,
+      page_to: 65,
+      tag: 'Club Discussion Idea',
+      reflection: 'Kugy is such an imaginative character!',
+    },
+  });
+  assert.equal(logEntry.status, 201);
+  assert.equal(logEntry.json.log.pages_read, 45);
+  assert.equal(logEntry.json.log.page_from, 20);
+  assert.equal(logEntry.json.log.page_to, 65);
+  const logId = logEntry.json.log.id;
+
+  // Verify book bookmark updated
+  const dash = await request('/api/student/dashboard', { cookie: studentCookie });
+  assert.equal(dash.status, 200);
+  assert.equal(dash.json.books[0].current_page, 65);
+  assert.equal(dash.json.stats.total_pages_logged, 45);
+  assert.equal(dash.json.stats.streak_days, 1);
+
+  // 6. Librarian logs in and reviews student progress
+  const libLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'librarian', password: 'rabbit-lib-2026' },
+  });
+  assert.equal(libLogin.status, 200);
+  assert.equal(libLogin.json.user.role, 'librarian');
+  const libCookie = extractCookie(libLogin.headers.get('set-cookie'));
+
+  const overview = await request('/api/librarian/overview', { cookie: libCookie });
+  assert.equal(overview.status, 200);
+  const dewi = overview.json.students.find((s) => s.username === 'dewi.lestari');
+  assert.ok(dewi);
+  assert.equal(dewi.stats.total_pages_logged, 45);
+
+  // Librarian can update their display name
+  const renameLib = await request('/api/auth/profile', {
+    method: 'PATCH',
+    cookie: libCookie,
+    body: { full_name: 'Naufal (Librarian)' },
+  });
+  assert.equal(renameLib.status, 200);
+  assert.equal(renameLib.json.user.full_name, 'Naufal (Librarian)');
+
+  // 7. Librarian leaves encouragement on Siti's reading log
+  const feedback = await request(`/api/librarian/logs/${logId}/feedback`, {
+    method: 'POST',
+    cookie: libCookie,
+    body: {
+      reaction: '⭐',
+      note: 'Great observation, Siti! Share this on Friday.',
+    },
+  });
+  assert.equal(feedback.status, 200);
+  assert.equal(feedback.json.log.librarian_reaction, '⭐');
+
+  // Student sees the librarian's note on their dashboard
+  const dashAfter = await request('/api/student/dashboard', { cookie: studentCookie });
+  assert.equal(dashAfter.json.logs[0].librarian_note, 'Great observation, Siti! Share this on Friday.');
+
+  // 7b. Club Feed & single peer comment rules
+  const feedRes = await request('/api/club/feed', { cookie: studentCookie });
+  assert.equal(feedRes.status, 200);
+  const sitiPost = feedRes.json.posts.find((p) => p.id === logId);
+  assert.ok(sitiPost);
+  assert.equal(sitiPost.book_cover_image, tinyJpeg);
+  assert.equal(sitiPost.book_source, 'school_library');
+
+  // Author cannot comment on own post
+  const selfComment = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'POST',
+    cookie: studentCookie,
+    body: { comment: 'Commenting on myself' },
+  });
+  assert.equal(selfComment.status, 403);
+
+  // Another student (Nadia) adds the 1 allowed peer comment
+  const nadiaLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'nadia.putri', password: 'student123' },
+  });
+  const nadiaCookie = extractCookie(nadiaLogin.headers.get('set-cookie'));
+
+  const firstPeer = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'POST',
+    cookie: nadiaCookie,
+    body: { comment: 'I loved Perahu Kertas too!' },
+  });
+  assert.equal(firstPeer.status, 200);
+  assert.equal(firstPeer.json.post.peer_comment, 'I loved Perahu Kertas too!');
+
+  // A third student (Rafi) cannot add a second peer comment
+  const rafiLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'rafi.pratama', password: 'student123' },
+  });
+  const rafiCookie = extractCookie(rafiLogin.headers.get('set-cookie'));
+
+  const secondPeer = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'POST',
+    cookie: rafiCookie,
+    body: { comment: 'Second comment should be blocked' },
+  });
+  assert.equal(secondPeer.status, 409);
+
+  // Nadia can delete her comment, freeing the slot
+  const delComment = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'DELETE',
+    cookie: nadiaCookie,
+  });
+  assert.equal(delComment.status, 200);
+
+  // 8. Librarian exports CSV safely
+  const csv = await request('/api/librarian/export.csv', { cookie: libCookie });
+  assert.equal(csv.status, 200);
+  assert.ok(csv.text.includes('Dewi Lestari'));
+  assert.ok(csv.text.includes('Perahu Kertas'));
+
+  // Librarian exports Excel (.xlsx) with 3 sheets and 2 native charts
+  const xlsxRes = await fetch(`${baseUrl}/api/librarian/export.xlsx`, {
+    headers: { Cookie: libCookie },
+  });
+  assert.equal(xlsxRes.status, 200);
+  const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer());
+  const JSZip = require('jszip');
+  const ExcelJS = require('exceljs');
+  const zip = await JSZip.loadAsync(xlsxBuf);
+  assert.ok(zip.file('xl/charts/chart1.xml'), 'chart1.xml should exist');
+  assert.ok(zip.file('xl/charts/chart2.xml'), 'chart2.xml should exist');
+  assert.ok(zip.file('xl/drawings/drawing1.xml'), 'drawing1.xml should exist');
+  const sheet1Xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  assert.ok(sheet1Xml.includes('rIdRabbitDraw1'));
+
+  const checkWb = new ExcelJS.Workbook();
+  await checkWb.xlsx.load(xlsxBuf);
+  assert.deepEqual(
+    checkWb.worksheets.map((ws) => ws.name),
+    ['Ringkasan & Grafik', 'Progres Siswa', 'Jurnal Bacaan Lengkap']
+  );
+
+  // Librarian can restore/load November demo dataset safely
+  const loadDemo = await request('/api/librarian/load-demo-november', {
+    method: 'POST',
+    cookie: libCookie,
+  });
+  assert.equal(loadDemo.status, 200);
+  assert.equal(loadDemo.json.ok, true);
+
+  // 9. Deleting the log reverts bookmark cleanly
+  const delLog = await request(`/api/student/logs/${logId}`, {
+    method: 'DELETE',
+    cookie: studentCookie,
+  });
+  assert.equal(delLog.status, 200);
+
+  // 10. Librarian creates a Teacher account; Teacher runs Tuesday Literacy session & quick check-in
+  const forbiddenTeacher = await request('/api/librarian/teachers', {
+    method: 'POST',
+    cookie: studentCookie,
+    body: { full_name: 'Fake', username: 'fake.guru', grade_class: '2A', password: 'password123' },
+  });
+  assert.equal(forbiddenTeacher.status, 403);
+
+  const createTeacher = await request('/api/librarian/teachers', {
+    method: 'POST',
+    cookie: libCookie,
+    body: {
+      full_name: 'Pak Dani (Guru 2A)',
+      username: 'guru.2a',
+      grade_class: '2A',
+      password: 'password123',
+    },
+  });
+  assert.equal(createTeacher.status, 201);
+  assert.equal(createTeacher.json.teacher.grade_class, '2A');
+
+  // Sign in as seeded Teacher (Ibu Rina, Class 1 Bintang)
+  const teacherLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'guru.1bintang', password: 'guru123' },
+  });
+  assert.equal(teacherLogin.status, 200);
+  assert.equal(teacherLogin.json.user.role, 'teacher');
+  const teacherCookie = extractCookie(teacherLogin.headers.get('set-cookie'));
+
+  const tDash = await request('/api/teacher/dashboard', { cookie: teacherCookie });
+  assert.equal(tDash.status, 200);
+  assert.equal(tDash.json.grade_class, '1 Bintang');
+  assert.equal(tDash.json.students.length, 15);
+  assert.ok(tDash.json.cart_books.length >= 6);
+
+  // Teacher adds a new student without email/password
+  const addClassStudent = await request('/api/teacher/students', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: { full_name: 'Zaki Pratama' },
+  });
+  assert.equal(addClassStudent.status, 201);
+  const zakiId = addClassStudent.json.student.id;
+
+  // Teacher logs a 1-click Storytelling / Read Aloud session
+  const storySession = await request('/api/teacher/sessions', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      activity_type: 'storytelling',
+      book_title: 'Dongeng Kancil Cerdik',
+      book_author: 'Kak Bimo',
+      cover_image: tinyJpeg,
+      notes: 'Semua anak tertawa saat Kancil menipu buaya.',
+      student_ids: [zakiId],
+    },
+  });
+  assert.equal(storySession.status, 201);
+  assert.equal(storySession.json.logged_students, 1);
+  const sessId = storySession.json.session.id;
+
+  // Teacher's Read Aloud session appears in Librarian Reflections Feed & Club Feed, and Librarian can leave feedback
+  const libFeedCheck = await request('/api/librarian/overview', { cookie: libCookie });
+  const teacherPost = libFeedCheck.json.recent_logs.find(
+    (item) => item.feed_type === 'teacher_session' && item.id === sessId
+  );
+  assert.ok(teacherPost);
+  assert.equal(teacherPost.book_title, 'Dongeng Kancil Cerdik');
+
+  const sessFb = await request(`/api/librarian/sessions/${sessId}/feedback`, {
+    method: 'POST',
+    cookie: libCookie,
+    body: { reaction: '⭐', note: 'Sesi read aloud yang luar biasa!' },
+  });
+  assert.equal(sessFb.status, 200);
+  assert.equal(sessFb.json.session.librarian_reaction, '⭐');
+
+  // Librarian manages Book Cart contents (adds & removes a book)
+  const libCarts = (await request('/api/librarian/settings', { cookie: libCookie })).json.carts;
+  const libAddCartBook = await request(`/api/librarian/carts/${libCarts[0].id}/books`, {
+    method: 'POST',
+    cookie: libCookie,
+    body: { title: 'Buku Baru Pustakawan', author: 'Pustaka', total_pages: 40 },
+  });
+  assert.equal(libAddCartBook.status, 201);
+
+  // Teacher performs "Baca Buku Bersama" check-in for Zaki with 2 different books on the same day (camera photo + pages read + child reaction)
+  const cartBookId = tDash.json.cart_books[0].id;
+  const checkin1 = await request('/api/teacher/checkin', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      student_id: zakiId,
+      cart_book_id: cartBookId,
+      pages_read: 12,
+      finished: false,
+      mood_reaction: '🤩',
+    },
+  });
+  assert.equal(checkin1.status, 201);
+  assert.equal(checkin1.json.log.pages_read, 12);
+
+  const checkin2 = await request('/api/teacher/checkin', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      student_id: zakiId,
+      book_title: 'Buku Gambar Hewan',
+      pages_read: 20,
+      cover_image: tinyJpeg,
+      finished: true,
+      mood_reaction: '😊',
+    },
+  });
+  assert.equal(checkin2.status, 201);
+  assert.equal(checkin2.json.log.pages_read, 20);
+
+  const tDashAfter = await request('/api/teacher/dashboard', { cookie: teacherCookie });
+  const zakiRow = tDashAfter.json.students.find((s) => s.id === zakiId);
+  assert.equal(zakiRow.today_count, 3); // 1 storytelling + 2 independent books read today
+
+  // 11. Librarian records an in-library reading visit (even without borrowing!)
+  const forbiddenLibVisit = await request('/api/librarian/library-reading', {
+    method: 'POST',
+    cookie: studentCookie,
+    body: { student_id: zakiId, book_title: 'Test', pages_read: 5 },
+  });
+  assert.equal(forbiddenLibVisit.status, 403);
+
+  const libVisit = await request('/api/librarian/library-reading', {
+    method: 'POST',
+    cookie: libCookie,
+    body: {
+      student_id: zakiId,
+      book_title: 'Ensiklopedia Dinosaurus',
+      book_author: 'Tim Perpus',
+      pages_read: 18,
+      mood_reaction: '🤩',
+      note: 'Membaca antusias di meja baca perpustakaan saat jam istirahat.',
+    },
+  });
+  assert.equal(libVisit.status, 201);
+  assert.equal(libVisit.json.log.pages_read, 18);
+  assert.equal(libVisit.json.log.activity_mode, 'library_visit');
+  assert.equal(libVisit.json.log.mood_reaction, '🤩');
+});
+
+test('lookupIsbn merges Open Library and Google Books safely', async () => {
+  const mockFetch = async (url) => {
+    if (url.includes('openlibrary.org')) {
+      return {
+        ok: true,
+        json: async () => ({
+          'ISBN:9780547928227': {
+            title: 'The Hobbit',
+            authors: [{ name: 'J.R.R. Tolkien' }],
+            number_of_pages: 310,
+          },
+        }),
+      };
+    }
+    if (url.includes('googleapis.com')) {
+      return {
+        ok: true,
+        json: async () => ({
+          items: [{ volumeInfo: { categories: ['Fantasy'] } }],
+        }),
+      };
+    }
+    return { ok: false };
+  };
+
+  const res = await lookupIsbn('978-0-547-92822-7', mockFetch);
+  assert.equal(res.book.isbn, '9780547928227');
+  assert.equal(res.book.title, 'The Hobbit');
+  assert.equal(res.book.author, 'J.R.R. Tolkien');
+  assert.equal(res.book.total_pages, 310);
+  assert.equal(res.book.genre, 'Fantasy');
+
+  const invalid = await lookupIsbn('12345', mockFetch);
+  assert.equal(invalid.status, 400);
+});
+
+test('Vercel handlers (api/index.js and server.js) serve /api/health', async () => {
+  const prevDbPath = process.env.RABBIT_DB_PATH;
+  process.env.RABBIT_DB_PATH = ':memory:';
+  try {
+    const http = require('node:http');
+    for (const modPath of ['../api/index', '../server']) {
+      const handler = require(modPath);
+      const server = http.createServer((req, res) => handler(req, res));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+      const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+      const json = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(json.ok, true);
+      assert.equal(json.db, 'sqlite');
+      server.close();
+    }
+  } finally {
+    if (prevDbPath === undefined) delete process.env.RABBIT_DB_PATH;
+    else process.env.RABBIT_DB_PATH = prevDbPath;
+  }
+});

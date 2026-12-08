@@ -269,7 +269,9 @@ window.RabbitUI = (() => {
     const roleLabel =
       user.role === 'librarian'
         ? t('role_librarian')
-        : t('role_class_prefix', { cls: user.grade_class || '-' });
+        : user.role === 'teacher'
+          ? t('role_teacher_prefix', { cls: user.grade_class || '-' })
+          : t('role_class_prefix', { cls: user.grade_class || '-' });
 
     return `
       <header class="topbar">

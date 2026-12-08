@@ -84,6 +84,9 @@ window.RabbitAuthView = (() => {
                       <button type="button" class="btn btn-secondary btn-sm" data-demo-user="nadia.putri" data-demo-pw="student123">
                         ${escapeHtml(t('demo_student'))}
                       </button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-demo-user="guru.1bintang" data-demo-pw="guru123">
+                        ${escapeHtml(t('demo_teacher'))}
+                      </button>
                       <button type="button" class="btn btn-secondary btn-sm" data-demo-user="librarian" data-demo-pw="rabbit-lib-2026">
                         ${escapeHtml(t('demo_librarian'))}
                       </button>

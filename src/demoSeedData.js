@@ -421,4 +421,112 @@ function buildDemoStudents() {
   ];
 }
 
-module.exports = { buildDemoStudents };
+module.exports = { buildDemoStudents, buildClass1BintangDemo };
+
+function buildClass1BintangDemo() {
+  const cartBooks = [
+    {
+      title: 'Si Kancil & Buaya',
+      author: 'Dongeng Nusantara',
+      genre: 'Fabel',
+      total_pages: 32,
+      cover_color: '#2D6A4F',
+      cover_image: covers.kancil_buaya,
+    },
+    {
+      title: 'Kelinci & Kura-Kura',
+      author: 'Fabel Dunia',
+      genre: 'Fabel',
+      total_pages: 28,
+      cover_color: '#D96B27',
+      cover_image: covers.kelinci_kura,
+    },
+    {
+      title: 'Aku Anak Pemberani',
+      author: 'Clara Ng',
+      genre: 'Cerita Karakter',
+      total_pages: 36,
+      cover_color: '#1D63A8',
+      cover_image: covers.rara_pemberani,
+    },
+    {
+      title: 'Ensiklopedia Sains Anak',
+      author: 'Tim Sains SD',
+      genre: 'Sains Anak',
+      total_pages: 48,
+      cover_color: '#3F37C9',
+      cover_image: covers.sains_mini,
+    },
+    {
+      title: 'Jaga Bumi Yuk!',
+      author: 'Pustaka Hijau',
+      genre: 'Lingkungan',
+      total_pages: 30,
+      cover_color: '#386641',
+      cover_image: covers.sahabat_alam,
+    },
+    {
+      title: 'Rahasia Bintang Malam',
+      author: 'Kak Dira',
+      genre: 'Cerita Bergambar',
+      total_pages: 34,
+      cover_color: '#2B2D42',
+      cover_image: covers.bintang_kecil,
+    },
+  ];
+
+  const students = [
+    { username: '1bintang.arka', full_name: 'Arka Pratama', color: '#1F4D3A', favIdx: 0, mood: '🤩' },
+    { username: '1bintang.bilqis', full_name: 'Bilqis Azzahra', color: '#D96B27', favIdx: 2, mood: '😊' },
+    { username: '1bintang.candra', full_name: 'Candra Wijaya', color: '#2E6F95', favIdx: 3, mood: '🤩' },
+    { username: '1bintang.dafa', full_name: 'Dafa Ramadhan', color: '#7B4B94', favIdx: 1, mood: '👍' },
+    { username: '1bintang.elsa', full_name: 'Elsa Maharani', color: '#B84A39', favIdx: 5, mood: '🤩' },
+    { username: '1bintang.fathan', full_name: 'Fathan Alfarizi', color: '#3A7D44', favIdx: 0, mood: '😊' },
+    { username: '1bintang.gisel', full_name: 'Gisel Putri', color: '#8C5E3C', favIdx: 4, mood: '🤩' },
+    { username: '1bintang.haidar', full_name: 'Haidar Hakim', color: '#1F4D3A', favIdx: 3, mood: '👍' },
+    { username: '1bintang.intan', full_name: 'Intan Permata', color: '#D96B27', favIdx: 2, mood: '😊' },
+    { username: '1bintang.jihan', full_name: 'Jihan Nabila', color: '#2E6F95', favIdx: 5, mood: '🤩' },
+    { username: '1bintang.kenzo', full_name: 'Kenzo Mahendra', color: '#7B4B94', favIdx: 1, mood: '😊' },
+    { username: '1bintang.laila', full_name: 'Laila Kusuma', color: '#B84A39', favIdx: 4, mood: '👍' },
+    { username: '1bintang.mikail', full_name: 'Mikail Putra', color: '#3A7D44', favIdx: 0, mood: '🤩' },
+    { username: '1bintang.nayla', full_name: 'Nayla Salsabila', color: '#8C5E3C', favIdx: 2, mood: '😊' },
+    { username: '1bintang.ozil', full_name: 'Ozil Gunawan', color: '#1F4D3A', favIdx: 3, mood: '🤩' },
+  ];
+
+  const sessions = [
+    {
+      session_date: '2026-11-10',
+      activity_type: 'storytelling',
+      book_title: 'Si Kancil & Buaya',
+      book_author: 'Dongeng Nusantara',
+      notes: 'Selasa Literasi minggu ke-2: Ibu Rina membacakan dongeng Kancil & Buaya; anak-anak menebak cara Kancil menyeberangi sungai!',
+      cover_image: covers.kancil_buaya,
+      cover_color: '#2D6A4F',
+      total_pages: 32,
+    },
+    {
+      session_date: '2026-11-24',
+      activity_type: 'storytelling',
+      book_title: 'Aku Anak Pemberani',
+      book_author: 'Clara Ng',
+      notes: 'Selasa Literasi minggu ke-4: Diskusi bersama tentang keberanian menyapa teman baru di kelas 1 Bintang.',
+      cover_image: covers.rara_pemberani,
+      cover_color: '#1D63A8',
+      total_pages: 36,
+    },
+  ];
+
+  return {
+    teacher: {
+      username: 'guru.1bintang',
+      email: 'rina.1bintang@labschoolcibubur.sch.id',
+      full_name: 'Ibu Rina (Guru 1 Bintang)',
+      grade_class: '1 Bintang',
+      color: '#1F4D3A',
+    },
+    cartName: 'Gerobak Kelas 1 Bintang',
+    cartBooks,
+    students,
+    sessions,
+  };
+}
