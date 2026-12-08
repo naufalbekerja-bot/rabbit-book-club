@@ -1,0 +1,588 @@
+const ExcelJS = require('exceljs');
+const JSZip = require('jszip');
+const { computeStudentStats, shiftDateISO } = require('./stats');
+const { todayISO } = require('./db');
+
+function xmlEsc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildColumnChartXml({ title, seriesName, catFormula, valFormula, fillHex }) {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:date1904 val="0"/>
+  <c:lang val="en-US"/>
+  <c:roundedCorners val="1"/>
+  <c:chart>
+    <c:title>
+      <c:tx>
+        <c:rich>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr><a:defRPr sz="1300" b="1"><a:solidFill><a:srgbClr val="1F2924"/></a:solidFill></a:defRPr></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1300" b="1"/><a:t>${xmlEsc(title)}</a:t></a:r>
+          </a:p>
+        </c:rich>
+      </c:tx>
+      <c:overlay val="0"/>
+    </c:title>
+    <c:autoTitleDeleted val="0"/>
+    <c:plotArea>
+      <c:layout/>
+      <c:barChart>
+        <c:barDir val="col"/>
+        <c:grouping val="clustered"/>
+        <c:varyColors val="0"/>
+        <c:ser>
+          <c:idx val="0"/>
+          <c:order val="0"/>
+          <c:tx>
+            <c:v>${xmlEsc(seriesName)}</c:v>
+          </c:tx>
+          <c:spPr>
+            <a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>
+            <a:ln><a:noFill/></a:ln>
+          </c:spPr>
+          <c:dLbls>
+            <c:showLegendKey val="0"/>
+            <c:showVal val="1"/>
+            <c:showCatName val="0"/>
+            <c:showSerName val="0"/>
+            <c:showPercent val="0"/>
+            <c:showBubbleSize val="0"/>
+          </c:dLbls>
+          <c:cat>
+            <c:strRef>
+              <c:f>${xmlEsc(catFormula)}</c:f>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>${xmlEsc(valFormula)}</c:f>
+            </c:numRef>
+          </c:val>
+        </c:ser>
+        <c:gapWidth val="85"/>
+        <c:axId val="11111111"/>
+        <c:axId val="22222222"/>
+      </c:barChart>
+      <c:catAx>
+        <c:axId val="11111111"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="b"/>
+        <c:majorTickMark val="out"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:crossAx val="22222222"/>
+        <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="22222222"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="l"/>
+        <c:majorGridlines>
+          <c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="E6DFD3"/></a:solidFill></a:ln></c:spPr>
+        </c:majorGridlines>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:crossAx val="11111111"/>
+        <c:crosses val="autoZero"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
+    </c:plotArea>
+    <c:legend>
+      <c:legendPos val="b"/>
+      <c:overlay val="0"/>
+    </c:legend>
+    <c:plotVisOnly val="1"/>
+  </c:chart>
+</c:chartSpace>`;
+}
+
+function buildDrawingXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>5</xdr:col><xdr:colOff>152400</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>13</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>19</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:graphicFrame macro="">
+      <xdr:nvGraphicFramePr>
+        <xdr:cNvPr id="2" name="Chart 1"/>
+        <xdr:cNvGraphicFramePr/>
+      </xdr:nvGraphicFramePr>
+      <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
+      <a:graphic>
+        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId1"/>
+        </a:graphicData>
+      </a:graphic>
+    </xdr:graphicFrame>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>5</xdr:col><xdr:colOff>152400</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>13</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>36</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:graphicFrame macro="">
+      <xdr:nvGraphicFramePr>
+        <xdr:cNvPr id="3" name="Chart 2"/>
+        <xdr:cNvGraphicFramePr/>
+      </xdr:nvGraphicFramePr>
+      <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
+      <a:graphic>
+        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId2"/>
+        </a:graphicData>
+      </a:graphic>
+    </xdr:graphicFrame>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>`;
+}
+
+function buildDrawingRelsXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart2.xml"/>
+</Relationships>`;
+}
+
+function mondayOfWeekISO(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0=Sun..6=Sat
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  dt.setUTCDate(dt.getUTCDate() + diffToMon);
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatWeekRangeLabel(mondayIso) {
+  const sundayIso = shiftDateISO(mondayIso, 6);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const [, m1, d1] = mondayIso.split('-').map(Number);
+  const [, m2, d2] = sundayIso.split('-').map(Number);
+  if (m1 === m2) return `${d1}-${d2} ${months[m1 - 1]}`;
+  return `${d1} ${months[m1 - 1]}-${d2} ${months[m2 - 1]}`;
+}
+
+function styleHeaderRow(row, fillHex = '1F4D3A') {
+  row.height = 24;
+  row.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${fillHex}` } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFD3C9B8' } },
+      bottom: { style: 'thin', color: { argb: 'FFD3C9B8' } },
+      left: { style: 'thin', color: { argb: 'FFD3C9B8' } },
+      right: { style: 'thin', color: { argb: 'FFD3C9B8' } },
+    };
+  });
+}
+
+function styleDataRow(row, zebra = false) {
+  row.eachCell((cell) => {
+    cell.font = { size: 10.5, color: { argb: 'FF1F2924' } };
+    if (zebra) {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF7F2' } };
+    }
+    cell.alignment = { vertical: 'top', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFE6DFD3' } },
+      bottom: { style: 'thin', color: { argb: 'FFE6DFD3' } },
+      left: { style: 'thin', color: { argb: 'FFE6DFD3' } },
+      right: { style: 'thin', color: { argb: 'FFE6DFD3' } },
+    };
+  });
+}
+
+async function generateClubExcelBuffer(db, clubMeta = {}) {
+  const today = todayISO();
+  const thirtyDaysAgo = shiftDateISO(today, -29);
+  const schoolName = clubMeta.school_name || 'Labschool Cibubur';
+  const clubName = clubMeta.club_name || 'Friday Book Club';
+
+  const students = await db.all(
+    `SELECT id, username, full_name, grade_class, created_at
+     FROM users
+     WHERE role = 'student'
+     ORDER BY grade_class ASC, LOWER(full_name) ASC`
+  );
+
+  const studentRows = await Promise.all(
+    students.map(async (s) => {
+      const [stats, currentBook, recent30] = await Promise.all([
+        computeStudentStats(db, s.id),
+        db.get(
+          `SELECT title, author, current_page, total_pages, status, book_source
+           FROM books
+           WHERE user_id = ?
+           ORDER BY CASE status WHEN 'reading' THEN 0 WHEN 'finished' THEN 1 ELSE 2 END, updated_at DESC, id DESC
+           LIMIT 1`,
+          s.id
+        ),
+        db.get(
+          `SELECT COALESCE(SUM(pages_read), 0) AS pages_30d
+           FROM reading_logs
+           WHERE user_id = ? AND log_date >= ?`,
+          s.id,
+          thirtyDaysAgo
+        ),
+      ]);
+      return {
+        ...s,
+        stats,
+        currentBook: currentBook || null,
+        pages30d: Number(recent30?.pages_30d) || 0,
+      };
+    })
+  );
+
+  const allLogs = await db.all(
+    `SELECT l.*,
+            u.full_name AS student_name,
+            u.grade_class AS student_class,
+            b.title AS book_title,
+            b.author AS book_author,
+            b.book_source AS book_source,
+            p.full_name AS peer_comment_author
+     FROM reading_logs l
+     JOIN users u ON u.id = l.user_id
+     JOIN books b ON b.id = l.book_id
+     LEFT JOIN users p ON p.id = l.peer_comment_by
+     WHERE u.role = 'student'
+     ORDER BY l.log_date DESC, l.id DESC`
+  );
+
+  // Aggregate weekly trend
+  const weekMap = new Map();
+  for (const log of allLogs) {
+    if (!log.log_date) continue;
+    const mon = mondayOfWeekISO(log.log_date);
+    const cur = weekMap.get(mon) || { monday: mon, pages: 0, logs: 0 };
+    cur.pages += Number(log.pages_read) || 0;
+    cur.logs += 1;
+    weekMap.set(mon, cur);
+  }
+  const weeklyRows = Array.from(weekMap.values()).sort((a, b) => a.monday.localeCompare(b.monday));
+
+  const totalPagesAll = studentRows.reduce((acc, r) => acc + r.stats.total_pages_logged, 0);
+  const totalFinishedAll = studentRows.reduce((acc, r) => acc + r.stats.books_finished, 0);
+  const totalLogsAll = allLogs.length;
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Rabbit - Reading Habit Activity';
+  workbook.created = new Date();
+
+  // ================= SHEET 1: Ringkasan & Grafik =================
+  const s1 = workbook.addWorksheet('Ringkasan & Grafik');
+  s1.views = [{ showGridLines: true }];
+
+  s1.mergeCells('A1:E1');
+  s1.getCell('A1').value = `Rabbit — Laporan Aktivitas Membaca (${clubName})`;
+  s1.getCell('A1').font = { bold: true, size: 15, color: { argb: 'FF1F4D3A' } };
+  s1.getRow(1).height = 28;
+
+  s1.mergeCells('A2:E2');
+  s1.getCell('A2').value = `${schoolName} · Tanggal Ekspor: ${today}`;
+  s1.getCell('A2').font = { size: 10.5, color: { argb: 'FF5E6A63' } };
+
+  // KPI summary block
+  const kpiHead = s1.getRow(4);
+  kpiHead.values = ['Total Siswa', 'Total Halaman Dibaca', 'Buku Selesai', 'Total Catatan Jurnal', 'Periode Laporan'];
+  styleHeaderRow(kpiHead, '2E6F95');
+
+  const kpiVal = s1.getRow(5);
+  kpiVal.values = [studentRows.length, totalPagesAll, totalFinishedAll, totalLogsAll, '30+ Hari Terakhir'];
+  kpiVal.height = 24;
+  kpiVal.eachCell((cell) => {
+    cell.font = { bold: true, size: 12, color: { argb: 'FF1F2924' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4EFE6' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+  });
+
+  // Table 1: Student Ranking for Chart 1
+  s1.getCell('A7').value = 'Progres Halaman per Siswa';
+  s1.getCell('A7').font = { bold: true, size: 12, color: { argb: 'FF1F4D3A' } };
+
+  const t1Head = s1.getRow(8);
+  t1Head.values = ['Nama Siswa', 'Kelas', 'Total Halaman', 'Buku Selesai', 'Jumlah Catatan'];
+  styleHeaderRow(t1Head, '1F4D3A');
+
+  const rankedStudents = [...studentRows].sort(
+    (a, b) => b.stats.total_pages_logged - a.stats.total_pages_logged
+  );
+
+  const studentChartStartRow = 9;
+  if (rankedStudents.length === 0) {
+    const r = s1.getRow(studentChartStartRow);
+    r.values = ['Belum ada siswa', '-', 0, 0, 0];
+    styleDataRow(r, false);
+  } else {
+    rankedStudents.forEach((st, idx) => {
+      const r = s1.getRow(studentChartStartRow + idx);
+      r.values = [
+        st.full_name,
+        st.grade_class,
+        st.stats.total_pages_logged,
+        st.stats.books_finished,
+        st.stats.total_logs,
+      ];
+      styleDataRow(r, idx % 2 === 1);
+    });
+  }
+  const studentChartEndRow = studentChartStartRow + Math.max(1, rankedStudents.length) - 1;
+
+  // Table 2: Weekly Trend for Chart 2
+  const t2TitleRow = studentChartEndRow + 2;
+  s1.getCell(`A${t2TitleRow}`).value = 'Tren Membaca per Minggu';
+  s1.getCell(`A${t2TitleRow}`).font = { bold: true, size: 12, color: { argb: 'FFD96B27' } };
+
+  const t2HeadRow = t2TitleRow + 1;
+  const t2Head = s1.getRow(t2HeadRow);
+  t2Head.values = ['Minggu', 'Halaman Dibaca', 'Jumlah Catatan'];
+  styleHeaderRow(t2Head, 'D96B27');
+
+  const weekChartStartRow = t2HeadRow + 1;
+  if (weeklyRows.length === 0) {
+    const r = s1.getRow(weekChartStartRow);
+    r.values = ['Belum ada catatan', 0, 0];
+    styleDataRow(r, false);
+  } else {
+    weeklyRows.forEach((wk, idx) => {
+      const r = s1.getRow(weekChartStartRow + idx);
+      r.values = [formatWeekRangeLabel(wk.monday), wk.pages, wk.logs];
+      styleDataRow(r, idx % 2 === 1);
+    });
+  }
+  const weekChartEndRow = weekChartStartRow + Math.max(1, weeklyRows.length) - 1;
+
+  s1.columns = [
+    { width: 24 },
+    { width: 18 },
+    { width: 16 },
+    { width: 16 },
+    { width: 20 },
+  ];
+
+  // ================= SHEET 2: Progres Siswa =================
+  const s2 = workbook.addWorksheet('Progres Siswa');
+  const s2Head = s2.getRow(1);
+  s2Head.values = [
+    'No',
+    'Nama Siswa',
+    'Username',
+    'Kelas',
+    'Buku Saat Ini / Terbaru',
+    'Asal Buku',
+    'Progres Buku (%)',
+    'Halaman Buku',
+    'Buku Selesai',
+    'Sedang Dibaca',
+    'Halaman 30 Hari Terakhir',
+    'Total Halaman Tercatat',
+    'Streak (Hari)',
+    'Catatan Terakhir',
+  ];
+  styleHeaderRow(s2Head, '1F4D3A');
+
+  studentRows.forEach((st, idx) => {
+    const b = st.currentBook;
+    const pct = b ? Math.min(100, Math.round((b.current_page / b.total_pages) * 100)) : 0;
+    const sourceText = b
+      ? b.book_source === 'school_library'
+        ? 'Perpustakaan Sekolah'
+        : 'Buku Pribadi'
+      : '-';
+    const row = s2.getRow(idx + 2);
+    row.values = [
+      idx + 1,
+      st.full_name,
+      st.username,
+      st.grade_class,
+      b ? b.title : '-',
+      sourceText,
+      b ? pct : 0,
+      b ? `${b.current_page}/${b.total_pages}` : '-',
+      st.stats.books_finished,
+      st.stats.books_reading,
+      st.pages30d,
+      st.stats.total_pages_logged,
+      st.stats.streak_days,
+      st.stats.last_log_date || '-',
+    ];
+    styleDataRow(row, idx % 2 === 1);
+  });
+
+  s2.columns = [
+    { width: 6 },
+    { width: 22 },
+    { width: 18 },
+    { width: 10 },
+    { width: 28 },
+    { width: 21 },
+    { width: 15 },
+    { width: 14 },
+    { width: 12 },
+    { width: 14 },
+    { width: 22 },
+    { width: 20 },
+    { width: 13 },
+    { width: 16 },
+  ];
+
+  // ================= SHEET 3: Jurnal Bacaan Lengkap =================
+  const s3 = workbook.addWorksheet('Jurnal Bacaan Lengkap');
+  const s3Head = s3.getRow(1);
+  s3Head.values = [
+    'No',
+    'Tanggal',
+    'Nama Siswa',
+    'Kelas',
+    'Judul Buku',
+    'Penulis',
+    'Asal Buku',
+    'Dari Hal.',
+    'Sampai Hal.',
+    'Halaman Dibaca',
+    'Kategori',
+    'Refleksi Siswa',
+    'Catatan Pustakawan',
+    'Reaksi',
+    'Komentar Teman',
+    'Oleh Teman',
+  ];
+  styleHeaderRow(s3Head, '1F4D3A');
+
+  allLogs.forEach((l, idx) => {
+    const row = s3.getRow(idx + 2);
+    row.values = [
+      idx + 1,
+      l.log_date,
+      l.student_name,
+      l.student_class,
+      l.book_title,
+      l.book_author || '-',
+      l.book_source === 'school_library' ? 'Perpustakaan Sekolah' : 'Buku Pribadi',
+      l.page_from,
+      l.page_to,
+      l.pages_read,
+      l.tag,
+      l.reflection || '-',
+      l.librarian_note || '-',
+      l.librarian_reaction || '-',
+      l.peer_comment || '-',
+      l.peer_comment_author || '-',
+    ];
+    styleDataRow(row, idx % 2 === 1);
+  });
+
+  s3.columns = [
+    { width: 6 },
+    { width: 13 },
+    { width: 20 },
+    { width: 10 },
+    { width: 26 },
+    { width: 18 },
+    { width: 20 },
+    { width: 11 },
+    { width: 12 },
+    { width: 15 },
+    { width: 18 },
+    { width: 42 },
+    { width: 34 },
+    { width: 9 },
+    { width: 32 },
+    { width: 18 },
+  ];
+
+  const baseBuffer = await workbook.xlsx.writeBuffer();
+  const zip = await JSZip.loadAsync(baseBuffer);
+
+  // Inject Native OpenXML Charts into Sheet 1 ("Ringkasan & Grafik")
+  const sheetNameQuoted = `'Ringkasan & Grafik'`;
+  const chart1Xml = buildColumnChartXml({
+    title: 'Total Halaman Dibaca per Siswa',
+    seriesName: 'Total Halaman',
+    catFormula: `${sheetNameQuoted}!$A$${studentChartStartRow}:$A$${studentChartEndRow}`,
+    valFormula: `${sheetNameQuoted}!$C$${studentChartStartRow}:$C$${studentChartEndRow}`,
+    fillHex: '1F4D3A',
+  });
+  const chart2Xml = buildColumnChartXml({
+    title: 'Tren Halaman Dibaca per Minggu',
+    seriesName: 'Halaman Dibaca',
+    catFormula: `${sheetNameQuoted}!$A$${weekChartStartRow}:$A$${weekChartEndRow}`,
+    valFormula: `${sheetNameQuoted}!$B$${weekChartStartRow}:$B$${weekChartEndRow}`,
+    fillHex: 'D96B27',
+  });
+
+  zip.file('xl/charts/chart1.xml', chart1Xml);
+  zip.file('xl/charts/chart2.xml', chart2Xml);
+  zip.file('xl/drawings/drawing1.xml', buildDrawingXml());
+  zip.file('xl/drawings/_rels/drawing1.xml.rels', buildDrawingRelsXml());
+
+  // Link drawing1.xml to sheet1.xml.rels
+  const relsPath = 'xl/worksheets/_rels/sheet1.xml.rels';
+  let relsXml = zip.file(relsPath) ? await zip.file(relsPath).async('string') : '';
+  const drawRelTag =
+    '<Relationship Id="rIdRabbitDraw1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>';
+  if (!relsXml) {
+    relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${drawRelTag}
+</Relationships>`;
+  } else if (!relsXml.includes('rIdRabbitDraw1')) {
+    relsXml = relsXml.replace('</Relationships>', `  ${drawRelTag}\n</Relationships>`);
+  }
+  zip.file(relsPath, relsXml);
+
+  // Add <drawing r:id="rIdRabbitDraw1"/> into xl/worksheets/sheet1.xml
+  let sheet1Xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  if (!sheet1Xml.includes('xmlns:r=')) {
+    sheet1Xml = sheet1Xml.replace(
+      '<worksheet ',
+      '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+    );
+  }
+  if (!sheet1Xml.includes('rIdRabbitDraw1')) {
+    if (sheet1Xml.includes('<extLst>')) {
+      sheet1Xml = sheet1Xml.replace('<extLst>', '<drawing r:id="rIdRabbitDraw1"/><extLst>');
+    } else {
+      sheet1Xml = sheet1Xml.replace('</worksheet>', '<drawing r:id="rIdRabbitDraw1"/></worksheet>');
+    }
+  }
+  zip.file('xl/worksheets/sheet1.xml', sheet1Xml);
+
+  // Register Content Types
+  let contentTypes = await zip.file('[Content_Types].xml').async('string');
+  const overrides = [
+    '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>',
+    '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.chart+xml"/>',
+    '<Override PartName="/xl/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.chart+xml"/>',
+  ];
+  for (const ov of overrides) {
+    const partMatch = ov.match(/PartName="([^"]+)"/);
+    if (partMatch && !contentTypes.includes(partMatch[1])) {
+      contentTypes = contentTypes.replace('</Types>', `  ${ov}\n</Types>`);
+    }
+  }
+  zip.file('[Content_Types].xml', contentTypes);
+
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+module.exports = {
+  generateClubExcelBuffer,
+};

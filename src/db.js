@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { hashPassword } = require('./auth');
+const { buildDemoStudents } = require('./demoSeedData');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'rabbit.db');
 
@@ -348,241 +349,70 @@ async function seedIfEmpty(db) {
   const row = await db.get('SELECT COUNT(*) AS count FROM users');
   if (row && Number(row.count) > 0) return;
 
-  const insertUserSql = `
-    INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `;
-
   const librarianRes = await db.run(
-    insertUserSql,
+    `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     'librarian',
     'library@labschoolcibubur.sch.id',
-    'Ibu Sari (Librarian)',
+    'Naufal (Librarian)',
     hashPassword('rabbit-lib-2026'),
     'librarian',
     'Library Staff',
     '#1F4D3A'
   );
-  const librarianId = librarianRes.lastInsertRowid;
+  await ensureDemoDataset(db, librarianRes.lastInsertRowid);
+}
 
-  const students = [
-    {
-      username: 'nadia.putri',
-      email: 'nadia.putri@student.labschool.id',
-      full_name: 'Nadia Putri',
-      grade_class: '8A',
-      color: '#D96B27',
-      books: [
-        {
-          title: 'Laskar Pelangi',
-          author: 'Andrea Hirata',
-          genre: 'Indonesian Literature',
-          total_pages: 529,
-          current_page: 312,
-          status: 'reading',
-          cover_color: '#1F4D3A',
-          book_source: 'school_library',
-          started_at: daysAgoISO(12),
-          logs: [
-            {
-              daysAgo: 6,
-              from: 180,
-              to: 235,
-              tag: 'Club Discussion Idea',
-              reflection:
-                'Bu Muslimah refusing to close the school even with only ten students really moved me. I want to bring this chapter up on Friday!',
-              note: 'Wonderful connection, Nadia! Looking forward to hearing your thoughts at Friday Book Club.',
-              reaction: '⭐',
-            },
-            {
-              daysAgo: 1,
-              from: 235,
-              to: 312,
-              tag: 'Favorite Quote',
-              reflection:
-                'Lintang cycling 80 km round trip just to learn shows how deeply he values education.',
-              note: '',
-              reaction: '',
-            },
-          ],
-        },
-        {
-          title: 'Bumi',
-          author: 'Tere Liye',
-          genre: 'Fantasy',
-          total_pages: 440,
-          current_page: 440,
-          status: 'finished',
-          cover_color: '#2E6F95',
-          book_source: 'personal',
-          started_at: daysAgoISO(40),
-          finished_at: daysAgoISO(15),
-          logs: [
-            {
-              daysAgo: 15,
-              from: 390,
-              to: 440,
-              tag: 'Book Finished',
-              reflection:
-                'Finished Bumi! The world-building of the Moon Clan surprised me—starting the next book soon.',
-              note: 'Congrats on finishing Bumi! Your summary last Friday inspired two friends to borrow it.',
-              reaction: '👏',
-            },
-          ],
-        },
-      ],
-    },
-    {
-      username: 'rafi.pratama',
-      email: 'rafi.pratama@student.labschool.id',
-      full_name: 'Rafi Pratama',
-      grade_class: '7B',
-      color: '#2E6F95',
-      books: [
-        {
-          title: 'The Hobbit',
-          author: 'J.R.R. Tolkien',
-          genre: 'Fantasy',
-          total_pages: 310,
-          current_page: 145,
-          status: 'reading',
-          cover_color: '#8C5E3C',
-          book_source: 'school_library',
-          started_at: daysAgoISO(9),
-          logs: [
-            {
-              daysAgo: 3,
-              from: 88,
-              to: 120,
-              tag: 'Plot Twist',
-              reflection:
-                'The riddle game with Gollum in the dark caves was so tense! Bilbo is getting braver.',
-              note: 'That riddle chapter is a classic! Keep going, Rafi.',
-              reaction: '💡',
-            },
-            {
-              daysAgo: 0,
-              from: 120,
-              to: 145,
-              tag: 'Reflection',
-              reflection:
-                'Read two chapters before homeroom. Excited to see what happens in Mirkwood forest.',
-              note: '',
-              reaction: '',
-            },
-          ],
-        },
-      ],
-    },
-    {
-      username: 'alya.kurnia',
-      email: 'alya.kurnia@student.labschool.id',
-      full_name: 'Alya Kurnia',
-      grade_class: '9C',
-      color: '#7B4B94',
-      books: [
-        {
-          title: 'Atomic Habits',
-          author: 'James Clear',
-          genre: 'Non-Fiction',
-          total_pages: 320,
-          current_page: 210,
-          status: 'reading',
-          cover_color: '#D96B27',
-          book_source: 'personal',
-          started_at: daysAgoISO(20),
-          logs: [
-            {
-              daysAgo: 10,
-              from: 165,
-              to: 210,
-              tag: 'Club Discussion Idea',
-              reflection:
-                'The 2-minute rule actually helped me start reading every night before bed instead of scrolling.',
-              note: '',
-              reaction: '',
-            },
-          ],
-        },
-        {
-          title: 'Negeri 5 Menara',
-          author: 'Ahmad Fuadi',
-          genre: 'Indonesian Literature',
-          total_pages: 423,
-          current_page: 423,
-          status: 'finished',
-          cover_color: '#3A7D44',
-          book_source: 'school_library',
-          started_at: daysAgoISO(60),
-          finished_at: daysAgoISO(25),
-          logs: [],
-        },
-      ],
-    },
-    {
-      username: 'bima.santoso',
-      email: 'bima.santoso@student.labschool.id',
-      full_name: 'Bima Santoso',
-      grade_class: '8A',
-      color: '#B84A39',
-      books: [
-        {
-          title: 'Percy Jackson: The Lightning Thief',
-          author: 'Rick Riordan',
-          genre: 'Mythology & Adventure',
-          total_pages: 377,
-          current_page: 295,
-          status: 'reading',
-          cover_color: '#2E6F95',
-          book_source: 'personal',
-          started_at: daysAgoISO(14),
-          logs: [
-            {
-              daysAgo: 2,
-              from: 240,
-              to: 295,
-              tag: 'Favorite Quote',
-              reflection:
-                'I like how Rick Riordan blends Greek myths into modern places. Camp Half-Blood sounds awesome.',
-              note: 'Great pace this week, Bima!',
-              reaction: '📖',
-            },
-          ],
-        },
-      ],
-    },
-  ];
+/**
+ * Insert or restore the 1-month November demo students, camera book covers,
+ * reading logs, librarian feedback, and peer comments without overwriting real users.
+ */
+async function ensureDemoDataset(db, explicitLibrarianId = null) {
+  let librarianId = explicitLibrarianId;
+  if (!librarianId) {
+    const lib = await db.get("SELECT id FROM users WHERE role = 'librarian' ORDER BY id ASC LIMIT 1");
+    librarianId = lib ? lib.id : null;
+  }
 
-  const insertBookSql = `
-    INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, book_source, started_at, finished_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `;
-
-  const insertLogSql = `
-    INSERT INTO reading_logs (
-      user_id, book_id, log_date, page_from, page_to, pages_read,
-      reflection, tag, librarian_note, librarian_reaction, reviewed_by, reviewed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `;
-
+  const demoStudents = buildDemoStudents();
   const demoPassHash = hashPassword('student123');
+  const userIdsByUsername = new Map();
 
-  for (const s of students) {
-    const uRes = await db.run(
-      insertUserSql,
-      s.username,
-      s.email,
-      s.full_name,
-      demoPassHash,
-      'student',
-      s.grade_class,
-      s.color
-    );
-    const studentId = uRes.lastInsertRowid;
+  // Pass 1: ensure all demo student users exist
+  for (const s of demoStudents) {
+    let existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', s.username);
+    if (!existing) {
+      const uRes = await db.run(
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+         VALUES (?, ?, ?, ?, 'student', ?, ?)`,
+        s.username,
+        s.email,
+        s.full_name,
+        demoPassHash,
+        s.grade_class,
+        s.color
+      );
+      existing = { id: uRes.lastInsertRowid };
+    }
+    userIdsByUsername.set(s.username, existing.id);
+  }
+
+  // Pass 2: insert books and logs for demo students who have 0 books
+  const pendingPeers = [];
+  let addedStudents = 0;
+
+  for (const s of demoStudents) {
+    const studentId = userIdsByUsername.get(s.username);
+    const bookCountRow = await db.get('SELECT COUNT(*) AS cnt FROM books WHERE user_id = ?', studentId);
+    if (bookCountRow && Number(bookCountRow.cnt) > 0) {
+      continue;
+    }
+    addedStudents++;
 
     for (const b of s.books) {
       const bRes = await db.run(
-        insertBookSql,
+        `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         studentId,
         b.title,
         b.author,
@@ -591,6 +421,7 @@ async function seedIfEmpty(db) {
         b.current_page,
         b.status,
         b.cover_color,
+        b.cover_image || '',
         b.book_source || 'personal',
         b.started_at || null,
         b.finished_at || null
@@ -598,10 +429,13 @@ async function seedIfEmpty(db) {
       const bookId = bRes.lastInsertRowid;
 
       for (const l of b.logs) {
-        const logDate = daysAgoISO(l.daysAgo);
+        const logDate = l.date || daysAgoISO(l.daysAgo || 0);
         const hasReview = Boolean(l.note || l.reaction);
-        await db.run(
-          insertLogSql,
+        const logRes = await db.run(
+          `INSERT INTO reading_logs (
+             user_id, book_id, log_date, page_from, page_to, pages_read,
+             reflection, tag, librarian_note, librarian_reaction, reviewed_by, reviewed_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           studentId,
           bookId,
           logDate,
@@ -615,9 +449,36 @@ async function seedIfEmpty(db) {
           hasReview ? librarianId : null,
           hasReview ? `${logDate} 15:00:00` : null
         );
+
+        if (l.peerBy && l.peerComment) {
+          pendingPeers.push({
+            logId: logRes.lastInsertRowid,
+            peerUsername: l.peerBy,
+            comment: l.peerComment,
+            date: logDate,
+          });
+        }
       }
     }
   }
+
+  // Pass 3: attach peer comments
+  for (const p of pendingPeers) {
+    const peerId = userIdsByUsername.get(p.peerUsername);
+    if (peerId) {
+      await db.run(
+        `UPDATE reading_logs
+         SET peer_comment = ?, peer_comment_by = ?, peer_comment_at = ?
+         WHERE id = ?`,
+        p.comment,
+        peerId,
+        `${p.date} 18:30:00`,
+        p.logId
+      );
+    }
+  }
+
+  return { students_restored: addedStudents };
 }
 
 module.exports = {
@@ -626,5 +487,6 @@ module.exports = {
   initDatabase,
   getSetting,
   setSetting,
+  ensureDemoDataset,
   todayISO,
 };

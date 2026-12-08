@@ -1,7 +1,8 @@
 const express = require('express');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, getSetting, setSetting, todayISO } = require('../db');
+const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO } = require('../db');
 const { computeStudentStats, shiftDateISO } = require('../stats');
+const { generateClubExcelBuffer } = require('../excelReport');
 
 const ALLOWED_REACTIONS = new Set(['', '👏', '⭐', '💡', '📖', '🎉']);
 
@@ -358,6 +359,28 @@ function createLibrarianRoutes(db, authMiddleware) {
       `attachment; filename="rabbit-friday-book-club-${todayISO()}.csv"`
     );
     res.send(csvContent);
+  });
+
+  router.get('/export.xlsx', async (_req, res) => {
+    const [school_name, club_name] = await Promise.all([
+      getSetting(db, 'school_name', 'Labschool Cibubur'),
+      getSetting(db, 'club_name', 'Friday Book Club'),
+    ]);
+    const buffer = await generateClubExcelBuffer(db, { school_name, club_name });
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="rabbit-laporan-membaca-${todayISO()}.xlsx"`
+    );
+    res.send(buffer);
+  });
+
+  router.post('/load-demo-november', async (req, res) => {
+    const result = await ensureDemoDataset(db, req.user.id);
+    res.json({ ok: true, ...result });
   });
 
   return router;

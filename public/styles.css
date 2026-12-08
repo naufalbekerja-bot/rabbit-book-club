@@ -1085,6 +1085,10 @@ textarea {
   vertical-align: middle;
 }
 
+.roster-table td:nth-child(2) {
+  max-width: 220px;
+}
+
 .roster-table td:nth-child(3),
 .roster-table td:nth-child(4),
 .roster-table td:nth-child(5),

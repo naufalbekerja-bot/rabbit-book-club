@@ -383,7 +383,8 @@ window.RabbitLibrarianView = (() => {
               </p>
             </div>
             <div class="hero-cta">
-              <a class="btn btn-accent" href="/api/librarian/export.csv">${escapeHtml(t('btn_export_csv'))}</a>
+              <a class="btn btn-accent" href="/api/librarian/export.xlsx">${escapeHtml(t('btn_export_excel'))}</a>
+              <a class="btn btn-secondary" href="/api/librarian/export.csv">${escapeHtml(t('btn_export_csv'))}</a>
             </div>
           </section>
 
@@ -579,26 +580,47 @@ window.RabbitLibrarianView = (() => {
           `
                 : `
             <div class="student-layout">
-              <section class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_club_title'))}</h2>
-                <form id="club-settings-form" class="form-grid">
-                  <div class="field">
-                    <label for="set-school">${escapeHtml(t('lbl_school_name'))}</label>
-                    <input id="set-school" class="input" type="text" required value="${escapeHtml(settings.school_name)}" />
-                  </div>
-                  <div class="field">
-                    <label for="set-club">${escapeHtml(t('lbl_club_name'))}</label>
-                    <input id="set-club" class="input" type="text" required value="${escapeHtml(settings.club_name)}" />
-                  </div>
-                  <div class="field">
-                    <label for="set-code">${escapeHtml(t('lbl_student_join_code'))}</label>
-                    <input id="set-code" class="input" type="text" required value="${escapeHtml(settings.club_code)}" />
-                    <span class="field-hint">${escapeHtml(t('hint_join_code'))}</span>
-                  </div>
-                  <div>
-                    <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_club_settings'))}</button>
-                  </div>
-                </form>
+              <section style="display:grid;gap:20px;">
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_profile_title'))}</h2>
+                  <form id="profile-name-form" class="form-grid">
+                    <div class="field">
+                      <label for="my-full-name">${escapeHtml(t('lbl_display_name'))}</label>
+                      <input id="my-full-name" class="input" type="text" required maxlength="80" value="${escapeHtml(user.full_name)}" />
+                    </div>
+                    <div>
+                      <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_name'))}</button>
+                    </div>
+                  </form>
+                </div>
+
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_club_title'))}</h2>
+                  <form id="club-settings-form" class="form-grid">
+                    <div class="field">
+                      <label for="set-school">${escapeHtml(t('lbl_school_name'))}</label>
+                      <input id="set-school" class="input" type="text" required value="${escapeHtml(settings.school_name)}" />
+                    </div>
+                    <div class="field">
+                      <label for="set-club">${escapeHtml(t('lbl_club_name'))}</label>
+                      <input id="set-club" class="input" type="text" required value="${escapeHtml(settings.club_name)}" />
+                    </div>
+                    <div class="field">
+                      <label for="set-code">${escapeHtml(t('lbl_student_join_code'))}</label>
+                      <input id="set-code" class="input" type="text" required value="${escapeHtml(settings.club_code)}" />
+                      <span class="field-hint">${escapeHtml(t('hint_join_code'))}</span>
+                    </div>
+                    <div>
+                      <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_club_settings'))}</button>
+                    </div>
+                  </form>
+                </div>
+
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
+                  <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
+                  <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
+                </div>
               </section>
 
               <section class="card card-pad">
@@ -708,6 +730,31 @@ window.RabbitLibrarianView = (() => {
       }
 
       if (activeTab === 'settings') {
+        root.querySelector('#profile-name-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            const res = await apiFetch('/api/auth/profile', {
+              method: 'PATCH',
+              body: { full_name: root.querySelector('#my-full-name').value },
+            });
+            user.full_name = res.user.full_name;
+            showToast(t('toast_name_saved'));
+            await load();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+
+        root.querySelector('#btn-load-demo-nov').addEventListener('click', async () => {
+          try {
+            const res = await apiFetch('/api/librarian/load-demo-november', { method: 'POST' });
+            showToast(t('toast_demo_loaded', { count: res.students_restored || 0 }));
+            await load();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+
         root.querySelector('#club-settings-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           try {

@@ -169,6 +169,20 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     return res.json({ ok: true });
   });
 
+  router.patch('/profile', authMiddleware.requireAuth, async (req, res) => {
+    const cleanName = String((req.body && req.body.full_name) || '').trim();
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      return res.status(400).json({ error: 'Full name must be 2–80 characters.' });
+    }
+    await db.run('UPDATE users SET full_name = ? WHERE id = ?', cleanName, req.user.id);
+    const updated = await db.get(
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, created_at
+       FROM users WHERE id = ?`,
+      req.user.id
+    );
+    return res.json({ user: updated });
+  });
+
   return router;
 }
 
