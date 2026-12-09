@@ -2,7 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { hashPassword } = require('./auth');
-const { buildDemoStudents, buildClass1BintangDemo } = require('./demoSeedData');
+const {
+  buildDemoStudents,
+  buildDemoClans,
+  buildClass1BintangDemo,
+  buildClass2MatahariDemo,
+} = require('./demoSeedData');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'rabbit.db');
 
@@ -578,7 +583,19 @@ async function ensureDefaultSettings(db) {
 
 async function seedIfEmpty(db) {
   const row = await db.get('SELECT COUNT(*) AS count FROM users');
-  if (row && Number(row.count) > 0) return;
+  if (row && Number(row.count) > 0) {
+    // On existing live databases (e.g. Supabase), run one-time pack upgrade if demo users exist
+    const packFlag = await getSetting(db, 'demo_clans_pack_v2', '');
+    if (!packFlag) {
+      const hasNadia = await db.get("SELECT id FROM users WHERE LOWER(username) = 'nadia.putri'");
+      if (hasNadia) {
+        await ensureDemoDataset(db);
+      } else {
+        await setSetting(db, 'demo_clans_pack_v2', '1');
+      }
+    }
+    return;
+  }
 
   const librarianRes = await db.run(
     `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
@@ -925,73 +942,184 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     }
   }
 
-  // Seed 2 starter demo Clans among the 6 SMP/SMA demo readers (leaving bagas.wijaya solo)
-  const existingClans = await db.get('SELECT COUNT(*) AS cnt FROM clans');
-  if (!existingClans || Number(existingClans.cnt) === 0) {
-    const u = (uname) => userIdsByUsername.get(uname);
-    const nadiaId = u('nadia.putri');
-    const bimaId = u('bima.santoso');
-    const rafiId = u('rafi.pratama');
-    const alyaId = u('alya.kurnia');
-    const sitiId = u('siti.rahma');
+  // Seed Class 2 Matahari (companion SD class so multi-class rankings are immediately active)
+  const c2 = buildClass2MatahariDemo();
+  const tc2Row = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', c2.teacher.username);
+  let teacher2Id = tc2Row ? tc2Row.id : null;
+  if (!teacher2Id) {
+    const t2Res = await db.run(
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+       VALUES (?, ?, ?, ?, 'teacher', ?, ?)`,
+      c2.teacher.username,
+      c2.teacher.email,
+      c2.teacher.full_name,
+      hashPassword('guru123'),
+      c2.teacher.grade_class,
+      c2.teacher.color
+    );
+    teacher2Id = t2Res.lastInsertRowid;
+  }
+  const existingCart2 = await db.get(
+    'SELECT id FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) LIMIT 1',
+    c2.teacher.grade_class
+  );
+  if (!existingCart2) {
+    const cart2Res = await db.run(
+      `INSERT INTO book_carts (name, assigned_class, notes) VALUES (?, ?, ?)`,
+      c2.cartName,
+      c2.teacher.grade_class,
+      'Rotasi gerobak buku Selasa Literasi kelas 2 Matahari'
+    );
+    for (const cb of c2.cartBooks) {
+      await db.run(
+        `INSERT INTO cart_books (cart_id, title, author, genre, total_pages, cover_color, cover_image)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        cart2Res.lastInsertRowid,
+        cb.title,
+        cb.author,
+        cb.genre,
+        cb.total_pages,
+        cb.cover_color,
+        cb.cover_image || ''
+      );
+    }
+  }
+  const c2StudentIds = [];
+  for (const st of c2.students) {
+    let existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', st.username);
+    if (!existing) {
+      const sRes = await db.run(
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+         VALUES (?, NULL, ?, ?, 'student', ?, ?)`,
+        st.username,
+        st.full_name,
+        demoPassHash,
+        c2.teacher.grade_class,
+        st.color
+      );
+      existing = { id: sRes.lastInsertRowid };
+      addedStudents++;
+    }
+    c2StudentIds.push({ ...st, id: existing.id });
+  }
+  const existingSess2 = await db.get(
+    'SELECT COUNT(*) AS cnt FROM classroom_sessions WHERE grade_class = ?',
+    c2.teacher.grade_class
+  );
+  if (!existingSess2 || Number(existingSess2.cnt) === 0) {
+    await db.run(
+      `INSERT INTO classroom_sessions (
+         teacher_id, grade_class, session_date, activity_type, book_title, book_author,
+         cover_color, cover_image, notes, present_count
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      teacher2Id,
+      c2.teacher.grade_class,
+      c2.session.session_date,
+      c2.session.activity_type,
+      c2.session.book_title,
+      c2.session.book_author,
+      c2.session.cover_color,
+      c2.session.cover_image || '',
+      c2.session.notes,
+      c2StudentIds.length
+    );
+    for (let idx = 0; idx < c2StudentIds.length; idx++) {
+      const st = c2StudentIds[idx];
+      const bookCount = await db.get('SELECT COUNT(*) AS cnt FROM books WHERE user_id = ?', st.id);
+      if (bookCount && Number(bookCount.cnt) > 0) continue;
+      const fav = c2.cartBooks[st.favIdx % c2.cartBooks.length];
+      const pagesDone = idx < 4 ? fav.total_pages : 14;
+      const isFin = pagesDone >= fav.total_pages;
+      const bRes = await db.run(
+        `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'school_library', '2026-12-01', ?)`,
+        st.id,
+        fav.title,
+        fav.author,
+        fav.genre,
+        fav.total_pages,
+        pagesDone,
+        isFin ? 'finished' : 'reading',
+        fav.cover_color,
+        fav.cover_image,
+        isFin ? '2026-12-03' : null
+      );
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
+         VALUES (?, ?, '2026-12-02', 0, ?, ?, ?, ?, ?, 'cart_checkin', ?)`,
+        st.id,
+        bRes.lastInsertRowid,
+        pagesDone,
+        pagesDone,
+        `Selasa Literasi Kelas 2 Matahari: Membaca "${fav.title}".`,
+        isFin ? 'Book Finished' : 'Reflection',
+        teacher2Id,
+        st.mood
+      );
+    }
+  }
 
-    if (nadiaId) {
-      const c1Res = await db.run(
+  // Seed all 4 demo Klans, members, and 1 sample join request idempotently
+  const demoClans = buildDemoClans();
+  for (const dc of demoClans) {
+    const leaderId = userIdsByUsername.get(dc.leader_username);
+    if (!leaderId) continue;
+
+    let clanRow = await db.get('SELECT id FROM clans WHERE LOWER(name) = ?', dc.name.toLowerCase());
+    if (!clanRow) {
+      // If leader already belongs to another clan, skip creating conflicting demo clan
+      const leaderMembership = await db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', leaderId);
+      if (leaderMembership) continue;
+
+      const cRes = await db.run(
         `INSERT INTO clans (name, description, badge_color, invite_code, leader_id)
          VALUES (?, ?, ?, ?, ?)`,
-        'Penjelajah Kata',
-        'Suka petualangan fantasi, sastra Indonesia, dan berbagi rekomendasi buku seru!',
-        '#D96B27',
-        'KATA26',
-        nadiaId
+        dc.name,
+        dc.description,
+        dc.badge_color,
+        dc.invite_code,
+        leaderId
       );
-      const clan1Id = c1Res.lastInsertRowid;
-      await db.run(
-        `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'leader')`,
-        clan1Id,
-        nadiaId
-      );
-      if (bimaId) {
+      clanRow = { id: cRes.lastInsertRowid };
+    }
+
+    for (const uname of dc.member_usernames) {
+      const uid = userIdsByUsername.get(uname);
+      if (!uid) continue;
+      const existingMember = await db.get('SELECT id FROM clan_members WHERE user_id = ?', uid);
+      if (!existingMember) {
+        const role = uname === dc.leader_username ? 'leader' : 'member';
         await db.run(
-          `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
-          clan1Id,
-          bimaId
-        );
-      }
-      if (rafiId) {
-        await db.run(
-          `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
-          clan1Id,
-          rafiId
+          'INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, ?)',
+          clanRow.id,
+          uid,
+          role
         );
       }
     }
 
-    if (alyaId) {
-      const c2Res = await db.run(
-        `INSERT INTO clans (name, description, badge_color, invite_code, leader_id)
-         VALUES (?, ?, ?, ?, ?)`,
-        'Lentera Aksara',
-        'Komunitas pembaca non-fiksi, inspirasi hidup, dan kebiasaan membaca konsisten.',
-        '#1F4D3A',
-        'LENT26',
-        alyaId
+    for (const reqUname of dc.pending_request_usernames || []) {
+      const uid = userIdsByUsername.get(reqUname);
+      if (!uid) continue;
+      const alreadyInClan = await db.get('SELECT id FROM clan_members WHERE user_id = ?', uid);
+      if (alreadyInClan) continue;
+      const existingReq = await db.get(
+        'SELECT id FROM clan_join_requests WHERE clan_id = ? AND user_id = ?',
+        clanRow.id,
+        uid
       );
-      const clan2Id = c2Res.lastInsertRowid;
-      await db.run(
-        `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'leader')`,
-        clan2Id,
-        alyaId
-      );
-      if (sitiId) {
+      if (!existingReq) {
         await db.run(
-          `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
-          clan2Id,
-          sitiId
+          `INSERT INTO clan_join_requests (clan_id, user_id, status, message)
+           VALUES (?, ?, 'pending', 'Halo Kak Nadia, aku ingin ikut gabung ke Klan Penjelajah Kata!')`,
+          clanRow.id,
+          uid
         );
       }
     }
   }
+
+  await setSetting(db, 'demo_clans_pack_v2', '1');
 
   return {
     students_restored: addedStudents,
