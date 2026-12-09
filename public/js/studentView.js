@@ -224,17 +224,10 @@ window.RabbitStudentView = (() => {
     function openBookModal(existingBook = null) {
       const isEdit = Boolean(existingBook);
       let selectedColor = existingBook ? existingBook.cover_color : SPINE_COLORS[0];
-      let coverImage = existingBook ? existingBook.cover_image || '' : '';
-      let activeStream = null;
+      const initialCover = existingBook ? existingBook.cover_image || '' : '';
+      let photoCtrl = null;
       let scanStream = null;
       let scanTimer = null;
-
-      function stopCamera() {
-        if (activeStream) {
-          activeStream.getTracks().forEach((tr) => tr.stop());
-          activeStream = null;
-        }
-      }
 
       function stopBarcodeScan() {
         if (scanTimer) {
@@ -248,7 +241,7 @@ window.RabbitStudentView = (() => {
       }
 
       function stopAllMedia() {
-        stopCamera();
+        if (photoCtrl) photoCtrl.stopStream();
         stopBarcodeScan();
       }
 
@@ -322,41 +315,13 @@ window.RabbitStudentView = (() => {
               </div>
             </div>
 
-            <div class="field">
-              <label>${escapeHtml(t('lbl_cover_photo'))}</label>
-              <div class="cover-capture-box">
-                <div class="cover-capture-actions">
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_take_photo'))}
-                    <input id="b-cam-input" type="file" accept="image/*" capture="environment" hidden />
-                  </label>
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_upload_photo'))}
-                    <input id="b-file-input" type="file" accept="image/*" hidden />
-                  </label>
-                  ${
-                    supportsLiveCam
-                      ? `<button type="button" class="btn btn-secondary btn-sm" id="b-live-cam-btn">${escapeHtml(t('btn_live_camera'))}</button>`
-                      : ''
-                  }
-                </div>
-
-                <div id="b-camera-stage" class="camera-stage" style="display:none;">
-                  <video id="b-camera-video" class="camera-video" autoplay playsinline muted></video>
-                  <div style="display:flex;gap:8px;justify-content:flex-end;">
-                    <button type="button" class="btn btn-secondary btn-sm" id="b-close-cam-btn">${escapeHtml(t('btn_close_camera'))}</button>
-                    <button type="button" class="btn btn-accent btn-sm" id="b-snap-btn">${escapeHtml(t('btn_snap_photo'))}</button>
-                  </div>
-                </div>
-
-                <div id="b-cover-preview" class="cover-preview-wrap" style="${coverImage ? '' : 'display:none;'}">
-                  <img id="b-cover-img" class="cover-preview-img" src="${escapeHtml(coverImage)}" alt="Book cover preview" />
-                  <button type="button" class="btn btn-danger btn-sm" id="b-remove-cover">${escapeHtml(t('btn_remove_photo'))}</button>
-                </div>
-
-                <span class="field-hint">${escapeHtml(t('hint_cover_photo'))}</span>
-              </div>
-            </div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'b',
+              label: t('lbl_cover_photo'),
+              hint: t('hint_cover_photo'),
+              initialImage: initialCover,
+              captureMode: 'environment',
+            })}
 
             <div class="field">
               <label>${escapeHtml(t('lbl_spine_color'))}</label>
@@ -375,10 +340,6 @@ window.RabbitStudentView = (() => {
         `,
         onMount: (body, close) => {
           const errBox = body.querySelector('#book-err');
-          const previewWrap = body.querySelector('#b-cover-preview');
-          const previewImg = body.querySelector('#b-cover-img');
-          const camStage = body.querySelector('#b-camera-stage');
-          const videoEl = body.querySelector('#b-camera-video');
           const isbnInput = body.querySelector('#b-isbn');
           const isbnFindBtn = body.querySelector('#b-isbn-find');
           const scanBtn = body.querySelector('#b-scan-btn');
@@ -386,16 +347,11 @@ window.RabbitStudentView = (() => {
           const scanVideo = body.querySelector('#b-scan-video');
           const scanStopBtn = body.querySelector('#b-scan-stop');
 
-          function setCoverPreview(dataUrl) {
-            coverImage = dataUrl || '';
-            if (coverImage) {
-              previewImg.src = coverImage;
-              previewWrap.style.display = 'flex';
-            } else {
-              previewImg.removeAttribute('src');
-              previewWrap.style.display = 'none';
-            }
-          }
+          photoCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'b',
+            initialImage: initialCover,
+            facingMode: 'environment',
+          });
 
           async function lookupByIsbn(rawCode) {
             const clean = String(rawCode || '').trim();
@@ -412,8 +368,8 @@ window.RabbitStudentView = (() => {
                 if (info.author) body.querySelector('#b-author').value = info.author;
                 if (info.genre) body.querySelector('#b-genre').value = info.genre;
                 if (info.total_pages) body.querySelector('#b-total').value = info.total_pages;
-                if (!coverImage && info.cover_image) {
-                  setCoverPreview(info.cover_image);
+                if (!photoCtrl.getPhoto() && info.cover_image) {
+                  photoCtrl.setPhoto(info.cover_image);
                 }
                 showToast(t('toast_isbn_found'));
               }
@@ -448,7 +404,6 @@ window.RabbitStudentView = (() => {
             }
             try {
               stopAllMedia();
-              camStage.style.display = 'none';
               const detector = new window.BarcodeDetector({
                 formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'],
               });
@@ -482,64 +437,6 @@ window.RabbitStudentView = (() => {
             }
           });
 
-          async function handleFileInput(inputEl) {
-            const file = inputEl.files && inputEl.files[0];
-            if (!file) return;
-            errBox.style.display = 'none';
-            try {
-              const compressed = await compressImageFile(file);
-              setCoverPreview(compressed);
-            } catch (err) {
-              errBox.textContent = err.message;
-              errBox.style.display = 'block';
-            }
-          }
-
-          body.querySelector('#b-cam-input').addEventListener('change', (e) => handleFileInput(e.target));
-          body.querySelector('#b-file-input').addEventListener('change', (e) => handleFileInput(e.target));
-
-          body.querySelector('#b-remove-cover').addEventListener('click', () => {
-            setCoverPreview('');
-            body.querySelector('#b-cam-input').value = '';
-            body.querySelector('#b-file-input').value = '';
-          });
-
-          const liveCamBtn = body.querySelector('#b-live-cam-btn');
-          if (liveCamBtn) {
-            liveCamBtn.addEventListener('click', async () => {
-              errBox.style.display = 'none';
-              try {
-                stopCamera();
-                activeStream = await navigator.mediaDevices.getUserMedia({
-                  video: { facingMode: { ideal: 'environment' } },
-                  audio: false,
-                });
-                videoEl.srcObject = activeStream;
-                camStage.style.display = 'grid';
-              } catch {
-                errBox.textContent = t('err_camera_unavailable');
-                errBox.style.display = 'block';
-              }
-            });
-
-            body.querySelector('#b-close-cam-btn').addEventListener('click', () => {
-              stopCamera();
-              camStage.style.display = 'none';
-            });
-
-            body.querySelector('#b-snap-btn').addEventListener('click', () => {
-              if (!videoEl.videoWidth || !videoEl.videoHeight) return;
-              const compressed = compressImageElement(
-                videoEl,
-                videoEl.videoWidth,
-                videoEl.videoHeight
-              );
-              setCoverPreview(compressed);
-              stopCamera();
-              camStage.style.display = 'none';
-            });
-          }
-
           body.querySelectorAll('.swatch-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
               selectedColor = btn.dataset.color;
@@ -562,7 +459,7 @@ window.RabbitStudentView = (() => {
               book_source: body.querySelector('#b-source').value,
               isbn: isbnInput.value,
               cover_color: selectedColor,
-              cover_image: coverImage,
+              cover_image: photoCtrl.getPhoto(),
             };
 
             try {

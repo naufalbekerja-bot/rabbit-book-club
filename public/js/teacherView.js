@@ -6,7 +6,8 @@ window.RabbitTeacherView = (() => {
     todayISO,
     renderBookThumb,
     renderAvatarDot,
-    compressImageFile,
+    renderPhotoCaptureMarkup,
+    bindPhotoCaptureControls,
     apiFetch,
     initLazyReflections,
     renderPeriodFilterPills,
@@ -39,11 +40,15 @@ window.RabbitTeacherView = (() => {
     function openSessionModal() {
       const { students, cart_books, grade_class } = data;
       const defaultBook = cart_books[0] || null;
-      let customCover = defaultBook ? defaultBook.cover_image || '' : '';
+      const initialCover = defaultBook ? defaultBook.cover_image || '' : '';
+      let photoCtrl = null;
 
       openModal({
         title: t('t_modal_session_title', { cls: grade_class }),
         wide: true,
+        onClose: () => {
+          if (photoCtrl) photoCtrl.stopStream();
+        },
         bodyHtml: `
           <form id="t-session-form" class="form-grid">
             <div id="ts-err" class="form-error" style="display:none"></div>
@@ -91,25 +96,12 @@ window.RabbitTeacherView = (() => {
             `
             }
 
-            <div class="field">
-              <label>${escapeHtml(t('lbl_cover_photo'))}</label>
-              <div class="cover-capture-box">
-                <div class="cover-capture-actions">
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_take_photo'))}
-                    <input id="ts-cam" type="file" accept="image/*" capture="environment" hidden />
-                  </label>
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_upload_photo'))}
-                    <input id="ts-file" type="file" accept="image/*" hidden />
-                  </label>
-                </div>
-                <div id="ts-cover-preview" class="cover-preview-wrap" style="${customCover ? '' : 'display:none;'}">
-                  <img id="ts-cover-img" class="cover-preview-img" src="${escapeHtml(customCover)}" alt="Cover preview" />
-                  <button type="button" class="btn btn-danger btn-sm" id="ts-remove-cover">${escapeHtml(t('btn_remove_photo'))}</button>
-                </div>
-              </div>
-            </div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'ts',
+              label: t('lbl_cover_photo'),
+              initialImage: initialCover,
+              captureMode: 'environment',
+            })}
 
             <div class="field">
               <label for="ts-notes">${escapeHtml(t('t_lbl_class_note'))}</label>
@@ -147,20 +139,13 @@ window.RabbitTeacherView = (() => {
           const pick = body.querySelector('#ts-cart-pick');
           const titleEl = body.querySelector('#ts-title');
           const authorEl = body.querySelector('#ts-author');
-          const previewWrap = body.querySelector('#ts-cover-preview');
-          const previewImg = body.querySelector('#ts-cover-img');
           let chosenBook = defaultBook;
 
-          const setPreview = (url) => {
-            customCover = url || '';
-            if (customCover) {
-              previewImg.src = customCover;
-              previewWrap.style.display = 'flex';
-            } else {
-              previewImg.removeAttribute('src');
-              previewWrap.style.display = 'none';
-            }
-          };
+          photoCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'ts',
+            initialImage: initialCover,
+            facingMode: 'environment',
+          });
 
           if (pick) {
             pick.addEventListener('change', () => {
@@ -168,23 +153,10 @@ window.RabbitTeacherView = (() => {
               if (chosenBook) {
                 titleEl.value = chosenBook.title;
                 authorEl.value = chosenBook.author || '';
-                setPreview(chosenBook.cover_image || '');
+                photoCtrl.setPhoto(chosenBook.cover_image || '');
               }
             });
           }
-
-          const handleFile = async (el) => {
-            const f = el.files && el.files[0];
-            if (!f) return;
-            try {
-              setPreview(await compressImageFile(f));
-            } catch (err) {
-              showToast(err.message, true);
-            }
-          };
-          body.querySelector('#ts-cam').addEventListener('change', (e) => handleFile(e.target));
-          body.querySelector('#ts-file').addEventListener('change', (e) => handleFile(e.target));
-          body.querySelector('#ts-remove-cover').addEventListener('click', () => setPreview(''));
 
           body.querySelector('#ts-check-all').addEventListener('click', () => {
             body.querySelectorAll('.ts-stu-cb').forEach((cb) => {
@@ -214,7 +186,7 @@ window.RabbitTeacherView = (() => {
                   book_title: titleEl.value,
                   book_author: authorEl.value,
                   total_pages: chosenBook ? chosenBook.total_pages : 32,
-                  cover_image: customCover,
+                  cover_image: photoCtrl.getPhoto(),
                   cover_color: chosenBook ? chosenBook.cover_color : '#1F4D3A',
                   notes: body.querySelector('#ts-notes').value,
                   student_ids: studentIds,
@@ -237,7 +209,7 @@ window.RabbitTeacherView = (() => {
       const { cart_books } = data;
       let selectedCartBookId = null;
       let selectedMood = '🤩';
-      let coverImage = '';
+      let photoCtrl = null;
       let keepOpenAfterSave = false;
 
       const todayList = student.today_logs || [];
@@ -245,6 +217,9 @@ window.RabbitTeacherView = (() => {
       openModal({
         title: t('t_modal_checkin_title', { name: student.full_name }),
         wide: true,
+        onClose: () => {
+          if (photoCtrl) photoCtrl.stopStream();
+        },
         bodyHtml: `
           <form id="t-checkin-form" class="form-grid">
             <div id="tc-err" class="form-error" style="display:none"></div>
@@ -270,25 +245,12 @@ window.RabbitTeacherView = (() => {
                 : ''
             }
 
-            <div class="field">
-              <label>${escapeHtml(t('lbl_cover_photo'))}</label>
-              <div class="cover-capture-box">
-                <div class="cover-capture-actions">
-                  <label class="btn btn-accent btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_take_photo'))}
-                    <input id="tc-cam" type="file" accept="image/*" capture="environment" hidden />
-                  </label>
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_upload_photo'))}
-                    <input id="tc-file" type="file" accept="image/*" hidden />
-                  </label>
-                </div>
-                <div id="tc-preview" class="cover-preview-wrap" style="display:none;">
-                  <img id="tc-img" class="cover-preview-img" alt="Book cover preview" />
-                  <button type="button" class="btn btn-danger btn-sm" id="tc-remove-cover">${escapeHtml(t('btn_remove_photo'))}</button>
-                </div>
-              </div>
-            </div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'tc',
+              label: t('lbl_cover_photo'),
+              initialImage: '',
+              captureMode: 'environment',
+            })}
 
             ${
               cart_books.length > 0
@@ -366,35 +328,13 @@ window.RabbitTeacherView = (() => {
           const errBox = body.querySelector('#tc-err');
           const customInput = body.querySelector('#tc-custom-title');
           const pagesInput = body.querySelector('#tc-pages-read');
-          const previewWrap = body.querySelector('#tc-preview');
-          const previewImg = body.querySelector('#tc-img');
           let isFinished = false;
 
-          const setPreview = (url) => {
-            coverImage = url || '';
-            if (coverImage) {
-              previewImg.src = coverImage;
-              previewWrap.style.display = 'flex';
-            } else {
-              previewImg.removeAttribute('src');
-              previewWrap.style.display = 'none';
-            }
-          };
-
-          const handleFile = async (el) => {
-            const f = el.files && el.files[0];
-            if (!f) return;
-            try {
-              setPreview(await compressImageFile(f));
-            } catch (err) {
-              errBox.textContent = err.message;
-              errBox.style.display = 'block';
-            }
-          };
-
-          body.querySelector('#tc-cam').addEventListener('change', (e) => handleFile(e.target));
-          body.querySelector('#tc-file').addEventListener('change', (e) => handleFile(e.target));
-          body.querySelector('#tc-remove-cover').addEventListener('click', () => setPreview(''));
+          photoCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'tc',
+            initialImage: '',
+            facingMode: 'environment',
+          });
 
           body.querySelectorAll('[data-pick-cart-book]').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -402,8 +342,8 @@ window.RabbitTeacherView = (() => {
               const chosen = cart_books.find((b) => b.id === selectedCartBookId);
               if (chosen) {
                 customInput.value = chosen.title;
-                if (chosen.cover_image && !coverImage) {
-                  setPreview(chosen.cover_image);
+                if (chosen.cover_image && !photoCtrl.getPhoto()) {
+                  photoCtrl.setPhoto(chosen.cover_image);
                 }
               }
               body
@@ -466,7 +406,7 @@ window.RabbitTeacherView = (() => {
                   cart_book_id: selectedCartBookId,
                   book_title: customInput.value.trim(),
                   pages_read: Number.parseInt(pagesInput.value, 10) || 10,
-                  cover_image: coverImage,
+                  cover_image: photoCtrl.getPhoto(),
                   log_date: body.querySelector('#tc-date').value,
                   finished: isFinished,
                   mood_reaction: selectedMood,

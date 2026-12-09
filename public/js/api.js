@@ -98,33 +98,25 @@ window.RabbitUI = (() => {
   function renderPhotoCaptureMarkup({
     prefix,
     label,
-    hint,
+    hint = '',
     initialImage = '',
     captureMode = 'environment',
     round = false,
   }) {
     const { t } = window.RabbitI18n;
-    const supportsLiveCam = Boolean(
-      navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
-    );
     return `
       <div class="field">
         <label>${escapeHtml(label)}</label>
         <div class="cover-capture-box">
           <div class="cover-capture-actions">
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+            <button type="button" class="btn btn-secondary btn-sm" id="${prefix}-take-photo-btn">
               ${escapeHtml(t('btn_take_photo'))}
-              <input id="${prefix}-cam-input" type="file" accept="image/*" capture="${escapeHtml(captureMode)}" hidden />
-            </label>
+            </button>
+            <input id="${prefix}-cam-input" type="file" accept="image/*" capture="${escapeHtml(captureMode)}" hidden />
             <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
               ${escapeHtml(t('btn_upload_photo'))}
               <input id="${prefix}-file-input" type="file" accept="image/*" hidden />
             </label>
-            ${
-              supportsLiveCam
-                ? `<button type="button" class="btn btn-secondary btn-sm" id="${prefix}-live-cam-btn">${escapeHtml(t('btn_live_camera'))}</button>`
-                : ''
-            }
           </div>
 
           <div id="${prefix}-camera-stage" class="camera-stage" style="display:none;">
@@ -155,6 +147,7 @@ window.RabbitUI = (() => {
     const previewImg = body.querySelector(`#${prefix}-preview-img`);
     const camStage = body.querySelector(`#${prefix}-camera-stage`);
     const videoEl = body.querySelector(`#${prefix}-camera-video`);
+    const camInput = body.querySelector(`#${prefix}-cam-input`);
 
     function stopStream() {
       if (activeStream) {
@@ -189,23 +182,33 @@ window.RabbitUI = (() => {
       }
     }
 
-    body.querySelector(`#${prefix}-cam-input`)?.addEventListener('change', (e) => handleFileInput(e.target));
+    camInput?.addEventListener('change', (e) => handleFileInput(e.target));
     body.querySelector(`#${prefix}-file-input`)?.addEventListener('change', (e) => handleFileInput(e.target));
     body.querySelector(`#${prefix}-remove-btn`)?.addEventListener('click', () => setPhoto(''));
 
-    const liveBtn = body.querySelector(`#${prefix}-live-cam-btn`);
-    if (liveBtn) {
-      liveBtn.addEventListener('click', async () => {
-        try {
-          stopStream();
-          activeStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: facingMode } },
-            audio: false,
-          });
-          videoEl.srcObject = activeStream;
-          camStage.style.display = 'grid';
-        } catch {
-          showToast(t('err_camera_unavailable'), true);
+    const takeBtn = body.querySelector(`#${prefix}-take-photo-btn`);
+    if (takeBtn) {
+      takeBtn.addEventListener('click', async () => {
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        const supportsLiveCam = Boolean(
+          navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
+        );
+
+        // On PC/Desktop: open webcam live; on Mobile: open native phone camera
+        if (!isMobile && supportsLiveCam) {
+          try {
+            stopStream();
+            activeStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: facingMode } },
+              audio: false,
+            });
+            videoEl.srcObject = activeStream;
+            camStage.style.display = 'grid';
+          } catch {
+            showToast(t('err_camera_unavailable'), true);
+          }
+        } else if (camInput) {
+          camInput.click();
         }
       });
     }
@@ -220,6 +223,7 @@ window.RabbitUI = (() => {
 
     return {
       getPhoto: () => photoValue,
+      setPhoto,
       stopStream,
     };
   }

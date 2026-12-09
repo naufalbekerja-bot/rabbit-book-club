@@ -3,10 +3,11 @@ window.RabbitLibrarianView = (() => {
     escapeHtml,
     initials,
     formatDate,
-    compressImageFile,
     renderBookThumb,
     renderAvatarDot,
     renderClanEmblem,
+    renderPhotoCaptureMarkup,
+    bindPhotoCaptureControls,
     renderSourceBadge,
     renderPeerCommentBox,
     apiFetch,
@@ -120,13 +121,16 @@ window.RabbitLibrarianView = (() => {
       const defaultStudent =
         students.find((s) => s.id === preselectedStudentId) || students[0];
       let selectedMood = '🤩';
-      let coverImage = '';
+      let photoCtrl = null;
       let isFinished = false;
       let keepOpenAfterSave = false;
 
       openModal({
         title: t('modal_lib_reading_title'),
         wide: true,
+        onClose: () => {
+          if (photoCtrl) photoCtrl.stopStream();
+        },
         bodyHtml: `
           <form id="lib-reading-form" class="form-grid">
             <div id="lr-err" class="form-error" style="display:none"></div>
@@ -166,35 +170,22 @@ window.RabbitLibrarianView = (() => {
               </div>
             </div>
 
-            <div class="form-row-2">
-              <div class="field">
-                <label for="lr-pages-read">${escapeHtml(t('t_lbl_pages_read_count'))}</label>
-                <div style="display:flex;gap:6px;align-items:center;">
-                  <input id="lr-pages-read" class="input" type="number" min="1" max="1000" value="10" required />
-                  <button type="button" class="btn btn-secondary btn-sm" data-lr-quick="10">+10</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-lr-quick="20">+20</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="lr-btn-finish">${escapeHtml(t('t_btn_quick_finished'))}</button>
-                </div>
-              </div>
-              <div class="field">
-                <label>${escapeHtml(t('lbl_cover_photo'))}</label>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_take_photo'))}
-                    <input id="lr-cam" type="file" accept="image/*" capture="environment" hidden />
-                  </label>
-                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                    ${escapeHtml(t('btn_upload_photo'))}
-                    <input id="lr-file" type="file" accept="image/*" hidden />
-                  </label>
-                </div>
+            <div class="field">
+              <label for="lr-pages-read">${escapeHtml(t('t_lbl_pages_read_count'))}</label>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <input id="lr-pages-read" class="input" style="max-width:160px;" type="number" min="1" max="1000" value="10" required />
+                <button type="button" class="btn btn-secondary btn-sm" data-lr-quick="10">+10</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-lr-quick="20">+20</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="lr-btn-finish">${escapeHtml(t('t_btn_quick_finished'))}</button>
               </div>
             </div>
 
-            <div id="lr-preview" class="cover-preview-wrap" style="display:none;">
-              <img id="lr-img" class="cover-preview-img" alt="Cover preview" />
-              <button type="button" class="btn btn-danger btn-sm" id="lr-remove-cover">${escapeHtml(t('btn_remove_photo'))}</button>
-            </div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'lr',
+              label: t('lbl_cover_photo'),
+              initialImage: '',
+              captureMode: 'environment',
+            })}
 
             <div class="field">
               <label>${escapeHtml(t('lbl_child_reaction'))}</label>
@@ -227,19 +218,12 @@ window.RabbitLibrarianView = (() => {
           const titleInput = body.querySelector('#lr-title');
           const authorInput = body.querySelector('#lr-author');
           const pagesInput = body.querySelector('#lr-pages-read');
-          const previewWrap = body.querySelector('#lr-preview');
-          const previewImg = body.querySelector('#lr-img');
 
-          const setPreview = (url) => {
-            coverImage = url || '';
-            if (coverImage) {
-              previewImg.src = coverImage;
-              previewWrap.style.display = 'flex';
-            } else {
-              previewImg.removeAttribute('src');
-              previewWrap.style.display = 'none';
-            }
-          };
+          photoCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'lr',
+            initialImage: '',
+            facingMode: 'environment',
+          });
 
           const updateResumeChip = () => {
             const st = students.find((s) => s.id === Number(studentSelect.value));
@@ -254,7 +238,7 @@ window.RabbitLibrarianView = (() => {
               resumeWrap.querySelector('#lr-btn-resume').addEventListener('click', () => {
                 titleInput.value = b.title;
                 authorInput.value = b.author || '';
-                if (b.cover_image && !coverImage) setPreview(b.cover_image);
+                if (b.cover_image && !photoCtrl.getPhoto()) photoCtrl.setPhoto(b.cover_image);
               });
             } else {
               resumeWrap.style.display = 'none';
@@ -264,20 +248,6 @@ window.RabbitLibrarianView = (() => {
 
           updateResumeChip();
           studentSelect.addEventListener('change', updateResumeChip);
-
-          const handleFile = async (el) => {
-            const f = el.files && el.files[0];
-            if (!f) return;
-            try {
-              setPreview(await compressImageFile(f));
-            } catch (err) {
-              errBox.textContent = err.message;
-              errBox.style.display = 'block';
-            }
-          };
-          body.querySelector('#lr-cam').addEventListener('change', (e) => handleFile(e.target));
-          body.querySelector('#lr-file').addEventListener('change', (e) => handleFile(e.target));
-          body.querySelector('#lr-remove-cover').addEventListener('click', () => setPreview(''));
 
           body.querySelectorAll('[data-lr-quick]').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -320,7 +290,7 @@ window.RabbitLibrarianView = (() => {
                   mood_reaction: selectedMood,
                   note: body.querySelector('#lr-note').value,
                   log_date: body.querySelector('#lr-date').value,
-                  cover_image: coverImage,
+                  cover_image: photoCtrl.getPhoto(),
                 },
               });
               showToast(t('toast_lib_reading_saved'));
@@ -646,11 +616,14 @@ window.RabbitLibrarianView = (() => {
       try {
         const res = await apiFetch(`/api/librarian/carts/${cartId}/books`);
         const { cart, books } = res;
-        let coverImage = '';
+        let photoCtrl = null;
 
         openModal({
           title: t('t_modal_manage_cart', { name: cart.name }),
           wide: true,
+          onClose: () => {
+            if (photoCtrl) photoCtrl.stopStream();
+          },
           bodyHtml: `
             <div style="display:grid;gap:20px;">
               <form id="lib-add-cart-book" class="form-grid" style="background:var(--bg);padding:14px;border-radius:12px;border:1px solid var(--border);">
@@ -670,29 +643,16 @@ window.RabbitLibrarianView = (() => {
                     <input id="lcb-author" class="input" type="text" placeholder="${escapeHtml(t('t_ph_story_author'))}" />
                   </div>
                 </div>
-                <div class="form-row-2">
-                  <div class="field">
-                    <label for="lcb-pages">${escapeHtml(t('lbl_total_pages'))}</label>
-                    <input id="lcb-pages" class="input" type="number" min="1" max="2000" value="32" required />
-                  </div>
-                  <div class="field">
-                    <label>${escapeHtml(t('lbl_cover_photo'))}</label>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                        ${escapeHtml(t('btn_take_photo'))}
-                        <input id="lcb-cam" type="file" accept="image/*" capture="environment" hidden />
-                      </label>
-                      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                        ${escapeHtml(t('btn_upload_photo'))}
-                        <input id="lcb-file" type="file" accept="image/*" hidden />
-                      </label>
-                    </div>
-                  </div>
+                <div class="field">
+                  <label for="lcb-pages">${escapeHtml(t('lbl_total_pages'))}</label>
+                  <input id="lcb-pages" class="input" style="max-width:180px;" type="number" min="1" max="2000" value="32" required />
                 </div>
-                <div id="lcb-preview" class="cover-preview-wrap" style="display:none;">
-                  <img id="lcb-img" class="cover-preview-img" alt="Cover preview" />
-                  <button type="button" class="btn btn-danger btn-sm" id="lcb-remove">${escapeHtml(t('btn_remove_photo'))}</button>
-                </div>
+                ${renderPhotoCaptureMarkup({
+                  prefix: 'lcb',
+                  label: t('lbl_cover_photo'),
+                  initialImage: '',
+                  captureMode: 'environment',
+                })}
                 <div style="display:flex;justify-content:flex-end;">
                   <button type="submit" class="btn btn-accent btn-sm">${escapeHtml(t('t_btn_add_to_cart'))}</button>
                 </div>
@@ -728,34 +688,11 @@ window.RabbitLibrarianView = (() => {
           `,
           onMount: (body, close) => {
             const errBox = body.querySelector('#lcb-err');
-            const preview = body.querySelector('#lcb-preview');
-            const imgEl = body.querySelector('#lcb-img');
-
-            const setPreview = (url) => {
-              coverImage = url || '';
-              if (coverImage) {
-                imgEl.src = coverImage;
-                preview.style.display = 'flex';
-              } else {
-                imgEl.removeAttribute('src');
-                preview.style.display = 'none';
-              }
-            };
-
-            const handleFile = async (el) => {
-              const f = el.files && el.files[0];
-              if (!f) return;
-              try {
-                setPreview(await compressImageFile(f));
-              } catch (err) {
-                errBox.textContent = err.message;
-                errBox.style.display = 'block';
-              }
-            };
-
-            body.querySelector('#lcb-cam').addEventListener('change', (e) => handleFile(e.target));
-            body.querySelector('#lcb-file').addEventListener('change', (e) => handleFile(e.target));
-            body.querySelector('#lcb-remove').addEventListener('click', () => setPreview(''));
+            photoCtrl = bindPhotoCaptureControls(body, {
+              prefix: 'lcb',
+              initialImage: '',
+              facingMode: 'environment',
+            });
 
             const findBtn = body.querySelector('#lcb-isbn-find');
             findBtn.addEventListener('click', async () => {
@@ -769,7 +706,7 @@ window.RabbitLibrarianView = (() => {
                   if (r.book.title) body.querySelector('#lcb-title').value = r.book.title;
                   if (r.book.author) body.querySelector('#lcb-author').value = r.book.author;
                   if (r.book.total_pages) body.querySelector('#lcb-pages').value = r.book.total_pages;
-                  if (r.book.cover_image && !coverImage) setPreview(r.book.cover_image);
+                  if (r.book.cover_image && !photoCtrl.getPhoto()) photoCtrl.setPhoto(r.book.cover_image);
                   showToast(t('toast_isbn_found'));
                 }
               } catch (err) {
@@ -791,7 +728,7 @@ window.RabbitLibrarianView = (() => {
                     title: body.querySelector('#lcb-title').value,
                     author: body.querySelector('#lcb-author').value,
                     total_pages: Number.parseInt(body.querySelector('#lcb-pages').value, 10) || 32,
-                    cover_image: coverImage,
+                    cover_image: photoCtrl.getPhoto(),
                   },
                 });
                 showToast(t('t_toast_cart_book_added'));
