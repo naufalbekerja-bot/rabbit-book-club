@@ -10,6 +10,9 @@ window.RabbitLibrarianView = (() => {
     apiFetch,
     flashLoader,
     initLazyReflections,
+    renderPeriodFilterPills,
+    renderDualStudentLeaderboards,
+    renderElementaryLeaderboardList,
     showToast,
     openModal,
     renderTopbar,
@@ -42,21 +45,66 @@ window.RabbitLibrarianView = (() => {
   }
 
   function render(root, user, clubInfo, onLogout) {
-    let activeTab = sessionStorage.getItem('rabbit_librarian_tab') || 'roster'; // 'roster' | 'feed' | 'settings'
+    let activeTab = sessionStorage.getItem('rabbit_librarian_tab') || 'roster'; // 'roster' | 'feed' | 'rankings' | 'settings'
     let overview = null;
     let settings = null;
     let searchQuery = '';
     let classFilter = 'all';
     let activityFilter = 'all';
+    let rankPeriod = 'month';
 
     async function load() {
       const [ov, st] = await Promise.all([
-        apiFetch('/api/librarian/overview'),
+        apiFetch(`/api/librarian/overview?period=${encodeURIComponent(rankPeriod)}`),
         apiFetch('/api/librarian/settings'),
       ]);
       overview = ov;
       settings = st;
       draw();
+    }
+
+    function openRenameClanModal(clan) {
+      openModal({
+        title: t('lib_modal_rename_clan', { name: clan.name }),
+        bodyHtml: `
+          <form id="rename-clan-form" class="form-grid">
+            <div id="rc-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="rc-name">${escapeHtml(t('clan_lbl_name'))}</label>
+              <input id="rc-name" class="input" type="text" required minlength="3" maxlength="40" value="${escapeHtml(clan.name)}" />
+            </div>
+            <div class="field">
+              <label for="rc-desc">${escapeHtml(t('clan_lbl_desc'))}</label>
+              <textarea id="rc-desc" class="textarea" maxlength="200">${escapeHtml(clan.description || '')}</textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const errBox = body.querySelector('#rc-err');
+          body.querySelector('#rename-clan-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch(`/api/librarian/clans/${clan.id}`, {
+                method: 'PATCH',
+                body: {
+                  name: body.querySelector('#rc-name').value,
+                  description: body.querySelector('#rc-desc').value,
+                },
+              });
+              showToast(t('lib_toast_clan_renamed'));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
     }
 
     function openLibraryReadingModal(preselectedStudentId = null, onDoneRefresh = null) {
@@ -862,6 +910,9 @@ window.RabbitLibrarianView = (() => {
             <button type="button" class="nav-tab ${activeTab === 'feed' ? 'active' : ''}" data-tab="feed">
               ${escapeHtml(t('tab_feed', { count: recent_logs.length }))}
             </button>
+            <button type="button" class="nav-tab ${activeTab === 'rankings' ? 'active' : ''}" data-tab="rankings">
+              🏆 ${escapeHtml(t('lib_tab_rankings'))}
+            </button>
             <button type="button" class="nav-tab ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">
               ${escapeHtml(t('tab_settings'))}
             </button>
@@ -1028,7 +1079,115 @@ window.RabbitLibrarianView = (() => {
               }
             </div>
           `
-                : `
+                : activeTab === 'rankings'
+                  ? (() => {
+                      const rk = overview.rankings || {};
+                      const clans = overview.clans || [];
+                      return `
+                        <section style="display:grid;gap:24px;">
+                          <div class="section-header" style="margin-bottom:0;">
+                            <div>
+                              <h2 class="section-title">🏫 ${escapeHtml(t('rank_sd_title'))}</h2>
+                              <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_sd_sub'))}</p>
+                            </div>
+                            ${renderPeriodFilterPills(rankPeriod, 'data-rank-period')}
+                          </div>
+
+                          <div class="card card-pad">
+                            ${renderElementaryLeaderboardList({
+                              classes: rk.elementary_classes || [],
+                            })}
+                          </div>
+
+                          <div>
+                            <div class="section-header">
+                              <div>
+                                <h2 class="section-title">🏆 ${escapeHtml(t('rank_title_school'))}</h2>
+                                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_sub_school'))}</p>
+                              </div>
+                            </div>
+                            ${renderDualStudentLeaderboards({
+                              topByBooks: rk.school_top_books || [],
+                              topByPages: rk.school_top_pages || [],
+                            })}
+                          </div>
+
+                          <div>
+                            <div class="section-header">
+                              <div>
+                                <h2 class="section-title">🛡️ ${escapeHtml(t('lib_clan_mod_title', { count: clans.length }))}</h2>
+                                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('lib_clan_mod_sub'))}</p>
+                              </div>
+                            </div>
+
+                            ${
+                              clans.length === 0
+                                ? `<div class="card empty-state"><p>${escapeHtml(t('clan_empty_directory'))}</p></div>`
+                                : `
+                              <div class="clan-list">
+                                ${clans
+                                  .map(
+                                    (c) => `
+                                  <article class="card clan-card">
+                                    <div class="clan-emblem" style="background:${escapeHtml(c.badge_color || '#1F4D3A')}">
+                                      <span>${escapeHtml(initials(c.name))}</span>
+                                    </div>
+                                    <div style="flex:1;min-width:0;">
+                                      <div class="clan-card-head">
+                                        <div>
+                                          <div class="clan-name-line">
+                                            <span class="clan-rank-tag">#${c.rank}</span>
+                                            <strong>${escapeHtml(c.name)}</strong>
+                                            <span class="badge badge-neutral">${escapeHtml(c.invite_code)}</span>
+                                          </div>
+                                          <div class="clan-sub-line">
+                                            <span>${escapeHtml(t('clan_leader_label', { name: c.leader_name }))}</span>
+                                            <span>·</span>
+                                            <span>${escapeHtml(t('clan_members_stat', { count: c.member_count, active: c.active_members }))}</span>
+                                          </div>
+                                        </div>
+                                        <div class="clan-card-actions">
+                                          <button type="button" class="btn btn-secondary btn-sm" data-rename-clan="${c.id}">${escapeHtml(t('lib_btn_rename_clan'))}</button>
+                                          <button type="button" class="btn btn-danger btn-sm" data-delete-clan="${c.id}" data-clan-name="${escapeHtml(c.name)}">${escapeHtml(t('lib_btn_delete_clan'))}</button>
+                                        </div>
+                                      </div>
+                                      ${c.description ? `<p class="clan-desc">${escapeHtml(c.description)}</p>` : ''}
+                                      <div class="clan-metrics-row" style="margin-bottom:10px;">
+                                        <span class="badge badge-orange">📖 ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
+                                        <span class="badge badge-green">📚 ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
+                                        <span class="badge badge-neutral">${escapeHtml(t('clan_avg_stat', { avg: c.avg_pages_per_member }))}</span>
+                                      </div>
+                                      ${
+                                        (c.members || []).length > 0
+                                          ? `
+                                        <div class="clan-members-mod">
+                                          ${c.members
+                                            .map(
+                                              (m) => `
+                                            <div class="clan-mod-chip">
+                                              <span>${escapeHtml(m.full_name)} (${escapeHtml(m.grade_class)}) ${m.clan_role === 'leader' ? '⭐' : ''}</span>
+                                              <button type="button" class="btn btn-ghost btn-sm" data-kick-member="${c.id}:${m.user_id}" data-member-name="${escapeHtml(m.full_name)}" data-clan-name="${escapeHtml(c.name)}" style="padding:2px 6px;color:var(--danger);">${escapeHtml(t('lib_btn_kick_member'))}</button>
+                                            </div>
+                                          `
+                                            )
+                                            .join('')}
+                                        </div>
+                                      `
+                                          : ''
+                                      }
+                                    </div>
+                                  </article>
+                                `
+                                  )
+                                  .join('')}
+                              </div>
+                            `
+                            }
+                          </div>
+                        </section>
+                      `;
+                    })()
+                  : `
             <div class="student-layout">
               <section style="display:grid;gap:20px;">
                 <div class="card card-pad">
@@ -1295,6 +1454,56 @@ window.RabbitLibrarianView = (() => {
           listSelector: '.journal-list',
           itemSelector: '.journal-card',
           stateKey: 'librarian_feed',
+        });
+      }
+
+      if (activeTab === 'rankings') {
+        root.querySelectorAll('[data-rank-period]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            rankPeriod = btn.dataset.rankPeriod;
+            await load();
+          });
+        });
+
+        root.querySelectorAll('[data-rename-clan]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const clan = (overview.clans || []).find((c) => c.id === Number(btn.dataset.renameClan));
+            if (clan) openRenameClanModal(clan);
+          });
+        });
+
+        root.querySelectorAll('[data-delete-clan]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const cname = btn.dataset.clanName || '';
+            if (!confirm(t('lib_confirm_del_clan', { name: cname }))) return;
+            try {
+              await apiFetch(`/api/librarian/clans/${btn.dataset.deleteClan}`, {
+                method: 'DELETE',
+              });
+              showToast(t('lib_toast_clan_deleted'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+
+        root.querySelectorAll('[data-kick-member]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const [clanId, userId] = btn.dataset.kickMember.split(':');
+            const mName = btn.dataset.memberName || '';
+            const cName = btn.dataset.clanName || '';
+            if (!confirm(t('lib_confirm_kick_member', { name: mName, clan: cName }))) return;
+            try {
+              await apiFetch(`/api/librarian/clans/${clanId}/members/${userId}`, {
+                method: 'DELETE',
+              });
+              showToast(t('lib_toast_member_kicked'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
         });
       }
 

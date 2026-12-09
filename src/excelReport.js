@@ -2,6 +2,11 @@ const ExcelJS = require('exceljs');
 const JSZip = require('jszip');
 const { computeStudentStats, shiftDateISO } = require('./stats');
 const { todayISO } = require('./db');
+const {
+  getClanLeaderboards,
+  getSchoolLeaderboards,
+  getElementaryClassLeaderboard,
+} = require('./gamification');
 
 function xmlEsc(str) {
   return String(str ?? '')
@@ -506,6 +511,123 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 9 },
     { width: 32 },
     { width: 18 },
+  ];
+
+  // =========================================================================
+  // SHEET 4: Peringkat & Klan
+  // =========================================================================
+  const [clanAll, schoolAll, sdAll] = await Promise.all([
+    getClanLeaderboards(db, 'all'),
+    getSchoolLeaderboards(db, { period: 'all', limit: 20 }),
+    getElementaryClassLeaderboard(db, 'all'),
+  ]);
+
+  const s4 = workbook.addWorksheet('Peringkat & Klan', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  s4.getRow(1).values = [
+    'Peringkat Klan',
+    'Nama Klan',
+    'Ketua',
+    'Jumlah Anggota',
+    'Anggota Aktif',
+    'Total Halaman',
+    'Rata-rata Hal/Anggota',
+    'Buku Selesai',
+  ];
+  styleHeaderRow(s4.getRow(1), 8, 'FF1F4D3A');
+
+  clanAll.clans.forEach((c, idx) => {
+    const r = s4.getRow(idx + 2);
+    r.values = [
+      c.rank,
+      c.name,
+      c.leader_name,
+      c.member_count,
+      c.active_members,
+      c.total_pages,
+      c.avg_pages_per_member,
+      c.total_books_finished,
+    ];
+    styleDataRow(r, idx % 2 === 1);
+  });
+
+  const topStart = Math.max(4, clanAll.clans.length + 4);
+  s4.getRow(topStart).values = [
+    'Peringkat Siswa (SMP/SMA)',
+    'Nama Siswa',
+    'Kelas',
+    'Klan',
+    'Total Halaman',
+    'Buku Selesai',
+  ];
+  styleHeaderRow(s4.getRow(topStart), 6, 'FFD96B27');
+  schoolAll.top_by_pages.forEach((st, idx) => {
+    const r = s4.getRow(topStart + 1 + idx);
+    r.values = [
+      st.rank,
+      st.full_name,
+      st.grade_class,
+      st.clan_name || 'Mandiri',
+      st.pages_read,
+      st.books_finished,
+    ];
+    styleDataRow(r, idx % 2 === 1);
+  });
+  s4.columns = [
+    { width: 20 },
+    { width: 24 },
+    { width: 20 },
+    { width: 20 },
+    { width: 15 },
+    { width: 16 },
+    { width: 22 },
+    { width: 14 },
+  ];
+
+  // =========================================================================
+  // SHEET 5: Performa Kelas SD
+  // =========================================================================
+  const s5 = workbook.addWorksheet('Performa Kelas SD', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  s5.getRow(1).values = [
+    'Peringkat',
+    'Kelas SD',
+    'Guru Kelas',
+    'Jumlah Siswa',
+    'Siswa Aktif',
+    'Total Halaman',
+    'Rata-rata Hal/Siswa',
+    'Buku Selesai',
+    'Sesi Read Aloud',
+  ];
+  styleHeaderRow(s5.getRow(1), 9, 'FF1F4D3A');
+  sdAll.classes.forEach((c, idx) => {
+    const r = s5.getRow(idx + 2);
+    r.values = [
+      c.rank,
+      c.grade_class,
+      c.teacher_names,
+      c.total_students,
+      c.active_students,
+      c.total_pages,
+      c.avg_pages_per_student,
+      c.books_finished,
+      c.storytelling_sessions,
+    ];
+    styleDataRow(r, idx % 2 === 1);
+  });
+  s5.columns = [
+    { width: 12 },
+    { width: 16 },
+    { width: 24 },
+    { width: 14 },
+    { width: 13 },
+    { width: 15 },
+    { width: 20 },
+    { width: 14 },
+    { width: 16 },
   ];
 
   const baseBuffer = await workbook.xlsx.writeBuffer();

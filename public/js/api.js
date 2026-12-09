@@ -522,6 +522,176 @@ window.RabbitUI = (() => {
     }
   }
 
+  function renderPeriodFilterPills(activePeriod = 'month', attrName = 'data-rank-period') {
+    const { t } = window.RabbitI18n;
+    const opts = [
+      { id: 'week', label: t('period_week') },
+      { id: 'month', label: t('period_month') },
+      { id: 'all', label: t('period_all') },
+    ];
+    return `
+      <div class="tabs period-pills">
+        ${opts
+          .map(
+            (o) => `
+          <button type="button" class="tab-btn ${activePeriod === o.id ? 'active' : ''}" ${attrName}="${o.id}">
+            ${escapeHtml(o.label)}
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  function medalForRank(rank) {
+    if (rank === 1) return '🏆';
+    if (rank === 2) return '🥈';
+    if (rank === 3) return '🥉';
+    return `#${rank}`;
+  }
+
+  function renderLeaderboardRows(rows, metricKey, unitKey, currentUserId = null) {
+    const { t } = window.RabbitI18n;
+    if (!rows || rows.length === 0) {
+      return `<p style="color:var(--text-muted);font-size:0.88rem;padding:8px 0;">${escapeHtml(t('rank_empty'))}</p>`;
+    }
+    return `
+      <div class="rank-list">
+        ${rows
+          .map((r) => {
+            const isMe = currentUserId && Number(r.id) === Number(currentUserId);
+            return `
+              <div class="rank-row ${isMe ? 'me' : ''}">
+                <span class="wall-rank">${medalForRank(r.rank)}</span>
+                <span class="avatar-dot" style="background:${escapeHtml(r.avatar_color || '#1F4D3A')}">
+                  ${escapeHtml(initials(r.full_name))}
+                </span>
+                <div style="flex:1;min-width:0;">
+                  <div class="rank-name-row">
+                    <strong>${escapeHtml(r.full_name)}</strong>
+                    <span class="badge badge-neutral">${escapeHtml(t('role_class_prefix', { cls: r.grade_class || '-' }))}</span>
+                    ${
+                      r.clan_name
+                        ? `<span class="badge" style="background:${escapeHtml(r.clan_badge_color || '#1F4D3A')}18;color:${escapeHtml(r.clan_badge_color || '#1F4D3A')};">${escapeHtml(r.clan_name)}</span>`
+                        : ''
+                    }
+                  </div>
+                </div>
+                <span class="badge ${metricKey === 'books_finished' ? 'badge-green' : 'badge-orange'} rank-score-pill">
+                  ${escapeHtml(t(unitKey, { count: r[metricKey] || 0 }))}
+                </span>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  function renderDualStudentLeaderboards({ topByBooks = [], topByPages = [], currentUserId = null }) {
+    const { t } = window.RabbitI18n;
+    return `
+      <div class="ranking-dual-grid">
+        <div class="card card-pad">
+          <h3 class="rank-card-title">📚 ${escapeHtml(t('rank_board_books'))}</h3>
+          ${renderLeaderboardRows(topByBooks, 'books_finished', 'rank_unit_books', currentUserId)}
+        </div>
+        <div class="card card-pad">
+          <h3 class="rank-card-title">📖 ${escapeHtml(t('rank_board_pages'))}</h3>
+          ${renderLeaderboardRows(topByPages, 'pages_read', 'rank_unit_pages', currentUserId)}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderClanLeaderboardCards({ clans = [], myClanId = null, renderActions = null }) {
+    const { t } = window.RabbitI18n;
+    if (!clans || clans.length === 0) {
+      return `<div class="card empty-state"><h4>${escapeHtml(t('clan_empty_directory'))}</h4></div>`;
+    }
+    return `
+      <div class="clan-list">
+        ${clans
+          .map((c) => {
+            const isMine = myClanId && Number(c.id) === Number(myClanId);
+            const actionHtml = renderActions ? renderActions(c, isMine) : '';
+            return `
+              <article class="card clan-card ${isMine ? 'mine' : ''}">
+                <div class="clan-emblem" style="background:${escapeHtml(c.badge_color || '#1F4D3A')}">
+                  <span>${escapeHtml(initials(c.name))}</span>
+                </div>
+                <div style="flex:1;min-width:0;">
+                  <div class="clan-card-head">
+                    <div>
+                      <div class="clan-name-line">
+                        <span class="clan-rank-tag">${medalForRank(c.rank)}</span>
+                        <strong>${escapeHtml(c.name)}</strong>
+                        ${isMine ? `<span class="badge badge-success">✓ Klan</span>` : ''}
+                      </div>
+                      <div class="clan-sub-line">
+                        <span>${escapeHtml(t('clan_leader_label', { name: c.leader_name }))}</span>
+                        <span>·</span>
+                        <span>${escapeHtml(t('clan_members_stat', { count: c.member_count, active: c.active_members }))}</span>
+                      </div>
+                    </div>
+                    ${actionHtml ? `<div class="clan-card-actions">${actionHtml}</div>` : ''}
+                  </div>
+                  ${c.description ? `<p class="clan-desc">${escapeHtml(c.description)}</p>` : ''}
+                  <div class="clan-metrics-row">
+                    <span class="badge badge-orange">📖 ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
+                    <span class="badge badge-green">📚 ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
+                    <span class="badge badge-neutral">${escapeHtml(t('clan_avg_stat', { avg: c.avg_pages_per_member }))}</span>
+                  </div>
+                </div>
+              </article>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  function renderElementaryLeaderboardList({ classes = [], highlightClass = '' }) {
+    const { t } = window.RabbitI18n;
+    if (!classes || classes.length === 0) {
+      return `<p style="color:var(--text-muted);font-size:0.88rem;">${escapeHtml(t('rank_empty'))}</p>`;
+    }
+    const cleanHighlight = String(highlightClass || '').trim().toLowerCase();
+    return `
+      <div class="rank-list">
+        ${classes
+          .map((c) => {
+            const isMine = cleanHighlight && c.grade_class.trim().toLowerCase() === cleanHighlight;
+            return `
+              <div class="rank-row ${isMine ? 'me' : ''}">
+                <span class="wall-rank">${medalForRank(c.rank)}</span>
+                <div style="flex:1;min-width:0;">
+                  <div class="rank-name-row">
+                    <strong>${escapeHtml(t('role_class_prefix', { cls: c.grade_class }))}</strong>
+                    ${isMine ? `<span class="badge badge-success">${escapeHtml(t('rank_sd_your_class'))}</span>` : ''}
+                    <span class="badge badge-neutral">${escapeHtml(c.teacher_names)}</span>
+                  </div>
+                  <div class="clan-sub-line">
+                    <span>${escapeHtml(t('rank_sd_active_unit', { active: c.active_students, total: c.total_students }))}</span>
+                    <span>·</span>
+                    <span>${escapeHtml(t('rank_sd_sessions_unit', { count: c.storytelling_sessions }))}</span>
+                    <span>·</span>
+                    <span>${escapeHtml(t('rank_sd_avg_unit', { avg: c.avg_pages_per_student }))}</span>
+                  </div>
+                </div>
+                <div class="sd-rank-badges">
+                  <span class="badge badge-orange">📖 ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
+                  <span class="badge badge-green">📚 ${escapeHtml(t('rank_unit_books', { count: c.books_finished }))}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
   return {
     escapeHtml,
     initials,
@@ -534,6 +704,10 @@ window.RabbitUI = (() => {
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
+    renderPeriodFilterPills,
+    renderDualStudentLeaderboards,
+    renderClanLeaderboardCards,
+    renderElementaryLeaderboardList,
     apiFetch,
     startLoading,
     stopLoading,

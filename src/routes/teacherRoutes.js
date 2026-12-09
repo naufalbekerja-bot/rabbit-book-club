@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, todayISO } = require('../db');
 const { computeStudentStats } = require('../stats');
+const { getElementaryClassLeaderboard } = require('../gamification');
 
 const ALLOWED_SESSION_TYPES = new Set(['storytelling', 'read_together']);
 const ALLOWED_MOODS = new Set(['', '🤩', '😊', '🤔', '👍']);
@@ -93,6 +94,7 @@ function createTeacherRoutes(db, authMiddleware) {
   // Full teacher dashboard for their assigned class
   router.get('/dashboard', async (req, res) => {
     const gradeClass = req.user.grade_class || '1 Bintang';
+    const period = req.query.period || 'month';
     const today = todayISO();
 
     const students = await db.all(
@@ -188,6 +190,11 @@ function createTeacherRoutes(db, authMiddleware) {
         total_pages_logged: s.stats.total_pages_logged,
       }));
 
+    const elemBoard = await getElementaryClassLeaderboard(db, period);
+    const myClassRank = elemBoard.classes.find(
+      (c) => c.grade_class.toLowerCase() === gradeClass.trim().toLowerCase()
+    );
+
     res.json({
       teacher: req.user,
       grade_class: gradeClass,
@@ -199,6 +206,7 @@ function createTeacherRoutes(db, authMiddleware) {
         total_books_finished: totalBooksFinished,
         total_logs: totalLogsClass,
         cart_book_count: cartBooks.length,
+        my_class_rank: myClassRank ? myClassRank.rank : null,
       },
       students: studentRoster,
       cart,
@@ -208,6 +216,7 @@ function createTeacherRoutes(db, authMiddleware) {
         top_books: topBooks.map((b) => ({ ...b, read_count: Number(b.read_count) || 0 })),
         top_readers: topReaders,
       },
+      elementary_rankings: elemBoard,
     });
   });
 

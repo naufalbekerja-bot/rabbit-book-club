@@ -8,6 +8,8 @@ window.RabbitTeacherView = (() => {
     compressImageFile,
     apiFetch,
     initLazyReflections,
+    renderPeriodFilterPills,
+    renderElementaryLeaderboardList,
     showToast,
     openModal,
     renderTopbar,
@@ -25,9 +27,10 @@ window.RabbitTeacherView = (() => {
   function render(root, user, clubInfo, onLogout) {
     let data = null;
     let activeTab = sessionStorage.getItem('rabbit_teacher_tab') || 'selasa'; // 'selasa' | 'cart' | 'students' | 'wall'
+    let wallPeriod = 'month';
 
     async function load() {
-      data = await apiFetch('/api/teacher/dashboard');
+      data = await apiFetch(`/api/teacher/dashboard?period=${encodeURIComponent(wallPeriod)}`);
       draw();
     }
 
@@ -600,6 +603,11 @@ window.RabbitTeacherView = (() => {
             <div>
               <h1>${escapeHtml(t('t_banner_title', { cls: grade_class }))}</h1>
               <p>${escapeHtml(t('t_banner_sub', { count: summary.total_students, today: summary.logged_today_count }))}</p>
+              ${
+                summary.my_class_rank
+                  ? `<span class="badge badge-orange" style="margin-top:8px;">🏆 ${escapeHtml(t('rank_sd_my_badge', { rank: summary.my_class_rank }))}</span>`
+                  : ''
+              }
             </div>
             <div class="hero-cta">
               <button type="button" class="btn btn-accent" id="btn-t-session">${escapeHtml(t('t_btn_storytelling_session'))}</button>
@@ -889,6 +897,20 @@ window.RabbitTeacherView = (() => {
                   </div>
                 </div>
               </div>
+
+              <div class="card card-pad" style="margin-top:22px;background:#fff;">
+                <div class="section-header">
+                  <div>
+                    <h3 style="font-size:1.15rem;">🏫 ${escapeHtml(t('rank_sd_title'))}</h3>
+                    <p style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(t('rank_sd_sub'))}</p>
+                  </div>
+                  ${renderPeriodFilterPills(wallPeriod, 'data-wall-period')}
+                </div>
+                ${renderElementaryLeaderboardList({
+                  classes: (data.elementary_rankings && data.elementary_rankings.classes) || [],
+                  highlightClass: grade_class,
+                })}
+              </div>
             </section>
           `
           }
@@ -927,6 +949,15 @@ window.RabbitTeacherView = (() => {
         root.querySelector('#btn-t-add-student-2').addEventListener('click', openAddStudentModal);
         root.querySelectorAll('[data-t-view-student]').forEach((btn) => {
           btn.addEventListener('click', () => openStudentHistoryModal(Number(btn.dataset.tViewStudent)));
+        });
+      }
+
+      if (activeTab === 'wall') {
+        root.querySelectorAll('[data-wall-period]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            wallPeriod = btn.dataset.wallPeriod;
+            await load();
+          });
         });
       }
     }

@@ -108,7 +108,7 @@ function createPostgresAdapter(connectionString) {
     async run(sql, ...params) {
       let pgSql = toPgParams(sql).trim();
       const isInsertWithId =
-        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions)\b/i.test(pgSql) &&
+        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests)\b/i.test(pgSql) &&
         !/\bRETURNING\b/i.test(pgSql);
       if (isInsertWithId) {
         pgSql = `${pgSql.replace(/;$/, '')} RETURNING id`;
@@ -233,11 +233,43 @@ async function initSqliteSchema(db) {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS clans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      description TEXT NOT NULL DEFAULT '',
+      badge_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      invite_code TEXT NOT NULL UNIQUE,
+      leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS clan_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      clan_id INTEGER NOT NULL REFERENCES clans(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('leader', 'member')),
+      joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS clan_join_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      clan_id INTEGER NOT NULL REFERENCES clans(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      resolved_at TEXT
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
     CREATE INDEX IF NOT EXISTS idx_cart_books_cart ON cart_books(cart_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_class ON classroom_sessions(grade_class, session_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_clan_members_clan ON clan_members(clan_id);
+    CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
+    CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
   `);
 
   const userTableDef = await db.get(
@@ -425,11 +457,43 @@ async function initPostgresSchema(db) {
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
+    CREATE TABLE IF NOT EXISTS clans (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL DEFAULT '',
+      badge_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      invite_code TEXT NOT NULL UNIQUE,
+      leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS clan_members (
+      id SERIAL PRIMARY KEY,
+      clan_id INTEGER NOT NULL REFERENCES clans(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('leader', 'member')),
+      joined_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS clan_join_requests (
+      id SERIAL PRIMARY KEY,
+      clan_id INTEGER NOT NULL REFERENCES clans(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      resolved_at TEXT
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
     CREATE INDEX IF NOT EXISTS idx_cart_books_cart ON cart_books(cart_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_class ON classroom_sessions(grade_class, session_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_clan_members_clan ON clan_members(clan_id);
+    CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
+    CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
   `);
 
   await db.exec(`
@@ -856,6 +920,74 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
           `Selasa Literasi Desember: Mulai membaca "${secondBook.title}" dari gerobak.`,
           teacherId,
           st.mood
+        );
+      }
+    }
+  }
+
+  // Seed 2 starter demo Clans among the 6 SMP/SMA demo readers (leaving bagas.wijaya solo)
+  const existingClans = await db.get('SELECT COUNT(*) AS cnt FROM clans');
+  if (!existingClans || Number(existingClans.cnt) === 0) {
+    const u = (uname) => userIdsByUsername.get(uname);
+    const nadiaId = u('nadia.putri');
+    const bimaId = u('bima.santoso');
+    const rafiId = u('rafi.pratama');
+    const alyaId = u('alya.kurnia');
+    const sitiId = u('siti.rahma');
+
+    if (nadiaId) {
+      const c1Res = await db.run(
+        `INSERT INTO clans (name, description, badge_color, invite_code, leader_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        'Penjelajah Kata',
+        'Suka petualangan fantasi, sastra Indonesia, dan berbagi rekomendasi buku seru!',
+        '#D96B27',
+        'KATA26',
+        nadiaId
+      );
+      const clan1Id = c1Res.lastInsertRowid;
+      await db.run(
+        `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'leader')`,
+        clan1Id,
+        nadiaId
+      );
+      if (bimaId) {
+        await db.run(
+          `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
+          clan1Id,
+          bimaId
+        );
+      }
+      if (rafiId) {
+        await db.run(
+          `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
+          clan1Id,
+          rafiId
+        );
+      }
+    }
+
+    if (alyaId) {
+      const c2Res = await db.run(
+        `INSERT INTO clans (name, description, badge_color, invite_code, leader_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        'Lentera Aksara',
+        'Komunitas pembaca non-fiksi, inspirasi hidup, dan kebiasaan membaca konsisten.',
+        '#1F4D3A',
+        'LENT26',
+        alyaId
+      );
+      const clan2Id = c2Res.lastInsertRowid;
+      await db.run(
+        `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'leader')`,
+        clan2Id,
+        alyaId
+      );
+      if (sitiId) {
+        await db.run(
+          `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
+          clan2Id,
+          sitiId
         );
       }
     }

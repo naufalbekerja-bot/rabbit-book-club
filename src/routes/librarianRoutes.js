@@ -3,6 +3,12 @@ const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO } = require('../db');
 const { computeStudentStats, shiftDateISO } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
+const {
+  getSchoolLeaderboards,
+  getClanLeaderboards,
+  getElementaryClassLeaderboard,
+  removeMemberFromClan,
+} = require('../gamification');
 
 const ALLOWED_REACTIONS = new Set(['', '👏', '⭐', '💡', '📖', '🎉']);
 const ALLOWED_MOODS = new Set(['', '🤩', '😊', '🤔', '👍']);
@@ -30,9 +36,10 @@ function createLibrarianRoutes(db, authMiddleware) {
   const router = express.Router();
   router.use(authMiddleware.requireRole('librarian'));
 
-  router.get('/overview', async (_req, res) => {
+  router.get('/overview', async (req, res) => {
     const today = todayISO();
     const weekStart = shiftDateISO(today, -6);
+    const period = req.query.period || 'month';
 
     const students = await db.all(
       `SELECT id, username, email, full_name, grade_class, avatar_color, created_at
@@ -118,6 +125,31 @@ function createLibrarianRoutes(db, authMiddleware) {
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
       .slice(0, 35);
 
+    const [schoolRank, clanRank, sdRank, allClanMembers] = await Promise.all([
+      getSchoolLeaderboards(db, { period, limit: 10 }),
+      getClanLeaderboards(db, period),
+      getElementaryClassLeaderboard(db, period),
+      db.all(
+        `SELECT cm.clan_id, cm.role AS clan_role, cm.joined_at,
+                u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color
+         FROM clan_members cm
+         JOIN users u ON u.id = cm.user_id
+         ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`
+      ),
+    ]);
+
+    const membersByClan = new Map();
+    for (const m of allClanMembers) {
+      const cid = Number(m.clan_id);
+      if (!membersByClan.has(cid)) membersByClan.set(cid, []);
+      membersByClan.get(cid).push(m);
+    }
+
+    const clansWithMembers = clanRank.clans.map((c) => ({
+      ...c,
+      members: membersByClan.get(Number(c.id)) || [],
+    }));
+
     res.json({
       summary: {
         total_students: students.length,
@@ -132,6 +164,14 @@ function createLibrarianRoutes(db, authMiddleware) {
       classes: Array.from(classSet).sort((a, b) => a.localeCompare(b)),
       students: roster,
       recent_logs: recentLogs,
+      rankings: {
+        period: schoolRank.period,
+        school_top_books: schoolRank.top_by_books,
+        school_top_pages: schoolRank.top_by_pages,
+        clan_rankings: clanRank.clans,
+        elementary_classes: sdRank.classes,
+      },
+      clans: clansWithMembers,
     });
   });
 
@@ -751,6 +791,71 @@ function createLibrarianRoutes(db, authMiddleware) {
   router.post('/load-demo-november', async (req, res) => {
     const result = await ensureDemoDataset(db, req.user.id);
     res.json({ ok: true, ...result });
+  });
+
+  // Librarian Clan Moderation (rename, delete, remove member)
+  router.patch('/clans/:clanId', async (req, res) => {
+    const clanId = Number.parseInt(req.params.clanId, 10);
+    const existing = await db.get('SELECT * FROM clans WHERE id = ?', clanId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Klan not found.' });
+    }
+
+    const nextName =
+      req.body && req.body.name !== undefined ? String(req.body.name).trim() : existing.name;
+    const nextDesc =
+      req.body && req.body.description !== undefined
+        ? String(req.body.description).trim()
+        : existing.description;
+
+    if (nextName.length < 3 || nextName.length > 40) {
+      return res.status(400).json({ error: 'Klan name must be 3–40 characters.' });
+    }
+    if (nextDesc.length > 200) {
+      return res.status(400).json({ error: 'Description must be under 200 characters.' });
+    }
+
+    const dup = await db.get(
+      'SELECT id FROM clans WHERE LOWER(name) = ? AND id != ?',
+      nextName.toLowerCase(),
+      clanId
+    );
+    if (dup) {
+      return res.status(409).json({ error: 'Another Klan already uses that name.' });
+    }
+
+    await db.run(
+      'UPDATE clans SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      nextName,
+      nextDesc,
+      clanId
+    );
+    const updated = await db.get('SELECT * FROM clans WHERE id = ?', clanId);
+    return res.json({ clan: updated });
+  });
+
+  router.delete('/clans/:clanId', async (req, res) => {
+    const clanId = Number.parseInt(req.params.clanId, 10);
+    const result = await db.run('DELETE FROM clans WHERE id = ?', clanId);
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'Klan not found.' });
+    }
+    return res.json({ ok: true });
+  });
+
+  router.delete('/clans/:clanId/members/:userId', async (req, res) => {
+    const clanId = Number.parseInt(req.params.clanId, 10);
+    const targetUserId = Number.parseInt(req.params.userId, 10);
+    const member = await db.get(
+      'SELECT id FROM clan_members WHERE clan_id = ? AND user_id = ?',
+      clanId,
+      targetUserId
+    );
+    if (!member) {
+      return res.status(404).json({ error: 'Member not found in this Klan.' });
+    }
+    const outcome = await removeMemberFromClan(db, clanId, targetUserId);
+    return res.json({ ok: true, ...outcome });
   });
 
   return router;

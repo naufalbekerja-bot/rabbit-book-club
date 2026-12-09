@@ -1,10 +1,109 @@
 const express = require('express');
+const {
+  CLAN_BADGE_COLORS,
+  getTeacherClassSet,
+  isElementaryClass,
+  generateClanInviteCode,
+  getStudentClanMembership,
+  getSchoolLeaderboards,
+  getClanLeaderboards,
+  getClanMemberLeaderboards,
+  getElementaryClassLeaderboard,
+  removeMemberFromClan,
+} = require('../gamification');
 
 function createClubRoutes(db, authMiddleware) {
   const router = express.Router();
   router.use(authMiddleware.requireAuth);
 
-  router.get('/feed', async (_req, res) => {
+  async function ensureSecondaryStudent(req, res) {
+    if (req.user.role !== 'student') {
+      res.status(403).json({ error: 'Only student accounts can join or manage a Klan.' });
+      return false;
+    }
+    const teacherClassSet = await getTeacherClassSet(db);
+    if (isElementaryClass(req.user.grade_class, teacherClassSet)) {
+      res.status(403).json({ error: 'Klan is only available for SMP & SMA student accounts.' });
+      return false;
+    }
+    return true;
+  }
+
+  router.get('/feed', async (req, res) => {
+    const isStudent = req.user.role === 'student';
+    const myClan = isStudent ? await getStudentClanMembership(db, req.user.id) : null;
+
+    if (isStudent) {
+      let studentPosts = [];
+      if (myClan) {
+        studentPosts = await db.all(
+          `SELECT l.*,
+                  'student_log' AS feed_type,
+                  u.full_name AS student_name,
+                  u.username AS student_username,
+                  u.grade_class AS student_class,
+                  u.avatar_color AS student_color,
+                  b.title AS book_title,
+                  b.author AS book_author,
+                  b.genre AS book_genre,
+                  b.total_pages AS book_total_pages,
+                  b.current_page AS book_current_page,
+                  b.status AS book_status,
+                  b.cover_color AS book_cover_color,
+                  b.cover_image AS book_cover_image,
+                  b.book_source AS book_source,
+                  p.full_name AS peer_comment_author,
+                  p.grade_class AS peer_comment_class
+           FROM reading_logs l
+           JOIN users u ON u.id = l.user_id
+           JOIN clan_members cm ON cm.user_id = u.id
+           JOIN books b ON b.id = l.book_id
+           LEFT JOIN users p ON p.id = l.peer_comment_by
+           WHERE u.role = 'student'
+             AND cm.clan_id = ?
+             AND l.activity_mode != 'storytelling'
+           ORDER BY l.log_date DESC, l.id DESC
+           LIMIT 50`,
+          myClan.id
+        );
+      } else {
+        studentPosts = await db.all(
+          `SELECT l.*,
+                  'student_log' AS feed_type,
+                  u.full_name AS student_name,
+                  u.username AS student_username,
+                  u.grade_class AS student_class,
+                  u.avatar_color AS student_color,
+                  b.title AS book_title,
+                  b.author AS book_author,
+                  b.genre AS book_genre,
+                  b.total_pages AS book_total_pages,
+                  b.current_page AS book_current_page,
+                  b.status AS book_status,
+                  b.cover_color AS book_cover_color,
+                  b.cover_image AS book_cover_image,
+                  b.book_source AS book_source,
+                  p.full_name AS peer_comment_author,
+                  p.grade_class AS peer_comment_class
+           FROM reading_logs l
+           JOIN users u ON u.id = l.user_id
+           JOIN books b ON b.id = l.book_id
+           LEFT JOIN users p ON p.id = l.peer_comment_by
+           WHERE l.user_id = ?
+             AND l.activity_mode != 'storytelling'
+           ORDER BY l.log_date DESC, l.id DESC
+           LIMIT 50`,
+          req.user.id
+        );
+      }
+
+      return res.json({
+        posts: studentPosts,
+        in_clan: Boolean(myClan),
+        clan: myClan,
+      });
+    }
+
     const [studentPosts, teacherSessions] = await Promise.all([
       db.all(
         `SELECT l.*,
@@ -56,7 +155,7 @@ function createClubRoutes(db, authMiddleware) {
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
       .slice(0, 60);
 
-    res.json({ posts });
+    return res.json({ posts, in_clan: false, clan: null });
   });
 
   router.post('/posts/:logId/comment', async (req, res) => {
@@ -70,6 +169,18 @@ function createClubRoutes(db, authMiddleware) {
       return res.status(403).json({
         error: 'You cannot add a peer comment on your own post.',
       });
+    }
+
+    if (req.user.role === 'student') {
+      const [myMember, authorMember] = await Promise.all([
+        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id),
+        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', existing.user_id),
+      ]);
+      if (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id)) {
+        return res.status(403).json({
+          error: 'You can only comment on posts within your own Klan.',
+        });
+      }
     }
 
     if (
@@ -135,7 +246,305 @@ function createClubRoutes(db, authMiddleware) {
     return res.json({ ok: true });
   });
 
+  // Leaderboards: School Top 10 (SMP/SMA), Inter-Clan, My Clan Members, Elementary Class Rankings
+  router.get('/rankings', async (req, res) => {
+    const period = req.query.period || 'month';
+    const [teacherClassSet, schoolRank, clanRank, sdRank, myClan] = await Promise.all([
+      getTeacherClassSet(db),
+      getSchoolLeaderboards(db, { period, limit: 10 }),
+      getClanLeaderboards(db, period),
+      getElementaryClassLeaderboard(db, period),
+      req.user.role === 'student' ? getStudentClanMembership(db, req.user.id) : null,
+    ]);
+
+    const myClanRankings = myClan ? await getClanMemberLeaderboards(db, myClan.id, period) : null;
+    const isElementaryStudent =
+      req.user.role === 'student' && isElementaryClass(req.user.grade_class, teacherClassSet);
+
+    return res.json({
+      period: schoolRank.period,
+      school_top_books: schoolRank.top_by_books,
+      school_top_pages: schoolRank.top_by_pages,
+      clan_rankings: clanRank.clans.map(({ invite_code, ...rest }) => rest),
+      elementary_classes: sdRank.classes,
+      my_clan_id: myClan ? Number(myClan.id) : null,
+      my_clan_rankings: myClanRankings,
+      is_elementary_student: isElementaryStudent,
+    });
+  });
+
+  // Get current user's clan status + public directory of Klans
+  router.get('/clans', async (req, res) => {
+    const period = req.query.period || 'month';
+    const teacherClassSet = await getTeacherClassSet(db);
+    const isElementary =
+      req.user.role === 'student' && isElementaryClass(req.user.grade_class, teacherClassSet);
+
+    const [clanBoard, myClan, pendingMine] = await Promise.all([
+      getClanLeaderboards(db, period),
+      req.user.role === 'student' ? getStudentClanMembership(db, req.user.id) : null,
+      req.user.role === 'student'
+        ? db.all(
+            "SELECT clan_id FROM clan_join_requests WHERE user_id = ? AND status = 'pending'",
+            req.user.id
+          )
+        : [],
+    ]);
+
+    let myMembers = [];
+    let myClanRankings = null;
+    let joinRequests = [];
+
+    if (myClan) {
+      myClanRankings = await getClanMemberLeaderboards(db, myClan.id, period);
+      const rawMembers = await db.all(
+        `SELECT u.id, u.username, u.full_name, u.grade_class, u.avatar_color, cm.role AS clan_role, cm.joined_at
+         FROM clan_members cm
+         JOIN users u ON u.id = cm.user_id
+         WHERE cm.clan_id = ?
+         ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`,
+        myClan.id
+      );
+      const statsMap = new Map(myClanRankings.by_pages.map((m) => [Number(m.id), m]));
+      myMembers = rawMembers.map((m) => {
+        const st = statsMap.get(Number(m.id));
+        return {
+          ...m,
+          pages_read: st ? st.pages_read : 0,
+          books_finished: st ? st.books_finished : 0,
+        };
+      });
+
+      if (Number(myClan.leader_id) === Number(req.user.id)) {
+        joinRequests = await db.all(
+          `SELECT r.*, u.full_name, u.username, u.grade_class, u.avatar_color
+           FROM clan_join_requests r
+           JOIN users u ON u.id = r.user_id
+           WHERE r.clan_id = ? AND r.status = 'pending'
+           ORDER BY r.created_at ASC, r.id ASC`,
+          myClan.id
+        );
+      }
+    }
+
+    return res.json({
+      period: clanBoard.period,
+      is_elementary: isElementary,
+      my_clan: myClan,
+      my_members: myMembers,
+      my_clan_rankings: myClanRankings,
+      join_requests: joinRequests,
+      my_pending_request_clan_ids: pendingMine.map((r) => Number(r.clan_id)),
+      clans: clanBoard.clans.map(({ invite_code, ...publicClan }) => publicClan),
+    });
+  });
+
+  // Create a new Klan (student becomes leader)
+  router.post('/clans', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+
+    const existingMembership = await getStudentClanMembership(db, req.user.id);
+    if (existingMembership) {
+      return res.status(409).json({ error: 'Leave your current Klan before creating a new one.' });
+    }
+
+    const { name = '', description = '', badge_color = '' } = req.body || {};
+    const cleanName = String(name).trim();
+    const cleanDesc = String(description).trim();
+
+    if (cleanName.length < 3 || cleanName.length > 40) {
+      return res.status(400).json({ error: 'Klan name must be 3–40 characters.' });
+    }
+    if (cleanDesc.length > 200) {
+      return res.status(400).json({ error: 'Description must be under 200 characters.' });
+    }
+
+    const duplicate = await db.get('SELECT id FROM clans WHERE LOWER(name) = ?', cleanName.toLowerCase());
+    if (duplicate) {
+      return res.status(409).json({ error: 'That Klan name is already taken.' });
+    }
+
+    const color = CLAN_BADGE_COLORS.includes(badge_color)
+      ? badge_color
+      : CLAN_BADGE_COLORS[Math.floor(Math.random() * CLAN_BADGE_COLORS.length)];
+    const inviteCode = await generateClanInviteCode(db);
+
+    const created = await db.run(
+      `INSERT INTO clans (name, description, badge_color, invite_code, leader_id)
+       VALUES (?, ?, ?, ?, ?)`,
+      cleanName,
+      cleanDesc,
+      color,
+      inviteCode,
+      req.user.id
+    );
+    const clanId = created.lastInsertRowid;
+
+    await db.run(
+      `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'leader')`,
+      clanId,
+      req.user.id
+    );
+    await db.run(
+      "UPDATE clan_join_requests SET status = 'rejected', resolved_at = CURRENT_TIMESTAMP WHERE user_id = ? AND status = 'pending'",
+      req.user.id
+    );
+
+    const clan = await getStudentClanMembership(db, req.user.id);
+    return res.status(201).json({ clan });
+  });
+
+  // Join directly using a Klan invite code
+  router.post('/clans/join-code', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+
+    const existingMembership = await getStudentClanMembership(db, req.user.id);
+    if (existingMembership) {
+      return res.status(409).json({ error: 'You are already in a Klan. Leave it first to switch.' });
+    }
+
+    const code = String((req.body && req.body.invite_code) || '').trim().toUpperCase();
+    if (!code) {
+      return res.status(400).json({ error: 'Please enter a Klan invite code.' });
+    }
+
+    const target = await db.get('SELECT * FROM clans WHERE UPPER(invite_code) = ?', code);
+    if (!target) {
+      return res.status(404).json({ error: 'Invalid Klan invite code.' });
+    }
+
+    await db.run(
+      `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
+      target.id,
+      req.user.id
+    );
+    await db.run(
+      "UPDATE clan_join_requests SET status = 'approved', resolved_at = CURRENT_TIMESTAMP WHERE clan_id = ? AND user_id = ? AND status = 'pending'",
+      target.id,
+      req.user.id
+    );
+    await db.run(
+      "UPDATE clan_join_requests SET status = 'rejected', resolved_at = CURRENT_TIMESTAMP WHERE user_id = ? AND clan_id != ? AND status = 'pending'",
+      req.user.id,
+      target.id
+    );
+
+    const clan = await getStudentClanMembership(db, req.user.id);
+    return res.json({ clan });
+  });
+
+  // Request to join a listed Klan
+  router.post('/clans/:clanId/request', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+
+    const existingMembership = await getStudentClanMembership(db, req.user.id);
+    if (existingMembership) {
+      return res.status(409).json({ error: 'Leave your current Klan before requesting to join another.' });
+    }
+
+    const clanId = Number.parseInt(req.params.clanId, 10);
+    const clan = await db.get('SELECT * FROM clans WHERE id = ?', clanId);
+    if (!clan) {
+      return res.status(404).json({ error: 'Klan not found.' });
+    }
+
+    const alreadyPending = await db.get(
+      "SELECT id FROM clan_join_requests WHERE clan_id = ? AND user_id = ? AND status = 'pending'",
+      clanId,
+      req.user.id
+    );
+    if (alreadyPending) {
+      return res.status(409).json({ error: 'You already have a pending request for this Klan.' });
+    }
+
+    const msg = String((req.body && req.body.message) || '').trim().slice(0, 160);
+    const ins = await db.run(
+      `INSERT INTO clan_join_requests (clan_id, user_id, status, message)
+       VALUES (?, ?, 'pending', ?)`,
+      clanId,
+      req.user.id,
+      msg
+    );
+    const requestRow = await db.get('SELECT * FROM clan_join_requests WHERE id = ?', ins.lastInsertRowid);
+    return res.status(201).json({ request: requestRow });
+  });
+
+  // Cancel own pending join request
+  router.delete('/clans/:clanId/request', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+    const clanId = Number.parseInt(req.params.clanId, 10);
+    await db.run(
+      "DELETE FROM clan_join_requests WHERE clan_id = ? AND user_id = ? AND status = 'pending'",
+      clanId,
+      req.user.id
+    );
+    return res.json({ ok: true });
+  });
+
+  // Leader approves or rejects a join request
+  router.post('/clans/requests/:requestId/decide', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+    const requestId = Number.parseInt(req.params.requestId, 10);
+    const action = req.body && req.body.action === 'reject' ? 'reject' : 'approve';
+
+    const joinReq = await db.get('SELECT * FROM clan_join_requests WHERE id = ?', requestId);
+    if (!joinReq || joinReq.status !== 'pending') {
+      return res.status(404).json({ error: 'Pending join request not found.' });
+    }
+
+    const clan = await db.get('SELECT * FROM clans WHERE id = ?', joinReq.clan_id);
+    if (!clan || Number(clan.leader_id) !== Number(req.user.id)) {
+      return res.status(403).json({ error: 'Only the Klan leader can decide join requests.' });
+    }
+
+    if (action === 'reject') {
+      await db.run(
+        "UPDATE clan_join_requests SET status = 'rejected', resolved_at = CURRENT_TIMESTAMP WHERE id = ?",
+        requestId
+      );
+      return res.json({ ok: true, status: 'rejected' });
+    }
+
+    const targetCurrent = await getStudentClanMembership(db, joinReq.user_id);
+    if (targetCurrent) {
+      await db.run(
+        "UPDATE clan_join_requests SET status = 'rejected', resolved_at = CURRENT_TIMESTAMP WHERE id = ?",
+        requestId
+      );
+      return res.status(409).json({ error: 'This student has already joined another Klan.' });
+    }
+
+    await db.run(
+      `INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')`,
+      clan.id,
+      joinReq.user_id
+    );
+    await db.run(
+      "UPDATE clan_join_requests SET status = 'approved', resolved_at = CURRENT_TIMESTAMP WHERE id = ?",
+      requestId
+    );
+    await db.run(
+      "UPDATE clan_join_requests SET status = 'rejected', resolved_at = CURRENT_TIMESTAMP WHERE user_id = ? AND id != ? AND status = 'pending'",
+      joinReq.user_id,
+      requestId
+    );
+
+    return res.json({ ok: true, status: 'approved' });
+  });
+
+  // Leave current Klan (succession or auto-delete if empty)
+  router.post('/clans/leave', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+    const myClan = await getStudentClanMembership(db, req.user.id);
+    if (!myClan) {
+      return res.status(400).json({ error: 'You are not in a Klan.' });
+    }
+    const outcome = await removeMemberFromClan(db, myClan.id, req.user.id);
+    return res.json({ ok: true, ...outcome });
+  });
+
   return router;
 }
 
 module.exports = { createClubRoutes };
+

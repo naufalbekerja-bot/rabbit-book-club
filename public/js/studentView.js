@@ -8,6 +8,10 @@ window.RabbitStudentView = (() => {
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
+    renderPeriodFilterPills,
+    renderDualStudentLeaderboards,
+    renderClanLeaderboardCards,
+    renderElementaryLeaderboardList,
     compressImageElement,
     compressImageFile,
     apiFetch,
@@ -37,22 +41,100 @@ window.RabbitStudentView = (() => {
   }
 
   function render(root, user, clubInfo, onLogout) {
-    let state = { stats: null, books: [], logs: [], feedPosts: [] };
+    let state = {
+      stats: null,
+      books: [],
+      logs: [],
+      feedPosts: [],
+      feedInClan: false,
+      feedClan: null,
+      clansData: null,
+      rankings: null,
+    };
     let studentTab = sessionStorage.getItem('rabbit_student_tab') || 'journal';
     let shelfFilter = 'all';
     let feedQuery = '';
     let feedSourceFilter = 'all';
+    let rankPeriod = 'month';
 
     async function load() {
-      const [dash, feed] = await Promise.all([
+      const [dash, feed, clansRes, rankRes] = await Promise.all([
         apiFetch('/api/student/dashboard'),
         apiFetch('/api/club/feed'),
+        apiFetch(`/api/club/clans?period=${encodeURIComponent(rankPeriod)}`),
+        apiFetch(`/api/club/rankings?period=${encodeURIComponent(rankPeriod)}`),
       ]);
       state = {
         ...dash,
         feedPosts: feed.posts || [],
+        feedInClan: Boolean(feed.in_clan),
+        feedClan: feed.clan || null,
+        clansData: clansRes,
+        rankings: rankRes,
       };
       draw();
+    }
+
+    function openCreateClanModal() {
+      let chosenColor = SPINE_COLORS[0];
+      openModal({
+        title: t('clan_modal_create_title'),
+        bodyHtml: `
+          <form id="create-clan-form" class="form-grid">
+            <div id="clan-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="clan-name">${escapeHtml(t('clan_lbl_name'))}</label>
+              <input id="clan-name" class="input" type="text" required minlength="3" maxlength="40" placeholder="${escapeHtml(t('clan_ph_name'))}" />
+            </div>
+            <div class="field">
+              <label for="clan-desc">${escapeHtml(t('clan_lbl_desc'))}</label>
+              <textarea id="clan-desc" class="textarea" maxlength="200" placeholder="${escapeHtml(t('clan_ph_desc'))}"></textarea>
+            </div>
+            <div class="field">
+              <label>${escapeHtml(t('clan_lbl_badge_color'))}</label>
+              <div class="color-swatches">
+                ${SPINE_COLORS.map(
+                  (c) => `<button type="button" class="swatch-btn ${c === chosenColor ? 'selected' : ''}" data-clan-color="${c}" style="background:${c}"></button>`
+                ).join('')}
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('clan_btn_create'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          body.querySelectorAll('[data-clan-color]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              chosenColor = btn.dataset.clanColor;
+              body.querySelectorAll('[data-clan-color]').forEach((b) => b.classList.remove('selected'));
+              btn.classList.add('selected');
+            });
+          });
+
+          const errBox = body.querySelector('#clan-err');
+          body.querySelector('#create-clan-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch('/api/club/clans', {
+                method: 'POST',
+                body: {
+                  name: body.querySelector('#clan-name').value,
+                  description: body.querySelector('#clan-desc').value,
+                  badge_color: chosenColor,
+                },
+              });
+              showToast(t('clan_toast_created'));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
     }
 
     function openBookModal(existingBook = null) {
@@ -631,6 +713,16 @@ window.RabbitStudentView = (() => {
             <button type="button" class="nav-tab ${studentTab === 'feed' ? 'active' : ''}" data-student-tab="feed">
               ${escapeHtml(t('student_tab_feed', { count: feedPosts.length }))}
             </button>
+            ${
+              !state.clansData?.is_elementary
+                ? `<button type="button" class="nav-tab ${studentTab === 'clan' ? 'active' : ''}" data-student-tab="clan">
+                    ${escapeHtml(t('student_tab_clan'))}${state.clansData?.my_clan ? ` · ${escapeHtml(state.clansData.my_clan.name)}` : ''}
+                  </button>`
+                : ''
+            }
+            <button type="button" class="nav-tab ${studentTab === 'rankings' ? 'active' : ''}" data-student-tab="rankings">
+              🏆 ${escapeHtml(t('student_tab_rankings'))}
+            </button>
           </nav>
 
           ${
@@ -840,12 +932,17 @@ window.RabbitStudentView = (() => {
               </section>
             </div>
           `
-              : `
+              : studentTab === 'feed'
+                ? `
             <section style="margin-bottom:18px;">
               <div class="section-header">
                 <div>
                   <h2 class="section-title">${escapeHtml(t('feed_banner_title'))}</h2>
-                  <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('feed_banner_sub'))}</p>
+                  ${
+                    state.feedInClan && state.feedClan
+                      ? `<span class="badge" style="margin-top:4px;background:${escapeHtml(state.feedClan.badge_color || '#1F4D3A')}18;color:${escapeHtml(state.feedClan.badge_color || '#1F4D3A')};">🛡️ ${escapeHtml(t('clan_feed_badge', { name: state.feedClan.name }))}</span>`
+                      : `<p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('feed_banner_sub'))}</p>`
+                  }
                 </div>
                 <div class="feed-filter-controls">
                   <select id="feed-source" class="select">
@@ -855,6 +952,23 @@ window.RabbitStudentView = (() => {
                   <input id="feed-search" class="input" type="search" placeholder="${escapeHtml(t('ph_search_feed'))}" value="${escapeHtml(feedQuery)}" />
                 </div>
               </div>
+
+              ${
+                !state.feedInClan && !state.clansData?.is_elementary
+                  ? `
+                <div class="card clan-solo-banner">
+                  <div>
+                    <strong>🛡️ ${escapeHtml(t('clan_solo_banner_title'))}</strong>
+                    <p>${escapeHtml(t('clan_solo_banner_desc'))}</p>
+                  </div>
+                  <div class="clan-solo-actions">
+                    <button type="button" class="btn btn-accent btn-sm" id="btn-solo-go-clan">${escapeHtml(t('clan_btn_go_clan'))}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-solo-go-rank">${escapeHtml(t('clan_btn_go_rankings'))}</button>
+                  </div>
+                </div>
+              `
+                  : ''
+              }
 
               ${
                 visibleFeed.length === 0
@@ -941,6 +1055,180 @@ window.RabbitStudentView = (() => {
               }
             </section>
           `
+                : studentTab === 'clan'
+                  ? (() => {
+                      const cd = state.clansData || {};
+                      if (cd.is_elementary) {
+                        return `<div class="card empty-state"><p>${escapeHtml(t('clan_sd_notice'))}</p></div>`;
+                      }
+                      const myClan = cd.my_clan;
+                      if (!myClan) {
+                        const pendingSet = new Set(cd.my_pending_request_clan_ids || []);
+                        return `
+                          <section class="clan-entry-grid">
+                            <div class="card card-pad">
+                              <h2 class="section-title" style="margin-bottom:6px;">${escapeHtml(t('clan_create_title'))}</h2>
+                              <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('clan_create_desc'))}</p>
+                              <button type="button" class="btn btn-primary" id="btn-open-create-clan">${escapeHtml(t('clan_btn_create'))}</button>
+                            </div>
+                            <div class="card card-pad">
+                              <h2 class="section-title" style="margin-bottom:6px;">${escapeHtml(t('clan_join_code_title'))}</h2>
+                              <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('clan_join_code_desc'))}</p>
+                              <form id="join-code-form" class="join-code-row">
+                                <input id="clan-invite-input" class="input" type="text" required maxlength="16" placeholder="${escapeHtml(t('clan_ph_invite_code'))}" />
+                                <button type="submit" class="btn btn-accent">${escapeHtml(t('clan_btn_join_code'))}</button>
+                              </form>
+                            </div>
+                          </section>
+
+                          <section style="margin-top:24px;">
+                            <div class="section-header">
+                              <div>
+                                <h2 class="section-title">${escapeHtml(t('clan_directory_title', { count: (cd.clans || []).length }))}</h2>
+                                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('clan_directory_sub'))}</p>
+                              </div>
+                              ${renderPeriodFilterPills(rankPeriod, 'data-rank-period')}
+                            </div>
+                            ${renderClanLeaderboardCards({
+                              clans: cd.clans || [],
+                              myClanId: null,
+                              renderActions: (c) => {
+                                const isPending = pendingSet.has(c.id);
+                                return isPending
+                                  ? `<button type="button" class="btn btn-secondary btn-sm" data-cancel-clan-req="${c.id}">${escapeHtml(t('clan_btn_pending_cancel'))}</button>`
+                                  : `<button type="button" class="btn btn-accent btn-sm" data-req-join-clan="${c.id}">${escapeHtml(t('clan_btn_request_join'))}</button>`;
+                              },
+                            })}
+                          </section>
+                        `;
+                      }
+
+                      const isLeader = Number(myClan.leader_id) === Number(user.id);
+                      const joinReqs = cd.join_requests || [];
+                      const members = cd.my_members || [];
+                      const clanRank = cd.my_clan_rankings || { by_books: [], by_pages: [] };
+
+                      return `
+                        <section class="card clan-hero" style="border-left:6px solid ${escapeHtml(myClan.badge_color || '#1F4D3A')};">
+                          <div class="clan-hero-main">
+                            <div class="clan-emblem lg" style="background:${escapeHtml(myClan.badge_color || '#1F4D3A')}">
+                              <span>${escapeHtml(initials(myClan.name))}</span>
+                            </div>
+                            <div style="flex:1;min-width:0;">
+                              <h2 class="section-title">${escapeHtml(myClan.name)}</h2>
+                              <p style="font-size:0.9rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(myClan.description || '')}</p>
+                              <div class="clan-metrics-row" style="margin-top:10px;">
+                                <span class="badge badge-green">${escapeHtml(t('clan_leader_label', { name: myClan.leader_name || '-' }))}</span>
+                                <span class="badge badge-neutral">${escapeHtml(t('clan_members_list_title', { count: members.length }))}</span>
+                                <span class="badge badge-orange">${escapeHtml(t('clan_invite_code_label'))} <strong>${escapeHtml(myClan.invite_code)}</strong></span>
+                              </div>
+                            </div>
+                          </div>
+                          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-danger btn-sm" id="btn-leave-clan">${escapeHtml(t('clan_btn_leave'))}</button>
+                          </div>
+                        </section>
+
+                        ${
+                          isLeader && joinReqs.length > 0
+                            ? `
+                          <section class="card card-pad" style="margin-top:18px;">
+                            <h3 class="rank-card-title">📩 ${escapeHtml(t('clan_requests_title', { count: joinReqs.length }))}</h3>
+                            <div class="rank-list">
+                              ${joinReqs
+                                .map(
+                                  (r) => `
+                                <div class="rank-row">
+                                  <span class="avatar-dot" style="background:${escapeHtml(r.avatar_color)}">${escapeHtml(initials(r.full_name))}</span>
+                                  <div style="flex:1;min-width:0;">
+                                    <strong>${escapeHtml(r.full_name)}</strong>
+                                    <span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t('role_class_prefix', { cls: r.grade_class }))}</span>
+                                  </div>
+                                  <div style="display:flex;gap:6px;">
+                                    <button type="button" class="btn btn-primary btn-sm" data-decide-req="${r.id}" data-decide-action="approve">${escapeHtml(t('clan_btn_approve'))}</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" data-decide-req="${r.id}" data-decide-action="reject" style="color:var(--danger);">${escapeHtml(t('clan_btn_reject'))}</button>
+                                  </div>
+                                </div>
+                              `
+                                )
+                                .join('')}
+                            </div>
+                          </section>
+                        `
+                            : ''
+                        }
+
+                        <section style="margin-top:22px;">
+                          <div class="section-header">
+                            <h2 class="section-title">${escapeHtml(t('rank_my_clan_title', { name: myClan.name }))}</h2>
+                            ${renderPeriodFilterPills(rankPeriod, 'data-rank-period')}
+                          </div>
+                          ${renderDualStudentLeaderboards({
+                            topByBooks: clanRank.by_books,
+                            topByPages: clanRank.by_pages,
+                            currentUserId: user.id,
+                          })}
+                        </section>
+
+                        <section style="margin-top:24px;">
+                          <div class="section-header">
+                            <div>
+                              <h2 class="section-title">${escapeHtml(t('rank_inter_clan_title'))}</h2>
+                              <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_inter_clan_sub'))}</p>
+                            </div>
+                          </div>
+                          ${renderClanLeaderboardCards({
+                            clans: cd.clans || [],
+                            myClanId: myClan.id,
+                          })}
+                        </section>
+                      `;
+                    })()
+                  : (() => {
+                      const rk = state.rankings || {};
+                      return `
+                        <section>
+                          <div class="section-header">
+                            <div>
+                              <h2 class="section-title">${escapeHtml(t('rank_title_school'))}</h2>
+                              <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_sub_school'))}</p>
+                            </div>
+                            ${renderPeriodFilterPills(rankPeriod, 'data-rank-period')}
+                          </div>
+                          ${
+                            rk.is_elementary_student
+                              ? renderElementaryLeaderboardList({
+                                  classes: rk.elementary_classes || [],
+                                  highlightClass: user.grade_class,
+                                })
+                              : renderDualStudentLeaderboards({
+                                  topByBooks: rk.school_top_books || [],
+                                  topByPages: rk.school_top_pages || [],
+                                  currentUserId: user.id,
+                                })
+                          }
+                        </section>
+
+                        ${
+                          !rk.is_elementary_student
+                            ? `
+                          <section style="margin-top:26px;">
+                            <div class="section-header">
+                              <div>
+                                <h2 class="section-title">${escapeHtml(t('rank_inter_clan_title'))}</h2>
+                                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_inter_clan_sub'))}</p>
+                              </div>
+                            </div>
+                            ${renderClanLeaderboardCards({
+                              clans: rk.clan_rankings || [],
+                              myClanId: rk.my_clan_id,
+                            })}
+                          </section>
+                        `
+                            : ''
+                        }
+                      `;
+                    })()
           }
         </main>
       `;
@@ -1026,6 +1314,23 @@ window.RabbitStudentView = (() => {
       }
 
       if (studentTab === 'feed') {
+        const soloClanBtn = root.querySelector('#btn-solo-go-clan');
+        if (soloClanBtn) {
+          soloClanBtn.addEventListener('click', () => {
+            studentTab = 'clan';
+            sessionStorage.setItem('rabbit_student_tab', studentTab);
+            draw();
+          });
+        }
+        const soloRankBtn = root.querySelector('#btn-solo-go-rank');
+        if (soloRankBtn) {
+          soloRankBtn.addEventListener('click', () => {
+            studentTab = 'rankings';
+            sessionStorage.setItem('rabbit_student_tab', studentTab);
+            draw();
+          });
+        }
+
         root.querySelector('#feed-source').addEventListener('change', (e) => {
           feedSourceFilter = e.target.value;
           resetLazyCount('student_feed');
@@ -1070,6 +1375,96 @@ window.RabbitStudentView = (() => {
           itemSelector: '.journal-card',
           stateKey: 'student_feed',
         });
+      }
+
+      if (studentTab === 'clan' || studentTab === 'rankings') {
+        root.querySelectorAll('[data-rank-period]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            rankPeriod = btn.dataset.rankPeriod;
+            await load();
+          });
+        });
+      }
+
+      if (studentTab === 'clan') {
+        const createBtn = root.querySelector('#btn-open-create-clan');
+        if (createBtn) createBtn.addEventListener('click', openCreateClanModal);
+
+        const joinCodeForm = root.querySelector('#join-code-form');
+        if (joinCodeForm) {
+          joinCodeForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+              await apiFetch('/api/club/clans/join-code', {
+                method: 'POST',
+                body: { invite_code: root.querySelector('#clan-invite-input').value },
+              });
+              showToast(t('clan_toast_joined'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        }
+
+        root.querySelectorAll('[data-req-join-clan]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              await apiFetch(`/api/club/clans/${btn.dataset.reqJoinClan}/request`, {
+                method: 'POST',
+                body: {},
+              });
+              showToast(t('clan_toast_requested'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+
+        root.querySelectorAll('[data-cancel-clan-req]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              await apiFetch(`/api/club/clans/${btn.dataset.cancelClanReq}/request`, {
+                method: 'DELETE',
+              });
+              showToast(t('clan_toast_req_cancelled'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+
+        root.querySelectorAll('[data-decide-req]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              const action = btn.dataset.decideAction;
+              await apiFetch(`/api/club/clans/requests/${btn.dataset.decideReq}/decide`, {
+                method: 'POST',
+                body: { action },
+              });
+              showToast(action === 'approve' ? t('clan_toast_req_approved') : t('clan_toast_req_rejected'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+
+        const leaveBtn = root.querySelector('#btn-leave-clan');
+        if (leaveBtn) {
+          leaveBtn.addEventListener('click', async () => {
+            if (!confirm(t('clan_confirm_leave'))) return;
+            try {
+              await apiFetch('/api/club/clans/leave', { method: 'POST' });
+              showToast(t('clan_toast_left'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        }
       }
     }
 

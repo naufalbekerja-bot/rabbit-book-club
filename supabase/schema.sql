@@ -56,9 +56,44 @@ CREATE TABLE IF NOT EXISTS reading_logs (
   peer_comment TEXT NOT NULL DEFAULT '',
   peer_comment_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   peer_comment_at TEXT,
+  logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  activity_mode TEXT NOT NULL DEFAULT 'self',
+  mood_reaction TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+);
+
+CREATE TABLE IF NOT EXISTS clans (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  badge_color TEXT NOT NULL DEFAULT '#1F4D3A',
+  invite_code TEXT NOT NULL UNIQUE,
+  leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+  updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+);
+
+CREATE TABLE IF NOT EXISTS clan_members (
+  id SERIAL PRIMARY KEY,
+  clan_id INTEGER NOT NULL REFERENCES clans(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('leader', 'member')),
+  joined_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+);
+
+CREATE TABLE IF NOT EXISTS clan_join_requests (
+  id SERIAL PRIMARY KEY,
+  clan_id INTEGER NOT NULL REFERENCES clans(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+  resolved_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
 CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
 CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
+CREATE INDEX IF NOT EXISTS idx_clan_members_clan ON clan_members(clan_id);
+CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
+CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
