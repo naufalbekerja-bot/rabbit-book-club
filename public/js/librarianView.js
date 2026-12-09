@@ -406,32 +406,31 @@ window.RabbitLibrarianView = (() => {
           };
 
           const renderSuggest = (rawQuery) => {
-            matches = rankStudentMatches(students, rawQuery);
+            const trimmed = String(rawQuery || '').trim();
+            if (!trimmed) {
+              matches = [];
+              closeSuggest();
+              return;
+            }
+            matches = rankStudentMatches(students, trimmed).slice(0, 8);
             activeIdx = 0;
             if (!matches.length) {
               suggestBox.innerHTML = `<div class="student-suggest-empty">${escapeHtml(t('empty_student_suggest'))}</div>`;
             } else {
               suggestBox.innerHTML = matches
-                .map((s, idx) => {
-                  const subBook =
-                    s.current_book && s.current_book.status !== 'finished'
-                      ? `<div class="student-suggest-sub">📖 ${escapeHtml(t('lbl_reading_short', { title: s.current_book.title }))}</div>`
-                      : '';
-                  return `
+                .map(
+                  (s, idx) => `
                     <button
                       type="button"
                       class="student-suggest-item ${idx === activeIdx ? 'is-active' : ''}"
                       role="option"
                       data-student-id="${s.id}"
                     >
-                      <div class="student-suggest-main">
-                        <div class="student-suggest-name">${highlightMatch(s.full_name, rawQuery)}</div>
-                        ${subBook}
-                      </div>
-                      <span class="student-suggest-class">${highlightMatch(s.grade_class, rawQuery)}</span>
+                      <span class="student-suggest-name">${highlightMatch(s.full_name, trimmed)}</span>
+                      <span class="student-suggest-class">${highlightMatch(s.grade_class, trimmed)}</span>
                     </button>
-                  `;
-                })
+                  `
+                )
                 .join('');
 
               suggestBox.querySelectorAll('.student-suggest-item').forEach((btn) => {
@@ -455,11 +454,9 @@ window.RabbitLibrarianView = (() => {
           };
 
           searchInput.addEventListener('focus', () => {
-            const q =
-              selectedStudent && searchInput.value === `${selectedStudent.full_name} (${selectedStudent.grade_class})`
-                ? ''
-                : searchInput.value;
-            renderSuggest(q);
+            if (!selectedStudent && searchInput.value.trim()) {
+              renderSuggest(searchInput.value);
+            }
           });
 
           searchInput.addEventListener('input', () => {
@@ -475,7 +472,7 @@ window.RabbitLibrarianView = (() => {
 
           searchInput.addEventListener('keydown', (e) => {
             if (!suggestBox.classList.contains('open')) {
-              if (e.key === 'ArrowDown') {
+              if (e.key === 'ArrowDown' && searchInput.value.trim()) {
                 e.preventDefault();
                 renderSuggest(searchInput.value);
               }
@@ -502,7 +499,7 @@ window.RabbitLibrarianView = (() => {
             selectedStudent = null;
             searchInput.value = '';
             updateSelectedUi();
-            renderSuggest('');
+            closeSuggest();
             searchInput.focus();
           });
 
