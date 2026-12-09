@@ -147,6 +147,203 @@ window.RabbitUI = (() => {
     });
   }
 
+  let activeLoadCount = 0;
+  let loaderShownAt = 0;
+  let loaderHideTimer = null;
+  const lazyCounts = new Map();
+
+  function setLoaderText(text) {
+    const labelEl = document.getElementById('global-loader-text');
+    if (labelEl) {
+      const fallback =
+        window.RabbitI18n && window.RabbitI18n.t ? window.RabbitI18n.t('loader_default') : 'Loading...';
+      labelEl.textContent = text || fallback;
+    }
+  }
+
+  function startLoading(text) {
+    activeLoadCount += 1;
+    if (loaderHideTimer) {
+      clearTimeout(loaderHideTimer);
+      loaderHideTimer = null;
+    }
+    const el = document.getElementById('global-loader');
+    if (!el) return;
+    setLoaderText(text);
+    if (!el.classList.contains('visible')) {
+      loaderShownAt = Date.now();
+      el.classList.add('visible');
+      el.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function stopLoading() {
+    activeLoadCount = Math.max(0, activeLoadCount - 1);
+    if (activeLoadCount > 0) return;
+    const el = document.getElementById('global-loader');
+    if (!el) return;
+    const elapsed = Date.now() - loaderShownAt;
+    const minVisibleMs = 280;
+    const delay = Math.max(0, minVisibleMs - elapsed);
+    loaderHideTimer = setTimeout(() => {
+      if (activeLoadCount === 0) {
+        el.classList.remove('visible');
+        el.setAttribute('aria-hidden', 'true');
+      }
+      loaderHideTimer = null;
+    }, delay);
+  }
+
+  function flashLoader(text, durationMs = 1500) {
+    startLoading(text);
+    setTimeout(() => stopLoading(), durationMs);
+  }
+
+  function resetLazyCount(stateKey) {
+    if (stateKey) lazyCounts.delete(stateKey);
+  }
+
+  function initLazyReflections(container, options = {}) {
+    if (!container) return;
+    if (typeof container.__lazyCleanup === 'function') {
+      container.__lazyCleanup();
+      container.__lazyCleanup = null;
+    }
+
+    const {
+      listSelector = '.feed-grid, .journal-list',
+      itemSelector = '.journal-card',
+      initialCount = 1,
+      stepCount = 1,
+      stateKey = '',
+      scrollRoot = null,
+    } = options;
+
+    const list = container.querySelector(listSelector);
+    if (!list) return;
+    const items = Array.from(list.querySelectorAll(itemSelector));
+    if (items.length <= initialCount) return;
+
+    const existingSentinel = list.parentNode && list.parentNode.querySelector('.lazy-reflection-sentinel');
+    if (existingSentinel) existingSentinel.remove();
+
+    let shown = stateKey && lazyCounts.has(stateKey) ? lazyCounts.get(stateKey) : initialCount;
+    shown = Math.max(initialCount, Math.min(items.length, shown));
+    if (stateKey) lazyCounts.set(stateKey, shown);
+
+    items.forEach((item, idx) => {
+      if (idx >= shown) {
+        item.classList.add('lazy-reflection-hidden');
+      } else {
+        item.classList.remove('lazy-reflection-hidden');
+      }
+    });
+
+    const sentinel = document.createElement('div');
+    sentinel.className = 'lazy-reflection-sentinel';
+    list.insertAdjacentElement('afterend', sentinel);
+
+    const { t } = window.RabbitI18n;
+    const scrollTarget = scrollRoot || window;
+    let lastRevealAt = 0;
+    let lastScrollTop = scrollRoot ? scrollRoot.scrollTop : window.scrollY;
+    let touchStartY = null;
+
+    function updateSentinelUI() {
+      if (shown >= items.length) {
+        sentinel.innerHTML = `<span class="lazy-sentinel-done">✓ ${escapeHtml(
+          t('lazy_all_loaded', { total: items.length })
+        )}</span>`;
+        sentinel.classList.add('done');
+        return;
+      }
+      sentinel.classList.remove('done');
+      sentinel.innerHTML = `
+        <div class="lazy-sentinel-meta">${escapeHtml(
+          t('lazy_showing_status', { shown, total: items.length })
+        )}</div>
+        <button type="button" class="btn btn-secondary btn-sm lazy-next-btn">
+          <span>↓</span>
+          <span>${escapeHtml(t('lazy_btn_next'))}</span>
+        </button>
+      `;
+      const btn = sentinel.querySelector('.lazy-next-btn');
+      if (btn) {
+        btn.addEventListener('click', () => revealNext(true));
+      }
+    }
+
+    function isSentinelNearBottom() {
+      const rect = sentinel.getBoundingClientRect();
+      if (scrollRoot) {
+        const rootRect = scrollRoot.getBoundingClientRect();
+        return rect.top <= rootRect.bottom + 80;
+      }
+      const viewH = window.innerHeight || document.documentElement.clientHeight;
+      return rect.top <= viewH + 80;
+    }
+
+    function revealNext(immediate = false) {
+      if (shown >= items.length) return;
+      const now = Date.now();
+      if (!immediate && now - lastRevealAt < 260) return;
+      lastRevealAt = now;
+
+      const nextEnd = Math.min(items.length, shown + stepCount);
+      for (let i = shown; i < nextEnd; i++) {
+        items[i].classList.remove('lazy-reflection-hidden');
+        items[i].classList.add('lazy-reflection-reveal');
+      }
+      shown = nextEnd;
+      if (stateKey) lazyCounts.set(stateKey, shown);
+      updateSentinelUI();
+    }
+
+    const onScroll = () => {
+      const curTop = scrollRoot ? scrollRoot.scrollTop : window.scrollY;
+      const movedDown = curTop > lastScrollTop + 4;
+      lastScrollTop = curTop;
+      if (movedDown && isSentinelNearBottom()) {
+        revealNext(false);
+      }
+    };
+
+    const onWheel = (e) => {
+      if (e.deltaY > 8 && isSentinelNearBottom()) {
+        revealNext(false);
+      }
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches && e.touches.length) {
+        touchStartY = e.touches[0].clientY;
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (touchStartY === null || !e.touches || !e.touches.length) return;
+      const deltaY = touchStartY - e.touches[0].clientY;
+      if (deltaY > 22 && isSentinelNearBottom()) {
+        touchStartY = e.touches[0].clientY;
+        revealNext(false);
+      }
+    };
+
+    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+    scrollTarget.addEventListener('wheel', onWheel, { passive: true });
+    scrollTarget.addEventListener('touchstart', onTouchStart, { passive: true });
+    scrollTarget.addEventListener('touchmove', onTouchMove, { passive: true });
+
+    updateSentinelUI();
+
+    container.__lazyCleanup = () => {
+      scrollTarget.removeEventListener('scroll', onScroll);
+      scrollTarget.removeEventListener('wheel', onWheel);
+      scrollTarget.removeEventListener('touchstart', onTouchStart);
+      scrollTarget.removeEventListener('touchmove', onTouchMove);
+    };
+  }
+
   async function apiFetch(url, options = {}) {
     const config = {
       method: options.method || 'GET',
@@ -158,17 +355,22 @@ window.RabbitUI = (() => {
       body: options.body ? JSON.stringify(options.body) : undefined,
     };
 
-    const res = await fetch(url, config);
-    const contentType = res.headers.get('content-type') || '';
-    const data = contentType.includes('application/json') ? await res.json() : null;
+    startLoading(options.loadingText);
+    try {
+      const res = await fetch(url, config);
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json() : null;
 
-    if (!res.ok) {
-      const msg = (data && data.error) || `Request failed (${res.status})`;
-      const err = new Error(msg);
-      err.status = res.status;
-      throw err;
+      if (!res.ok) {
+        const msg = (data && data.error) || `Request failed (${res.status})`;
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      stopLoading();
     }
-    return data;
   }
 
   function showToast(message, isError = false) {
@@ -198,6 +400,11 @@ window.RabbitUI = (() => {
     `;
 
     const close = () => {
+      const bodyEl = root.querySelector('.modal-body');
+      if (bodyEl && typeof bodyEl.__lazyCleanup === 'function') {
+        bodyEl.__lazyCleanup();
+        bodyEl.__lazyCleanup = null;
+      }
       if (onClose) {
         try {
           onClose();
@@ -328,6 +535,11 @@ window.RabbitUI = (() => {
     renderPeerCommentBox,
     openPeerCommentModal,
     apiFetch,
+    startLoading,
+    stopLoading,
+    flashLoader,
+    initLazyReflections,
+    resetLazyCount,
     showToast,
     openModal,
     openChangePasswordModal,

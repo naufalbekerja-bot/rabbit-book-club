@@ -8,6 +8,8 @@ window.RabbitLibrarianView = (() => {
     renderSourceBadge,
     renderPeerCommentBox,
     apiFetch,
+    flashLoader,
+    initLazyReflections,
     showToast,
     openModal,
     renderTopbar,
@@ -767,6 +769,13 @@ window.RabbitLibrarianView = (() => {
                 }
               });
             });
+
+            initLazyReflections(body, {
+              listSelector: '.journal-list',
+              itemSelector: '.journal-card',
+              scrollRoot: body.closest('.modal-panel'),
+              stateKey: `lib_student_${studentId}`,
+            });
           },
         });
       } catch (err) {
@@ -1074,7 +1083,7 @@ window.RabbitLibrarianView = (() => {
                         : (settings.teachers || [])
                             .map(
                               (tc) => `
-                        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;gap:8px;">
+                        <div class="settings-row-item" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;gap:8px;">
                           <div>
                             <strong>${escapeHtml(tc.full_name)}</strong>
                             <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(tc.username)} · ${escapeHtml(t('role_class_prefix', { cls: tc.grade_class }))}</div>
@@ -1215,6 +1224,12 @@ window.RabbitLibrarianView = (() => {
         .querySelector('#btn-log-library-reading')
         .addEventListener('click', () => openLibraryReadingModal());
 
+      root.querySelectorAll('.hero-cta a[href*="/export."]').forEach((link) => {
+        link.addEventListener('click', () => {
+          flashLoader(t('loader_exporting'), 1800);
+        });
+      });
+
       root.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           activeTab = btn.dataset.tab;
@@ -1274,6 +1289,12 @@ window.RabbitLibrarianView = (() => {
               showToast(err.message, true);
             }
           });
+        });
+
+        initLazyReflections(root, {
+          listSelector: '.journal-list',
+          itemSelector: '.journal-card',
+          stateKey: 'librarian_feed',
         });
       }
 

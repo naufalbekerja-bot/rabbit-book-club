@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Rabbit — Reading Habit Activity | Labschool Cibubur</title>
     <link rel="icon" type="image/png" href="/assets/rabbit-logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -23,6 +23,15 @@
 
     <div id="modal-root" aria-live="polite"></div>
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <div id="global-loader" class="global-loader" role="status" aria-live="polite" aria-hidden="true">
+      <div class="loader-motion-icon" aria-hidden="true">
+        <span class="loader-ring"></span>
+        <span class="loader-rabbit-core">
+          <img src="/assets/rabbit-logo.png" alt="" />
+        </span>
+      </div>
+      <span class="loader-label" id="global-loader-text">Loading...</span>
+    </div>
 
     <script src="/js/i18n.js"></script>
     <script src="/js/api.js"></script>

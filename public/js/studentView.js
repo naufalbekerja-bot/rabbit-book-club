@@ -11,6 +11,8 @@ window.RabbitStudentView = (() => {
     compressImageElement,
     compressImageFile,
     apiFetch,
+    initLazyReflections,
+    resetLazyCount,
     showToast,
     openModal,
     renderTopbar,
@@ -845,12 +847,12 @@ window.RabbitStudentView = (() => {
                   <h2 class="section-title">${escapeHtml(t('feed_banner_title'))}</h2>
                   <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('feed_banner_sub'))}</p>
                 </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                  <select id="feed-source" class="select" style="width:auto;min-width:170px;">
+                <div class="feed-filter-controls">
+                  <select id="feed-source" class="select">
                     <option value="all" ${feedSourceFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('filter_feed_all'))}</option>
                     <option value="school_library" ${feedSourceFilter === 'school_library' ? 'selected' : ''}>${escapeHtml(t('filter_feed_library'))}</option>
                   </select>
-                  <input id="feed-search" class="input" type="search" style="width:240px;" placeholder="${escapeHtml(t('ph_search_feed'))}" value="${escapeHtml(feedQuery)}" />
+                  <input id="feed-search" class="input" type="search" placeholder="${escapeHtml(t('ph_search_feed'))}" value="${escapeHtml(feedQuery)}" />
                 </div>
               </div>
 
@@ -1015,17 +1017,25 @@ window.RabbitStudentView = (() => {
             }
           });
         });
+
+        initLazyReflections(root, {
+          listSelector: '.journal-list',
+          itemSelector: '.journal-card',
+          stateKey: 'student_journal',
+        });
       }
 
       if (studentTab === 'feed') {
         root.querySelector('#feed-source').addEventListener('change', (e) => {
           feedSourceFilter = e.target.value;
+          resetLazyCount('student_feed');
           draw();
         });
 
         const searchEl = root.querySelector('#feed-search');
         searchEl.addEventListener('input', (e) => {
           feedQuery = e.target.value;
+          resetLazyCount('student_feed');
           const cursorPos = e.target.selectionStart;
           draw();
           const nextEl = root.querySelector('#feed-search');
@@ -1053,6 +1063,12 @@ window.RabbitStudentView = (() => {
               showToast(err.message, true);
             }
           });
+        });
+
+        initLazyReflections(root, {
+          listSelector: '.feed-grid',
+          itemSelector: '.journal-card',
+          stateKey: 'student_feed',
         });
       }
     }

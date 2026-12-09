@@ -415,6 +415,11 @@ window.RabbitI18n = (() => {
       t_wall_reads: '{count} reads',
       t_wall_top_readers: 'Active Readers This Month',
       t_wall_reader_stats: '{logs} sessions · {pages} pages',
+      loader_default: 'Loading...',
+      loader_exporting: 'Preparing file...',
+      lazy_showing_status: 'Showing {shown} of {total} reflections · Scroll down for next',
+      lazy_btn_next: 'Show next reflection (+1)',
+      lazy_all_loaded: 'All {total} reflections shown',
     },
 
     id: {
@@ -828,6 +833,11 @@ window.RabbitI18n = (() => {
       t_wall_reads: '{count}x dibaca',
       t_wall_top_readers: 'Pembaca Paling Aktif Bulan Ini',
       t_wall_reader_stats: '{logs} sesi · {pages} halaman',
+      loader_default: 'Memuat...',
+      loader_exporting: 'Menyiapkan file...',
+      lazy_showing_status: 'Menampilkan {shown} dari {total} refleksi · Gulir untuk berikutnya',
+      lazy_btn_next: 'Buka refleksi berikutnya (+1)',
+      lazy_all_loaded: 'Semua {total} refleksi sudah tampil',
     },
   };
 

@@ -7,6 +7,7 @@ window.RabbitTeacherView = (() => {
     renderBookThumb,
     compressImageFile,
     apiFetch,
+    initLazyReflections,
     showToast,
     openModal,
     renderTopbar,
@@ -575,6 +576,14 @@ window.RabbitTeacherView = (() => {
               }
             </div>
           `,
+          onMount: (body) => {
+            initLazyReflections(body, {
+              listSelector: '.journal-list',
+              itemSelector: '.journal-card',
+              scrollRoot: body.closest('.modal-panel'),
+              stateKey: `teacher_student_${studentId}`,
+            });
+          },
         });
       } catch (err) {
         showToast(err.message, true);
@@ -906,6 +915,11 @@ window.RabbitTeacherView = (() => {
             const st = students.find((s) => s.id === Number(btn.dataset.checkinStudent));
             if (st) openCheckinModal(st);
           });
+        });
+        initLazyReflections(root, {
+          listSelector: '.journal-list',
+          itemSelector: '.journal-card',
+          stateKey: 'teacher_sessions',
         });
       }
 
