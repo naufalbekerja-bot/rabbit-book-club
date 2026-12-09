@@ -8,6 +8,9 @@ window.RabbitTeacherView = (() => {
     renderAvatarDot,
     renderPhotoCaptureMarkup,
     bindPhotoCaptureControls,
+    DEFAULT_CHILD_REACTION,
+    renderChildReactionPicker,
+    bindChildReactionPicker,
     apiFetch,
     initLazyReflections,
     renderPeriodFilterPills,
@@ -18,13 +21,6 @@ window.RabbitTeacherView = (() => {
     bindTopbarEvents,
   } = window.RabbitUI;
   const { t } = window.RabbitI18n;
-
-  const MOODS = [
-    { val: '🤩', key: 'mood_wow' },
-    { val: '😊', key: 'mood_happy' },
-    { val: '🤔', key: 'mood_curious' },
-    { val: '👍', key: 'mood_done' },
-  ];
 
   function render(root, user, clubInfo, onLogout) {
     let data = null;
@@ -208,7 +204,7 @@ window.RabbitTeacherView = (() => {
     function openCheckinModal(student) {
       const { cart_books } = data;
       let selectedCartBookId = null;
-      let selectedMood = '🤩';
+      let reactionCtrl = null;
       let photoCtrl = null;
       let keepOpenAfterSave = false;
 
@@ -296,15 +292,7 @@ window.RabbitTeacherView = (() => {
 
             <div class="field">
               <label>${escapeHtml(t('t_lbl_student_mood'))}</label>
-              <div class="reaction-row">
-                ${MOODS.map(
-                  (m) => `
-                  <button type="button" class="reaction-btn ${m.val === selectedMood ? 'selected' : ''}" data-mood="${m.val}" style="padding:8px 14px;font-size:1rem;">
-                    ${m.val} ${escapeHtml(t(m.key))}
-                  </button>
-                `
-                ).join('')}
-              </div>
+              ${renderChildReactionPicker({ dataAttr: 'data-mood', selected: DEFAULT_CHILD_REACTION })}
             </div>
 
             <div class="form-row-2">
@@ -379,13 +367,7 @@ window.RabbitTeacherView = (() => {
             showToast('✓ ' + t('t_btn_quick_finished'));
           });
 
-          body.querySelectorAll('[data-mood]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              selectedMood = btn.dataset.mood;
-              body.querySelectorAll('[data-mood]').forEach((b) => b.classList.remove('selected'));
-              btn.classList.add('selected');
-            });
-          });
+          reactionCtrl = bindChildReactionPicker(body, 'data-mood', DEFAULT_CHILD_REACTION);
 
           body.querySelector('#tc-save-another').addEventListener('click', () => {
             keepOpenAfterSave = true;
@@ -409,7 +391,7 @@ window.RabbitTeacherView = (() => {
                   cover_image: photoCtrl.getPhoto(),
                   log_date: body.querySelector('#tc-date').value,
                   finished: isFinished,
-                  mood_reaction: selectedMood,
+                  mood_reaction: reactionCtrl ? reactionCtrl.getMood() : DEFAULT_CHILD_REACTION,
                   note: body.querySelector('#tc-note').value,
                 },
               });

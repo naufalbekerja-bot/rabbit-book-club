@@ -8,6 +8,9 @@ window.RabbitLibrarianView = (() => {
     renderClanEmblem,
     renderPhotoCaptureMarkup,
     bindPhotoCaptureControls,
+    DEFAULT_CHILD_REACTION,
+    renderChildReactionPicker,
+    bindChildReactionPicker,
     renderSourceBadge,
     renderPeerCommentBox,
     apiFetch,
@@ -22,13 +25,6 @@ window.RabbitLibrarianView = (() => {
     bindTopbarEvents,
   } = window.RabbitUI;
   const { t, translateTag, translateDay } = window.RabbitI18n;
-
-  const MOODS = [
-    { val: '🤩', key: 'mood_wow' },
-    { val: '😊', key: 'mood_happy' },
-    { val: '🤔', key: 'mood_curious' },
-    { val: '👍', key: 'mood_done' },
-  ];
 
   function reactionOptions() {
     return [
@@ -224,7 +220,7 @@ window.RabbitLibrarianView = (() => {
       let selectedStudent = preselectedStudentId
         ? students.find((s) => s.id === preselectedStudentId) || null
         : null;
-      let selectedMood = '🤩';
+      let reactionCtrl = null;
       let photoCtrl = null;
       let isFinished = false;
       let keepOpenAfterSave = false;
@@ -316,15 +312,7 @@ window.RabbitLibrarianView = (() => {
 
             <div class="field">
               <label>${escapeHtml(t('lbl_child_reaction'))}</label>
-              <div class="reaction-row">
-                ${MOODS.map(
-                  (m) => `
-                  <button type="button" class="reaction-btn ${m.val === selectedMood ? 'selected' : ''}" data-lr-mood="${m.val}" style="padding:7px 13px;font-size:0.96rem;">
-                    ${m.val} ${escapeHtml(t(m.key))}
-                  </button>
-                `
-                ).join('')}
-              </div>
+              ${renderChildReactionPicker({ dataAttr: 'data-lr-mood', selected: DEFAULT_CHILD_REACTION })}
             </div>
 
             <div class="field">
@@ -525,13 +513,7 @@ window.RabbitLibrarianView = (() => {
             showToast('✓ ' + t('t_btn_quick_finished'));
           });
 
-          body.querySelectorAll('[data-lr-mood]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              selectedMood = btn.dataset.lrMood;
-              body.querySelectorAll('[data-lr-mood]').forEach((b) => b.classList.remove('selected'));
-              btn.classList.add('selected');
-            });
-          });
+          reactionCtrl = bindChildReactionPicker(body, 'data-lr-mood', DEFAULT_CHILD_REACTION);
 
           body.querySelector('#lr-save-another').addEventListener('click', () => {
             keepOpenAfterSave = true;
@@ -569,7 +551,7 @@ window.RabbitLibrarianView = (() => {
                   book_author: authorInput.value,
                   pages_read: Number.parseInt(pagesInput.value, 10) || 10,
                   finished: isFinished,
-                  mood_reaction: selectedMood,
+                  mood_reaction: reactionCtrl ? reactionCtrl.getMood() : DEFAULT_CHILD_REACTION,
                   note: body.querySelector('#lr-note').value,
                   log_date: body.querySelector('#lr-date').value,
                   cover_image: photoCtrl.getPhoto(),

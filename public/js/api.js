@@ -228,6 +228,65 @@ window.RabbitUI = (() => {
     };
   }
 
+  const CHILD_REACTIONS = [
+    { val: '😍 5★', emoji: '😍', stars: 5, key: 'mood_star_5' },
+    { val: '😊 4★', emoji: '😊', stars: 4, key: 'mood_star_4' },
+    { val: '😐 3★', emoji: '😐', stars: 3, key: 'mood_star_3' },
+    { val: '😢 2★', emoji: '😢', stars: 2, key: 'mood_star_2' },
+    { val: '😞 1★', emoji: '😞', stars: 1, key: 'mood_star_1' },
+  ];
+  const DEFAULT_CHILD_REACTION = CHILD_REACTIONS[0].val;
+
+  function renderChildReactionPicker({ dataAttr = 'data-mood', selected = DEFAULT_CHILD_REACTION } = {}) {
+    const t = window.RabbitI18n.t;
+    return `
+      <div class="reaction-rating-list" role="radiogroup">
+        ${CHILD_REACTIONS.map((item) => {
+          const isSel = item.val === selected;
+          const filled = '★'.repeat(item.stars);
+          const empty = '★'.repeat(5 - item.stars);
+          return `
+            <button
+              type="button"
+              class="reaction-rating-card ${isSel ? 'selected' : ''}"
+              ${dataAttr}="${escapeHtml(item.val)}"
+              aria-pressed="${isSel ? 'true' : 'false'}"
+            >
+              <span class="reaction-rating-left">
+                <span class="reaction-rating-emoji" aria-hidden="true">${item.emoji}</span>
+                <span class="reaction-rating-text">
+                  <strong>${escapeHtml(t(item.key))}</strong>
+                  <small>${escapeHtml(t('lbl_star_rating', { stars: item.stars }))}</small>
+                </span>
+              </span>
+              <span class="reaction-rating-stars" aria-hidden="true">
+                ${filled}${empty ? `<span class="stars-dim">${empty}</span>` : ''}
+              </span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function bindChildReactionPicker(container, dataAttr = 'data-mood', initialSelected = DEFAULT_CHILD_REACTION) {
+    let selectedMood = initialSelected;
+    const buttons = Array.from(container.querySelectorAll(`[${dataAttr}]`));
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedMood = btn.getAttribute(dataAttr) || DEFAULT_CHILD_REACTION;
+        buttons.forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('selected', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+      });
+    });
+    return {
+      getMood: () => selectedMood,
+    };
+  }
+
   function renderSourceBadge(bookSource) {
     if (bookSource !== 'school_library') return '';
     return `<span class="badge badge-library">${escapeHtml(window.RabbitI18n.t('badge_school_library'))}</span>`;
@@ -965,6 +1024,9 @@ window.RabbitUI = (() => {
     renderClanEmblem,
     renderPhotoCaptureMarkup,
     bindPhotoCaptureControls,
+    DEFAULT_CHILD_REACTION,
+    renderChildReactionPicker,
+    bindChildReactionPicker,
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,

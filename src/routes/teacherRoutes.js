@@ -6,7 +6,7 @@ const { computeStudentStats } = require('../stats');
 const { getElementaryClassLeaderboard } = require('../gamification');
 
 const ALLOWED_SESSION_TYPES = new Set(['storytelling', 'read_together']);
-const ALLOWED_MOODS = new Set(['', '🤩', '😊', '🤔', '👍']);
+const ALLOWED_MOODS = new Set(['', '😍 5★', '😊 4★', '😐 3★', '😢 2★', '😞 1★', '🤩', '😊', '🤔', '👍']);
 const COVER_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
 
 function slugUsername(cls, name) {
