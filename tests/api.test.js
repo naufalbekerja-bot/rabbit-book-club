@@ -183,6 +183,10 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   const dewi = overview.json.students.find((s) => s.username === 'dewi.lestari');
   assert.ok(dewi);
   assert.equal(dewi.stats.total_pages_logged, 45);
+  assert.ok(Array.isArray(overview.json.rankings.class_rankings));
+  const class1B = overview.json.rankings.class_rankings.find((c) => c.grade_class === '1 Bintang');
+  assert.ok(class1B && Array.isArray(class1B.students) && class1B.students.length >= 15);
+  assert.equal(class1B.students[0].rank, 1);
 
   // Librarian can update their display name
   const renameLib = await request('/api/auth/profile', {

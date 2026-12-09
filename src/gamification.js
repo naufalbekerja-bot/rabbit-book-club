@@ -376,6 +376,92 @@ async function removeMemberFromClan(db, clanId, userId) {
   return { deleted_clan: false, new_leader_id: Number(clan.leader_id) };
 }
 
+/**
+ * Group all students by class and rank students inside each class by reading performance.
+ */
+async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
+  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod);
+  const teachers = await db.all(
+    `SELECT full_name, grade_class
+     FROM users
+     WHERE role = 'teacher' AND TRIM(grade_class) != ''
+     ORDER BY id ASC`
+  );
+
+  const teacherMap = new Map();
+  for (const tc of teachers) {
+    const key = String(tc.grade_class || '').trim().toLowerCase();
+    if (!key) continue;
+    if (!teacherMap.has(key)) teacherMap.set(key, []);
+    if (!teacherMap.get(key).includes(tc.full_name)) {
+      teacherMap.get(key).push(tc.full_name);
+    }
+  }
+
+  const byClass = new Map();
+  for (const st of metrics.rows) {
+    const label = String(st.grade_class || '').trim() || '-';
+    const key = label.toLowerCase();
+    if (!byClass.has(key)) {
+      byClass.set(key, {
+        grade_class: label,
+        is_elementary: isElementaryClass(label, metrics.teacherClassSet),
+        teacher_names: (teacherMap.get(key) || []).join(', '),
+        students: [],
+      });
+    }
+    byClass.get(key).students.push(st);
+  }
+
+  const classes = Array.from(byClass.values())
+    .map((cls) => {
+      const rankedStudents = [...cls.students]
+        .sort(
+          (a, b) =>
+            b.pages_read - a.pages_read ||
+            b.books_finished - a.books_finished ||
+            b.logs_count - a.logs_count ||
+            a.full_name.localeCompare(b.full_name)
+        )
+        .map((st, idx) => ({
+          rank: idx + 1,
+          id: Number(st.id),
+          full_name: st.full_name,
+          username: st.username,
+          grade_class: st.grade_class,
+          avatar_color: st.avatar_color,
+          pages_read: st.pages_read,
+          books_finished: st.books_finished,
+          logs_count: st.logs_count,
+          clan_name: st.clan_name,
+          clan_badge_color: st.clan_badge_color,
+        }));
+
+      const totalPages = rankedStudents.reduce((acc, s) => acc + s.pages_read, 0);
+      const booksFinished = rankedStudents.reduce((acc, s) => acc + s.books_finished, 0);
+      const activeStudents = rankedStudents.filter((s) => s.logs_count > 0 || s.books_finished > 0).length;
+
+      return {
+        grade_class: cls.grade_class,
+        is_elementary: cls.is_elementary,
+        teacher_names: cls.teacher_names,
+        total_students: rankedStudents.length,
+        active_students: activeStudents,
+        total_pages: totalPages,
+        books_finished: booksFinished,
+        avg_pages_per_student:
+          rankedStudents.length > 0 ? Math.round(totalPages / rankedStudents.length) : 0,
+        students: rankedStudents,
+      };
+    })
+    .sort((a, b) => {
+      if (a.is_elementary !== b.is_elementary) return a.is_elementary ? -1 : 1;
+      return b.total_pages - a.total_pages || a.grade_class.localeCompare(b.grade_class);
+    });
+
+  return { period: metrics.period, classes };
+}
+
 module.exports = {
   CLAN_BADGE_COLORS,
   normalizePeriod,
@@ -389,5 +475,6 @@ module.exports = {
   getClanLeaderboards,
   getClanMemberLeaderboards,
   getElementaryClassLeaderboard,
+  getAllClassesStudentRankings,
   removeMemberFromClan,
 };

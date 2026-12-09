@@ -490,6 +490,14 @@ window.RabbitI18n = (() => {
       lib_toast_clan_deleted: 'Klan deleted.',
       lib_toast_member_kicked: 'Member removed from Klan.',
       lib_modal_rename_clan: 'Edit Klan — {name}',
+      lib_inclass_title: 'In-Class Rankings & Student Reading Performance',
+      lib_inclass_sub: 'Pick any class (SD, SMP, or SMA) to inspect every student’s rank, pages, finished books, and current book.',
+      lib_select_class: 'Class',
+      lib_class_sd_tag: 'SD',
+      lib_class_sec_tag: 'SMP/SMA',
+      lib_student_perf_logs: '{count} sessions',
+      lib_student_total_all: 'All-time: {pages} p · {streak}d streak',
+      lib_class_no_students: 'No students recorded in this class yet.',
     },
 
     id: {
@@ -978,6 +986,14 @@ window.RabbitI18n = (() => {
       lib_toast_clan_deleted: 'Klan dihapus.',
       lib_toast_member_kicked: 'Anggota dikeluarkan dari Klan.',
       lib_modal_rename_clan: 'Ubah Klan — {name}',
+      lib_inclass_title: 'Peringkat di Dalam Kelas & Performa Setiap Anak',
+      lib_inclass_sub: 'Pilih kelas mana saja (SD, SMP, atau SMA) untuk melihat urutan peringkat dan detail capaian membaca tiap siswa.',
+      lib_select_class: 'Pilih Kelas',
+      lib_class_sd_tag: 'SD',
+      lib_class_sec_tag: 'SMP/SMA',
+      lib_student_perf_logs: '{count} sesi',
+      lib_student_total_all: 'Total keseluruhan: {pages} hal · streak {streak}h',
+      lib_class_no_students: 'Belum ada siswa di kelas ini.',
     },
   };
 

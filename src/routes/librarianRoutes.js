@@ -7,6 +7,7 @@ const {
   getSchoolLeaderboards,
   getClanLeaderboards,
   getElementaryClassLeaderboard,
+  getAllClassesStudentRankings,
   removeMemberFromClan,
 } = require('../gamification');
 
@@ -125,10 +126,11 @@ function createLibrarianRoutes(db, authMiddleware) {
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
       .slice(0, 35);
 
-    const [schoolRank, clanRank, sdRank, allClanMembers] = await Promise.all([
+    const [schoolRank, clanRank, sdRank, classBreakdown, allClanMembers] = await Promise.all([
       getSchoolLeaderboards(db, { period, limit: 10 }),
       getClanLeaderboards(db, period),
       getElementaryClassLeaderboard(db, period),
+      getAllClassesStudentRankings(db, period),
       db.all(
         `SELECT cm.clan_id, cm.role AS clan_role, cm.joined_at,
                 u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color
@@ -170,6 +172,7 @@ function createLibrarianRoutes(db, authMiddleware) {
         school_top_pages: schoolRank.top_by_pages,
         clan_rankings: clanRank.clans,
         elementary_classes: sdRank.classes,
+        class_rankings: classBreakdown.classes,
       },
       clans: clansWithMembers,
     });
