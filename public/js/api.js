@@ -41,6 +41,39 @@ window.RabbitUI = (() => {
     return `<img src="/assets/rabbit-logo.png" alt="Rabbit — Reading Habit Activity" class="${escapeHtml(className)}" />`;
   }
 
+  const SVG_ICONS = {
+    book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+    bookOpen: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+    school: '<path d="M3 21h18"/><path d="M5 21V9l7-4 7 4v12"/><path d="M9 21v-6h6v6"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+    plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    megaphone: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+    lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+    sparkles: '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>',
+    edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
+    camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+    zoom: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>',
+    search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    graduation: '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
+    tv: '<rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>',
+    mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  };
+
+  function svgIcon(name, size = 18) {
+    const inner = SVG_ICONS[name] || SVG_ICONS.book;
+    return `<span class="rabbit-icon" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg></span>`;
+  }
+
   function compressImageElement(sourceEl, srcW, srcH, maxDim = 520, quality = 0.8) {
     const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
     const w = Math.max(1, Math.round(srcW * scale));
@@ -116,11 +149,13 @@ window.RabbitUI = (() => {
         <div class="cover-capture-box">
           <div class="cover-capture-actions">
             <button type="button" class="btn btn-secondary btn-sm" id="${prefix}-take-photo-btn">
-              ${escapeHtml(t('btn_take_photo'))}
+              ${svgIcon('camera', 15)}
+              <span>${escapeHtml(t('btn_take_photo'))}</span>
             </button>
             <input id="${prefix}-cam-input" type="file" accept="image/*" capture="${escapeHtml(captureMode)}" hidden />
             <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-              ${escapeHtml(t('btn_upload_photo'))}
+              ${svgIcon('image', 15)}
+              <span>${escapeHtml(t('btn_upload_photo'))}</span>
               <input id="${prefix}-file-input" type="file" accept="image/*" hidden />
             </label>
           </div>
@@ -163,7 +198,7 @@ window.RabbitUI = (() => {
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               ${
                 enableCrop
-                  ? `<button type="button" class="btn btn-secondary btn-sm" id="${prefix}-edit-crop-btn">${escapeHtml(t('btn_adjust_zoom'))}</button>`
+                  ? `<button type="button" class="btn btn-secondary btn-sm" id="${prefix}-edit-crop-btn">${svgIcon('zoom', 15)} <span>${escapeHtml(t('btn_adjust_zoom'))}</span></button>`
                   : ''
               }
               <button type="button" class="btn btn-danger btn-sm" id="${prefix}-remove-btn">${escapeHtml(t('btn_remove_photo'))}</button>
@@ -504,7 +539,7 @@ window.RabbitUI = (() => {
 
   function renderSourceBadge(bookSource) {
     if (bookSource !== 'school_library') return '';
-    return `<span class="badge badge-library">${escapeHtml(window.RabbitI18n.t('badge_school_library'))}</span>`;
+    return `<span class="badge badge-library">${svgIcon('school', 13)} ${escapeHtml(window.RabbitI18n.t('badge_school_library'))}</span>`;
   }
 
   function renderPeerCommentBox(post, currentUser, canRemove) {
@@ -515,7 +550,7 @@ window.RabbitUI = (() => {
       <div class="peer-reply">
         <div class="peer-reply-head">
           <div class="peer-reply-label">
-            <span>💬</span>
+            ${svgIcon('message', 14)}
             <span>${escapeHtml(window.RabbitI18n.t('peer_comment_label'))} · ${escapeHtml(authorName)}${escapeHtml(cls)}</span>
           </div>
           ${
@@ -899,6 +934,76 @@ window.RabbitUI = (() => {
   const AVATAR_SWATCHES = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
   let lastTopbarUser = null;
 
+  const READING_QUOTES = [
+    {
+      author: 'Mohammad Hatta',
+      role_id: 'Proklamator RI',
+      role_en: 'Indonesian Statesman',
+      id: 'Aku rela di penjara asalkan bersama buku, karena dengan buku aku bebas.',
+      en: 'I would gladly be imprisoned as long as I am with books, because with books I am free.',
+    },
+    {
+      author: 'Malala Yousafzai',
+      role_id: 'Tokoh Pendidikan Dunia',
+      role_en: 'Education Advocate',
+      id: 'Satu anak, satu guru, satu buku, dan satu pena dapat mengubah dunia.',
+      en: 'One child, one teacher, one book, and one pen can change the world.',
+    },
+    {
+      author: 'Carl Sagan',
+      role_id: 'Ilmuwan & Astronom',
+      role_en: 'Scientist & Astronomer',
+      id: 'Membaca adalah perjalanan menembus waktu bersama pemikiran terbaik manusia.',
+      en: 'To read is to voyage through time, hearing the minds of people across centuries.',
+    },
+    {
+      author: 'Walt Disney',
+      role_id: 'Seniman & Animator',
+      role_en: 'Artist & Filmmaker',
+      id: 'Ada lebih banyak harta karun di dalam buku daripada semua harta bajak laut.',
+      en: 'There is more treasure in books than in all the pirate loot on Treasure Island.',
+    },
+    {
+      author: 'Dr. Seuss',
+      role_id: 'Penulis & Ilustrator',
+      role_en: 'Author & Illustrator',
+      id: 'Semakin banyak kamu membaca, semakin banyak hal yang kamu ketahui.',
+      en: 'The more that you read, the more things you will know.',
+    },
+    {
+      author: 'Jorge Luis Borges',
+      role_id: 'Sastrawan',
+      role_en: 'Author & Poet',
+      id: 'Saya selalu membayangkan surga sebagai semacam perpustakaan.',
+      en: 'I have always imagined that Paradise will be a kind of library.',
+    },
+    {
+      author: 'Nelson Mandela',
+      role_id: 'Tokoh Sejarah',
+      role_en: 'Historical Leader',
+      id: 'Pendidikan adalah senjata paling ampuh yang dapat kamu gunakan untuk mengubah dunia.',
+      en: 'Education is the most powerful weapon which you can use to change the world.',
+    },
+    {
+      author: 'J.K. Rowling',
+      role_id: 'Penulis',
+      role_en: 'Author',
+      id: 'Jika kamu tidak suka membaca, artinya kamu hanya belum menemukan buku yang tepat.',
+      en: 'If you do not like to read, you just have not found the right book yet.',
+    },
+  ];
+  let activeQuoteIdx = new Date().getDate() % READING_QUOTES.length;
+
+  function getActiveReadingQuote() {
+    const lang = window.RabbitI18n.getLang() === 'id' ? 'id' : 'en';
+    const q = READING_QUOTES[activeQuoteIdx % READING_QUOTES.length];
+    return {
+      text: q[lang],
+      author: q.author,
+      role: lang === 'id' ? q.role_id : q.role_en,
+    };
+  }
+
   function openEditProfileModal(user) {
     if (!user) return;
     const { t } = window.RabbitI18n;
@@ -1049,15 +1154,338 @@ window.RabbitUI = (() => {
     const activeUser = explicitUser || lastTopbarUser;
     const profBtn = container.querySelector('#btn-edit-profile');
     const chipBtn = container.querySelector('#btn-chip-profile');
+    const railProfBtn = container.querySelector('#rail-edit-profile-btn');
     const pwBtn = container.querySelector('#btn-change-pw');
     const outBtn = container.querySelector('#btn-logout');
     if (profBtn && activeUser) profBtn.addEventListener('click', () => openEditProfileModal(activeUser));
     if (chipBtn && activeUser) chipBtn.addEventListener('click', () => openEditProfileModal(activeUser));
+    if (railProfBtn && activeUser) railProfBtn.addEventListener('click', () => openEditProfileModal(activeUser));
     if (pwBtn) pwBtn.addEventListener('click', openChangePasswordModal);
     if (outBtn) {
       outBtn.addEventListener('click', async () => {
         await apiFetch('/api/auth/logout', { method: 'POST' });
         onLogout();
+      });
+    }
+  }
+
+  function renderRightProfileCard(user, roleLabel, metrics = []) {
+    const { t } = window.RabbitI18n;
+    const bg = escapeHtml(user.avatar_color || '#147A55');
+    const avatarHtml = user.avatar_image
+      ? `<img src="${escapeHtml(user.avatar_image)}" alt="${escapeHtml(user.full_name)}" />`
+      : `<span>${escapeHtml(initials(user.full_name))}</span>`;
+
+    return `
+      <div class="rail-profile-card">
+        <div class="rail-profile-top">
+          <span class="rail-profile-tag">${escapeHtml(t('rail_my_profile'))}</span>
+          <button type="button" class="rail-profile-edit-btn" id="rail-edit-profile-btn" title="${escapeHtml(t('modal_edit_profile'))}">
+            ${svgIcon('edit', 13)} ${escapeHtml(t('rail_edit_profile'))}
+          </button>
+        </div>
+        <div class="rail-profile-avatar-wrap">
+          <div class="rail-profile-avatar${user.avatar_image ? ' has-photo' : ''}" style="background:${bg}">
+            ${avatarHtml}
+          </div>
+        </div>
+        <div class="rail-profile-name">${escapeHtml(user.full_name)}</div>
+        <div class="rail-profile-role">${escapeHtml(roleLabel)}</div>
+        ${
+          metrics.length
+            ? `
+          <div class="rail-profile-stats">
+            ${metrics
+              .map(
+                (m) => `
+              <div class="rail-profile-stat">
+                <strong>${escapeHtml(m.value)}</strong>
+                <span>${escapeHtml(m.label)}</span>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        `
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  function renderRightProgressCard({ title, subtitle, value, max, barLabel }) {
+    const safeMax = Math.max(1, Number(max) || 1);
+    const pct = Math.min(100, Math.max(0, Math.round(((Number(value) || 0) / safeMax) * 100)));
+    return `
+      <div class="card rail-card">
+        <div class="rail-card-head">
+          <h4>${escapeHtml(title)}</h4>
+          <span class="rail-pct-pill">${pct}%</span>
+        </div>
+        <p class="rail-card-sub">${escapeHtml(subtitle)}</p>
+        <div class="progress-track rail-progress-track">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+        ${barLabel ? `<div class="rail-card-foot">${escapeHtml(barLabel)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderAppShell({
+    user,
+    clubInfo,
+    greetingTitle,
+    greetingSub,
+    navItems = [],
+    activeNav = '',
+    featureItems = [],
+    mainHtml = '',
+    rightRailHtml = '',
+  }) {
+    lastTopbarUser = user;
+    const { t, renderLangToggle } = window.RabbitI18n;
+    const roleLabel =
+      user.role === 'librarian'
+        ? t('role_librarian')
+        : user.role === 'teacher'
+          ? t('role_teacher_prefix', { cls: user.grade_class || '-' })
+          : t('role_class_prefix', { cls: user.grade_class || '-' });
+
+    return `
+      <div class="app-shell">
+        <div class="shell-backdrop" id="shell-backdrop"></div>
+
+        <aside class="app-sidebar" id="app-sidebar" aria-label="Sidebar Navigation">
+          <div class="sidebar-top">
+            <div class="sidebar-brand">
+              <div class="brand-mark">${rabbitLogoImg('brand-logo-img')}</div>
+              <div style="min-width:0;">
+                <div class="brand-title">Rabbit</div>
+                <div class="brand-sub">${escapeHtml(clubInfo.school_name)}</div>
+              </div>
+            </div>
+            <button type="button" class="sidebar-close-btn" id="shell-sidebar-close" aria-label="Close">✕</button>
+          </div>
+
+          <div class="sidebar-scroll">
+            <div class="sidebar-section">
+              <div class="sidebar-section-label">${escapeHtml(t('nav_group_menu'))}</div>
+              <nav class="sidebar-nav">
+                ${navItems
+                  .map(
+                    (item) => `
+                  <button
+                    type="button"
+                    class="sidebar-link ${activeNav === item.id ? 'active' : ''}"
+                    data-shell-nav="${escapeHtml(item.id)}"
+                  >
+                    <span class="sidebar-icon" aria-hidden="true">${item.icon ? svgIcon(item.icon, 18) : ''}</span>
+                    <span class="sidebar-label">${escapeHtml(item.label)}</span>
+                    ${
+                      item.badge !== undefined && item.badge !== null && item.badge !== ''
+                        ? `<span class="sidebar-badge">${escapeHtml(item.badge)}</span>`
+                        : ''
+                    }
+                  </button>
+                `
+                  )
+                  .join('')}
+              </nav>
+            </div>
+
+            ${
+              featureItems.length
+                ? `
+              <div class="sidebar-section">
+                <div class="sidebar-section-label">${escapeHtml(t('nav_group_features'))}</div>
+                <div class="sidebar-nav">
+                  ${featureItems
+                    .map((act) =>
+                      act.href
+                        ? `
+                      <a class="sidebar-action${act.accent ? ' accent' : ''}" href="${escapeHtml(act.href)}" data-shell-link="1">
+                        <span class="sidebar-icon" aria-hidden="true">${svgIcon(act.icon || 'plus', 18)}</span>
+                        <span class="sidebar-label">${escapeHtml(act.label)}</span>
+                      </a>
+                    `
+                        : `
+                      <button
+                        type="button"
+                        class="sidebar-action${act.accent ? ' accent' : ''}"
+                        data-shell-action="${escapeHtml(act.id)}"
+                      >
+                        <span class="sidebar-icon" aria-hidden="true">${svgIcon(act.icon || 'plus', 18)}</span>
+                        <span class="sidebar-label">${escapeHtml(act.label)}</span>
+                      </button>
+                    `
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+                : ''
+            }
+
+            <div class="sidebar-section">
+              <div class="sidebar-section-label">${escapeHtml(t('nav_group_account'))}</div>
+              <div class="sidebar-nav">
+                <button type="button" class="sidebar-link" id="btn-edit-profile">
+                  <span class="sidebar-icon" aria-hidden="true">${svgIcon('user', 18)}</span>
+                  <span class="sidebar-label">${escapeHtml(t('modal_edit_profile'))}</span>
+                </button>
+                <button type="button" class="sidebar-link" id="btn-change-pw">
+                  <span class="sidebar-icon" aria-hidden="true">${svgIcon('lock', 18)}</span>
+                  <span class="sidebar-label">${escapeHtml(t('btn_password'))}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sidebar-footer">
+            ${(() => {
+              const q = getActiveReadingQuote();
+              return `
+                <div class="sidebar-quote-card" id="sidebar-quote-card">
+                  <div class="sidebar-quote-head">
+                    <span class="sidebar-promo-pill" style="display:inline-flex;align-items:center;gap:5px;">${svgIcon('sparkles', 13)} ${escapeHtml(t('sidebar_quote_badge'))}</span>
+                    <button
+                      type="button"
+                      class="sidebar-quote-next"
+                      id="btn-next-quote"
+                      title="${escapeHtml(t('sidebar_next_quote'))}"
+                      aria-label="${escapeHtml(t('sidebar_next_quote'))}"
+                    >↻</button>
+                  </div>
+                  <blockquote class="sidebar-quote-text" id="sidebar-quote-text">“${escapeHtml(q.text)}”</blockquote>
+                  <div class="sidebar-quote-author" id="sidebar-quote-author">— ${escapeHtml(q.author)} · <span>${escapeHtml(q.role)}</span></div>
+                </div>
+              `;
+            })()}
+            <button type="button" class="sidebar-logout" id="btn-logout">
+              ${svgIcon('logout', 16)}
+              <span>${escapeHtml(t('btn_sign_out'))}</span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="app-workspace">
+          <header class="shell-header">
+            <div class="shell-header-left">
+              <button
+                type="button"
+                class="shell-menu-btn"
+                id="shell-menu-btn"
+                aria-label="${escapeHtml(t('menu_toggle_label'))}"
+              >
+                ☰
+              </button>
+              <div class="shell-header-titles">
+                <div class="shell-greeting">${escapeHtml(greetingTitle)}</div>
+                <div class="shell-sub">${escapeHtml(greetingSub)}</div>
+              </div>
+            </div>
+            <div class="shell-header-right">
+              ${renderLangToggle()}
+              <button
+                type="button"
+                class="user-chip user-chip-btn"
+                id="btn-chip-profile"
+                title="${escapeHtml(t('modal_edit_profile'))}"
+              >
+                ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
+                <span class="user-chip-name">${escapeHtml(user.full_name)}</span>
+                <span class="badge ${user.role === 'librarian' ? 'badge-green' : 'badge-orange'} user-chip-role">
+                  ${escapeHtml(roleLabel)}
+                </span>
+              </button>
+            </div>
+          </header>
+
+          <nav class="mobile-quick-tabs" aria-label="Quick navigation">
+            ${navItems
+              .map(
+                (item) => `
+              <button
+                type="button"
+                class="mobile-quick-tab ${activeNav === item.id ? 'active' : ''}"
+                data-shell-nav="${escapeHtml(item.id)}"
+              >
+                <span>${item.icon ? svgIcon(item.icon, 15) : ''}</span>
+                <span>${escapeHtml(item.label)}</span>
+              </button>
+            `
+              )
+              .join('')}
+          </nav>
+
+          <main class="shell-main-wrap">
+            <div class="shell-content-grid${rightRailHtml ? '' : ' single'}">
+              <div class="shell-main-col">
+                ${mainHtml}
+              </div>
+              ${rightRailHtml ? `<aside class="shell-right-rail">${rightRailHtml}</aside>` : ''}
+            </div>
+          </main>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindAppShell(container, onLogout, user, { onNav, onAction } = {}) {
+    bindTopbarEvents(container, onLogout, user);
+
+    const sidebar = container.querySelector('#app-sidebar');
+    const backdrop = container.querySelector('#shell-backdrop');
+    const openBtn = container.querySelector('#shell-menu-btn');
+    const closeBtn = container.querySelector('#shell-sidebar-close');
+
+    const closeDrawer = () => {
+      sidebar?.classList.remove('open');
+      backdrop?.classList.remove('open');
+    };
+    const openDrawer = () => {
+      sidebar?.classList.add('open');
+      backdrop?.classList.add('open');
+    };
+
+    openBtn?.addEventListener('click', openDrawer);
+    closeBtn?.addEventListener('click', closeDrawer);
+    backdrop?.addEventListener('click', closeDrawer);
+
+    container.querySelectorAll('[data-shell-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        closeDrawer();
+        if (onNav) onNav(btn.dataset.shellNav);
+      });
+    });
+
+    container.querySelectorAll('[data-shell-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        closeDrawer();
+        if (onAction) onAction(btn.dataset.shellAction, btn);
+      });
+    });
+
+    container.querySelectorAll('[data-shell-link]').forEach((link) => {
+      link.addEventListener('click', () => {
+        closeDrawer();
+        if (link.href && link.href.includes('/export.')) {
+          flashLoader(window.RabbitI18n.t('loader_exporting'), 1800);
+        }
+      });
+    });
+
+    const nextQuoteBtn = container.querySelector('#btn-next-quote');
+    if (nextQuoteBtn) {
+      nextQuoteBtn.addEventListener('click', () => {
+        activeQuoteIdx = (activeQuoteIdx + 1) % READING_QUOTES.length;
+        const q = getActiveReadingQuote();
+        const textEl = container.querySelector('#sidebar-quote-text');
+        const authEl = container.querySelector('#sidebar-quote-author');
+        if (textEl) textEl.textContent = `“${q.text}”`;
+        if (authEl) {
+          authEl.innerHTML = `— ${escapeHtml(q.author)} · <span>${escapeHtml(q.role)}</span>`;
+        }
       });
     }
   }
@@ -1085,10 +1513,9 @@ window.RabbitUI = (() => {
   }
 
   function medalForRank(rank) {
-    if (rank === 1) return '🏆';
-    if (rank === 2) return '🥈';
-    if (rank === 3) return '🥉';
-    return `#${rank}`;
+    if (rank === 1) return `<span class="wall-rank-pill top-1">${svgIcon('trophy', 14)}</span>`;
+    if (rank === 2 || rank === 3) return `<span class="wall-rank-pill top-${rank}">#${rank}</span>`;
+    return `<span class="wall-rank-pill">#${rank}</span>`;
   }
 
   function renderLeaderboardRows(rows, metricKey, unitKey, currentUserId = null) {
@@ -1132,11 +1559,11 @@ window.RabbitUI = (() => {
     return `
       <div class="ranking-dual-grid">
         <div class="card card-pad">
-          <h3 class="rank-card-title">📚 ${escapeHtml(t('rank_board_books'))}</h3>
+          <h3 class="rank-card-title section-heading-row">${svgIcon('book', 18)} <span>${escapeHtml(t('rank_board_books'))}</span></h3>
           ${renderLeaderboardRows(topByBooks, 'books_finished', 'rank_unit_books', currentUserId)}
         </div>
         <div class="card card-pad">
-          <h3 class="rank-card-title">📖 ${escapeHtml(t('rank_board_pages'))}</h3>
+          <h3 class="rank-card-title section-heading-row">${svgIcon('bookOpen', 18)} <span>${escapeHtml(t('rank_board_pages'))}</span></h3>
           ${renderLeaderboardRows(topByPages, 'pages_read', 'rank_unit_pages', currentUserId)}
         </div>
       </div>
@@ -1175,8 +1602,8 @@ window.RabbitUI = (() => {
                   </div>
                   ${c.description ? `<p class="clan-desc">${escapeHtml(c.description)}</p>` : ''}
                   <div class="clan-metrics-row">
-                    <span class="badge badge-orange">📖 ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
-                    <span class="badge badge-green">📚 ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
+                    <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
+                    <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
                     <span class="badge badge-neutral">${escapeHtml(t('clan_avg_stat', { avg: c.avg_pages_per_member }))}</span>
                   </div>
                 </div>
@@ -1217,8 +1644,8 @@ window.RabbitUI = (() => {
                   </div>
                 </div>
                 <div class="sd-rank-badges">
-                  <span class="badge badge-orange">📖 ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
-                  <span class="badge badge-green">📚 ${escapeHtml(t('rank_unit_books', { count: c.books_finished }))}</span>
+                  <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
+                  <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.books_finished }))}</span>
                 </div>
               </div>
             `;
@@ -1234,6 +1661,7 @@ window.RabbitUI = (() => {
     formatDate,
     todayISO,
     rabbitLogoImg,
+    svgIcon,
     compressImageElement,
     compressImageFile,
     renderBookThumb,
@@ -1263,5 +1691,9 @@ window.RabbitUI = (() => {
     openChangePasswordModal,
     renderTopbar,
     bindTopbarEvents,
+    renderRightProfileCard,
+    renderRightProgressCard,
+    renderAppShell,
+    bindAppShell,
   };
 })();

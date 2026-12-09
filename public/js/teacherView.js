@@ -4,6 +4,7 @@ window.RabbitTeacherView = (() => {
     initials,
     formatDate,
     todayISO,
+    svgIcon,
     renderBookThumb,
     renderAvatarDot,
     renderPhotoCaptureMarkup,
@@ -17,8 +18,10 @@ window.RabbitTeacherView = (() => {
     renderElementaryLeaderboardList,
     showToast,
     openModal,
-    renderTopbar,
-    bindTopbarEvents,
+    renderRightProfileCard,
+    renderRightProgressCard,
+    renderAppShell,
+    bindAppShell,
   } = window.RabbitUI;
   const { t } = window.RabbitI18n;
 
@@ -26,6 +29,7 @@ window.RabbitTeacherView = (() => {
     let data = null;
     let activeTab = sessionStorage.getItem('rabbit_teacher_tab') || 'selasa'; // 'selasa' | 'cart' | 'students' | 'wall'
     let wallPeriod = 'month';
+    let studentSearchQuery = '';
 
     async function load() {
       data = await apiFetch(`/api/teacher/dashboard?period=${encodeURIComponent(wallPeriod)}`);
@@ -519,21 +523,76 @@ window.RabbitTeacherView = (() => {
     function draw() {
       const { grade_class, summary, students, cart, cart_books, sessions, appreciation } = data;
 
-      root.innerHTML = `
-        ${renderTopbar(user, clubInfo)}
-        <main class="container">
+      const navItems = [
+        { id: 'selasa', icon: 'bookOpen', label: t('t_tab_selasa') },
+        { id: 'cart', icon: 'cart', label: t('nav_cart_short'), badge: cart_books.length },
+        { id: 'students', icon: 'users', label: t('nav_students_short'), badge: students.length },
+        { id: 'wall', icon: 'tv', label: t('t_tab_wall') },
+      ];
+      const featureItems = [
+        { id: 'session', icon: 'megaphone', label: t('nav_teacher_session'), accent: true },
+        { id: 'add-student', icon: 'plus', label: t('nav_add_student') },
+      ];
+
+      const roleText = t('role_teacher_prefix', { cls: grade_class || '-' });
+      const topClassReaders = (appreciation?.top_readers || []).slice(0, 3);
+      const rightRailHtml = `
+        ${renderRightProfileCard(user, roleText, [
+          { value: summary.total_students, label: t('nav_students_short') },
+          { value: summary.cart_book_count, label: t('nav_cart_short') },
+        ])}
+        ${renderRightProgressCard({
+          title: t('rail_class_progress'),
+          subtitle: t('rail_checked_today', {
+            done: summary.logged_today_count,
+            total: summary.total_students,
+          }),
+          value: summary.logged_today_count,
+          max: summary.total_students || 1,
+          barLabel: t('t_sub_total_pages', { pages: summary.total_pages }),
+        })}
+        ${
+          topClassReaders.length
+            ? `
+          <div class="card rail-card">
+            <div class="rail-card-head">
+              <h4 class="section-heading-row">${svgIcon('trophy', 16)} <span>${escapeHtml(t('rail_top_readers'))}</span></h4>
+            </div>
+            <div class="rail-mini-list">
+              ${topClassReaders
+                .map(
+                  (r, idx) => `
+                <div class="rail-mini-row">
+                  <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 13) : `#${idx + 1}`}</span>
+                  ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
+                  <div class="rail-mini-info">
+                    <strong>${escapeHtml(r.full_name)}</strong>
+                    <small>${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</small>
+                  </div>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        `
+            : ''
+        }
+      `;
+
+      const mainHtml = `
           <section class="hero-banner">
             <div>
               <h1>${escapeHtml(t('t_banner_title', { cls: grade_class }))}</h1>
               <p>${escapeHtml(t('t_banner_sub', { count: summary.total_students, today: summary.logged_today_count }))}</p>
               ${
                 summary.my_class_rank
-                  ? `<span class="badge badge-orange" style="margin-top:8px;">🏆 ${escapeHtml(t('rank_sd_my_badge', { rank: summary.my_class_rank }))}</span>`
+                  ? `<span class="badge badge-orange" style="margin-top:8px;">${svgIcon('trophy', 13)} ${escapeHtml(t('rank_sd_my_badge', { rank: summary.my_class_rank }))}</span>`
                   : ''
               }
             </div>
             <div class="hero-cta">
-              <button type="button" class="btn btn-accent" id="btn-t-session">${escapeHtml(t('t_btn_storytelling_session'))}</button>
+              <button type="button" class="btn btn-accent" id="btn-t-session">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span></button>
               <button type="button" class="btn btn-secondary" id="btn-t-add-student">${escapeHtml(t('t_btn_add_student'))}</button>
             </div>
           </section>
@@ -560,21 +619,6 @@ window.RabbitTeacherView = (() => {
               <div class="kpi-sub">${escapeHtml(t('t_sub_total_pages', { pages: summary.total_pages }))}</div>
             </div>
           </section>
-
-          <nav class="nav-tabs">
-            <button type="button" class="nav-tab ${activeTab === 'selasa' ? 'active' : ''}" data-t-tab="selasa">
-              ${escapeHtml(t('t_tab_selasa'))}
-            </button>
-            <button type="button" class="nav-tab ${activeTab === 'cart' ? 'active' : ''}" data-t-tab="cart">
-              ${escapeHtml(t('t_tab_cart', { count: cart_books.length }))}
-            </button>
-            <button type="button" class="nav-tab ${activeTab === 'students' ? 'active' : ''}" data-t-tab="students">
-              ${escapeHtml(t('t_tab_students', { count: students.length }))}
-            </button>
-            <button type="button" class="nav-tab ${activeTab === 'wall' ? 'active' : ''}" data-t-tab="wall">
-              ${escapeHtml(t('t_tab_wall'))}
-            </button>
-          </nav>
 
           ${
             activeTab === 'selasa'
@@ -659,7 +703,7 @@ window.RabbitTeacherView = (() => {
                             sess.librarian_note || sess.librarian_reaction
                               ? `
                             <div class="librarian-reply">
-                              <div class="librarian-reply-label">${escapeHtml(sess.librarian_reaction || '📚')} ${escapeHtml(t('librarian_note_label'))}</div>
+                              <div class="librarian-reply-label">${escapeHtml(sess.librarian_reaction || '') || svgIcon('book', 14)} ${escapeHtml(t('librarian_note_label'))}</div>
                               <div>${escapeHtml(sess.librarian_note)}</div>
                             </div>
                           `
@@ -713,13 +757,49 @@ window.RabbitTeacherView = (() => {
             </section>
           `
                 : activeTab === 'students'
-                  ? `
+                  ? (() => {
+                      const q = studentSearchQuery.trim().toLowerCase();
+                      const visibleStudents = q
+                        ? students.filter(
+                            (s) =>
+                              String(s.full_name || '').toLowerCase().includes(q) ||
+                              String(s.username || '').toLowerCase().includes(q)
+                          )
+                        : students;
+
+                      return `
             <section>
               <div class="section-header">
                 <h2 class="section-title">${escapeHtml(t('t_tab_students', { count: students.length }))}</h2>
                 <button type="button" class="btn btn-primary btn-sm" id="btn-t-add-student-2">${escapeHtml(t('t_btn_add_student'))}</button>
               </div>
+
+              <form id="t-student-search-form" class="teacher-search-bar">
+                <input
+                  id="t-student-search"
+                  class="input"
+                  type="search"
+                  placeholder="${escapeHtml(t('ph_search_students'))}"
+                  value="${escapeHtml(studentSearchQuery)}"
+                />
+                <button type="submit" class="btn btn-primary btn-sm" id="t-student-search-btn">
+                  ${svgIcon('search', 15)} <span>${escapeHtml(t('btn_search'))}</span>
+                </button>
+                ${
+                  studentSearchQuery
+                    ? `<button type="button" class="btn btn-secondary btn-sm" id="t-student-search-reset">${escapeHtml(t('btn_reset_search'))}</button>`
+                    : ''
+                }
+              </form>
+
               <div class="card table-wrap">
+                ${
+                  visibleStudents.length === 0
+                    ? `<div class="empty-state">
+                         <p style="margin-bottom:12px;">${escapeHtml(t('t_empty_student_search', { query: studentSearchQuery }))}</p>
+                         <button type="button" class="btn btn-secondary btn-sm" id="t-student-empty-reset">${escapeHtml(t('btn_reset_search'))}</button>
+                       </div>`
+                    : `
                 <table class="roster-table">
                   <thead>
                     <tr>
@@ -732,7 +812,7 @@ window.RabbitTeacherView = (() => {
                     </tr>
                   </thead>
                   <tbody>
-                    ${students
+                    ${visibleStudents
                       .map(
                         (s) => `
                       <tr>
@@ -755,9 +835,12 @@ window.RabbitTeacherView = (() => {
                       .join('')}
                   </tbody>
                 </table>
+                `
+                }
               </div>
             </section>
-          `
+          `;
+                    })()
                   : `
             <section class="wall-board card">
               <div class="wall-head">
@@ -807,7 +890,7 @@ window.RabbitTeacherView = (() => {
                       .map(
                         (r, idx) => `
                       <div class="card card-pad" style="display:flex;align-items:center;gap:12px;">
-                        <span class="wall-rank">${idx === 0 ? '🏆' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}</span>
+                        <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 14) : `#${idx + 1}`}</span>
                         ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                         <div style="flex:1;">
                           <div style="font-weight:700;">${escapeHtml(r.full_name)}</div>
@@ -824,7 +907,7 @@ window.RabbitTeacherView = (() => {
               <div class="card card-pad" style="margin-top:22px;background:#fff;">
                 <div class="section-header">
                   <div>
-                    <h3 style="font-size:1.15rem;">🏫 ${escapeHtml(t('rank_sd_title'))}</h3>
+                    <h3 class="section-heading-row" style="font-size:1.15rem;">${svgIcon('school', 18)} <span>${escapeHtml(t('rank_sd_title'))}</span></h3>
                     <p style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(t('rank_sd_sub'))}</p>
                   </div>
                   ${renderPeriodFilterPills(wallPeriod, 'data-wall-period')}
@@ -837,21 +920,34 @@ window.RabbitTeacherView = (() => {
             </section>
           `
           }
-        </main>
       `;
 
-      bindTopbarEvents(root, onLogout);
+      root.innerHTML = renderAppShell({
+        user,
+        clubInfo,
+        greetingTitle: t('t_banner_title', { cls: grade_class }),
+        greetingSub: `${roleText} · ${clubInfo.school_name}`,
+        navItems,
+        activeNav: activeTab,
+        featureItems,
+        mainHtml,
+        rightRailHtml,
+      });
+
+      bindAppShell(root, onLogout, user, {
+        onNav: (tabId) => {
+          activeTab = tabId;
+          sessionStorage.setItem('rabbit_teacher_tab', activeTab);
+          draw();
+        },
+        onAction: (actionId) => {
+          if (actionId === 'session') openSessionModal();
+          if (actionId === 'add-student') openAddStudentModal();
+        },
+      });
 
       root.querySelector('#btn-t-session').addEventListener('click', openSessionModal);
       root.querySelector('#btn-t-add-student').addEventListener('click', openAddStudentModal);
-
-      root.querySelectorAll('[data-t-tab]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          activeTab = btn.dataset.tTab;
-          sessionStorage.setItem('rabbit_teacher_tab', activeTab);
-          draw();
-        });
-      });
 
       if (activeTab === 'selasa') {
         root.querySelector('#btn-t-session-inline').addEventListener('click', openSessionModal);
@@ -870,6 +966,38 @@ window.RabbitTeacherView = (() => {
 
       if (activeTab === 'students') {
         root.querySelector('#btn-t-add-student-2').addEventListener('click', openAddStudentModal);
+
+        const searchForm = root.querySelector('#t-student-search-form');
+        const searchInput = root.querySelector('#t-student-search');
+        if (searchForm && searchInput) {
+          searchForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            studentSearchQuery = searchInput.value;
+            draw();
+            const nextInput = root.querySelector('#t-student-search');
+            if (nextInput) nextInput.focus();
+          });
+          searchInput.addEventListener('input', (e) => {
+            studentSearchQuery = e.target.value;
+            const pos = e.target.selectionStart;
+            draw();
+            const nextInput = root.querySelector('#t-student-search');
+            if (nextInput) {
+              nextInput.focus();
+              if (pos !== null) nextInput.setSelectionRange(pos, pos);
+            }
+          });
+        }
+
+        const resetSearch = () => {
+          studentSearchQuery = '';
+          draw();
+          const nextInput = root.querySelector('#t-student-search');
+          if (nextInput) nextInput.focus();
+        };
+        root.querySelector('#t-student-search-reset')?.addEventListener('click', resetSearch);
+        root.querySelector('#t-student-empty-reset')?.addEventListener('click', resetSearch);
+
         root.querySelectorAll('[data-t-view-student]').forEach((btn) => {
           btn.addEventListener('click', () => openStudentHistoryModal(Number(btn.dataset.tViewStudent)));
         });
