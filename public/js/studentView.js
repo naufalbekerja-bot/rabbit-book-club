@@ -5,6 +5,10 @@ window.RabbitStudentView = (() => {
     formatDate,
     todayISO,
     renderBookThumb,
+    renderAvatarDot,
+    renderClanEmblem,
+    renderPhotoCaptureMarkup,
+    bindPhotoCaptureControls,
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
@@ -126,6 +130,86 @@ window.RabbitStudentView = (() => {
                 },
               });
               showToast(t('clan_toast_created'));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
+    function openEditClanProfileModal(clan) {
+      let selectedColor = clan.badge_color || SPINE_COLORS[0];
+      let photoCtrl = null;
+      openModal({
+        title: t('clan_modal_edit_title', { name: clan.name }),
+        onClose: () => {
+          if (photoCtrl) photoCtrl.stopStream();
+        },
+        bodyHtml: `
+          <form id="edit-clan-form" class="form-grid">
+            <div id="ec-err" class="form-error" style="display:none"></div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'ec',
+              label: t('clan_lbl_photo'),
+              hint: t('clan_hint_photo'),
+              initialImage: clan.avatar_image || '',
+              captureMode: 'environment',
+            })}
+            <div class="field">
+              <label for="ec-name">${escapeHtml(t('clan_lbl_name'))}</label>
+              <input id="ec-name" class="input" type="text" required minlength="3" maxlength="40" value="${escapeHtml(clan.name)}" />
+            </div>
+            <div class="field">
+              <label for="ec-desc">${escapeHtml(t('clan_lbl_desc'))}</label>
+              <textarea id="ec-desc" class="textarea" maxlength="200">${escapeHtml(clan.description || '')}</textarea>
+            </div>
+            <div class="field">
+              <label>${escapeHtml(t('clan_lbl_badge_color'))}</label>
+              <div class="color-swatches">
+                ${SPINE_COLORS.map(
+                  (c) => `<button type="button" class="swatch-btn ${c === selectedColor ? 'selected' : ''}" data-ec-color="${c}" style="background:${c}"></button>`
+                ).join('')}
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          photoCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'ec',
+            initialImage: clan.avatar_image || '',
+            facingMode: 'environment',
+          });
+
+          body.querySelectorAll('[data-ec-color]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              selectedColor = btn.dataset.ecColor;
+              body.querySelectorAll('[data-ec-color]').forEach((b) => b.classList.remove('selected'));
+              btn.classList.add('selected');
+            });
+          });
+
+          const errBox = body.querySelector('#ec-err');
+          body.querySelector('#edit-clan-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch(`/api/club/clans/${clan.id}/profile`, {
+                method: 'PATCH',
+                body: {
+                  name: body.querySelector('#ec-name').value,
+                  description: body.querySelector('#ec-desc').value,
+                  badge_color: selectedColor,
+                  avatar_image: photoCtrl.getPhoto(),
+                },
+              });
+              showToast(t('clan_toast_profile_saved'));
               close();
               await load();
             } catch (err) {
@@ -992,7 +1076,7 @@ window.RabbitStudentView = (() => {
                             <div style="flex:1;min-width:0;">
                               <div class="journal-head">
                                 <div class="student-cell">
-                                  <span class="avatar-dot" style="background:${escapeHtml(p.student_color)}">${escapeHtml(initials(p.student_name))}</span>
+                                  ${renderAvatarDot(p.student_name, p.student_color, p.student_avatar_image)}
                                   <div>
                                     <div>
                                       <strong>${escapeHtml(p.student_name)}</strong>
@@ -1111,9 +1195,7 @@ window.RabbitStudentView = (() => {
                       return `
                         <section class="card clan-hero" style="border-left:6px solid ${escapeHtml(myClan.badge_color || '#1F4D3A')};">
                           <div class="clan-hero-main">
-                            <div class="clan-emblem lg" style="background:${escapeHtml(myClan.badge_color || '#1F4D3A')}">
-                              <span>${escapeHtml(initials(myClan.name))}</span>
-                            </div>
+                            ${renderClanEmblem(myClan.name, myClan.badge_color, myClan.avatar_image, true)}
                             <div style="flex:1;min-width:0;">
                               <h2 class="section-title">${escapeHtml(myClan.name)}</h2>
                               <p style="font-size:0.9rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(myClan.description || '')}</p>
@@ -1125,6 +1207,11 @@ window.RabbitStudentView = (() => {
                             </div>
                           </div>
                           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            ${
+                              isLeader
+                                ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-edit-clan-profile">${escapeHtml(t('clan_btn_edit_profile'))}</button>`
+                                : ''
+                            }
                             <button type="button" class="btn btn-danger btn-sm" id="btn-leave-clan">${escapeHtml(t('clan_btn_leave'))}</button>
                           </div>
                         </section>
@@ -1139,7 +1226,7 @@ window.RabbitStudentView = (() => {
                                 .map(
                                   (r) => `
                                 <div class="rank-row">
-                                  <span class="avatar-dot" style="background:${escapeHtml(r.avatar_color)}">${escapeHtml(initials(r.full_name))}</span>
+                                  ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                                   <div style="flex:1;min-width:0;">
                                     <strong>${escapeHtml(r.full_name)}</strong>
                                     <span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t('role_class_prefix', { cls: r.grade_class }))}</span>
@@ -1451,6 +1538,11 @@ window.RabbitStudentView = (() => {
             }
           });
         });
+
+        const editClanBtn = root.querySelector('#btn-edit-clan-profile');
+        if (editClanBtn && state.clansData?.my_clan) {
+          editClanBtn.addEventListener('click', () => openEditClanProfileModal(state.clansData.my_clan));
+        }
 
         const leaveBtn = root.querySelector('#btn-leave-clan');
         if (leaveBtn) {

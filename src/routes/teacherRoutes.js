@@ -98,7 +98,7 @@ function createTeacherRoutes(db, authMiddleware) {
     const today = todayISO();
 
     const students = await db.all(
-      `SELECT id, username, full_name, grade_class, avatar_color, created_at
+      `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, created_at
        FROM users
        WHERE role = 'student' AND LOWER(grade_class) = LOWER(?)
        ORDER BY LOWER(full_name) ASC`,
@@ -185,6 +185,7 @@ function createTeacherRoutes(db, authMiddleware) {
         id: s.id,
         full_name: s.full_name,
         avatar_color: s.avatar_color,
+        avatar_image: s.avatar_image || '',
         total_logs: s.stats.total_logs,
         books_finished: s.stats.books_finished,
         total_pages_logged: s.stats.total_pages_logged,

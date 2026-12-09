@@ -77,6 +77,153 @@ window.RabbitUI = (() => {
     return `<img src="${escapeHtml(coverImage)}" alt="${escapeHtml(title || 'Book cover')}" class="book-cover-thumb${small ? ' sm' : ''}" />`;
   }
 
+  function renderAvatarDot(name, color, avatarImage = '', extraClass = '') {
+    const bg = escapeHtml(color || '#1F4D3A');
+    const cls = extraClass ? ` ${extraClass}` : '';
+    if (avatarImage) {
+      return `<span class="avatar-dot avatar-photo${cls}" style="background:${bg}"><img src="${escapeHtml(avatarImage)}" alt="${escapeHtml(name || 'User')}" /></span>`;
+    }
+    return `<span class="avatar-dot${cls}" style="background:${bg}">${escapeHtml(initials(name))}</span>`;
+  }
+
+  function renderClanEmblem(name, badgeColor, avatarImage = '', large = false) {
+    const bg = escapeHtml(badgeColor || '#1F4D3A');
+    const lgCls = large ? ' lg' : '';
+    if (avatarImage) {
+      return `<div class="clan-emblem${lgCls} has-photo" style="background:${bg}"><img src="${escapeHtml(avatarImage)}" alt="${escapeHtml(name || 'Klan')}" /></div>`;
+    }
+    return `<div class="clan-emblem${lgCls}" style="background:${bg}"><span>${escapeHtml(initials(name))}</span></div>`;
+  }
+
+  function renderPhotoCaptureMarkup({
+    prefix,
+    label,
+    hint,
+    initialImage = '',
+    captureMode = 'environment',
+    round = false,
+  }) {
+    const { t } = window.RabbitI18n;
+    const supportsLiveCam = Boolean(
+      navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
+    );
+    return `
+      <div class="field">
+        <label>${escapeHtml(label)}</label>
+        <div class="cover-capture-box">
+          <div class="cover-capture-actions">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              ${escapeHtml(t('btn_take_photo'))}
+              <input id="${prefix}-cam-input" type="file" accept="image/*" capture="${escapeHtml(captureMode)}" hidden />
+            </label>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              ${escapeHtml(t('btn_upload_photo'))}
+              <input id="${prefix}-file-input" type="file" accept="image/*" hidden />
+            </label>
+            ${
+              supportsLiveCam
+                ? `<button type="button" class="btn btn-secondary btn-sm" id="${prefix}-live-cam-btn">${escapeHtml(t('btn_live_camera'))}</button>`
+                : ''
+            }
+          </div>
+
+          <div id="${prefix}-camera-stage" class="camera-stage" style="display:none;">
+            <video id="${prefix}-camera-video" class="camera-video" autoplay playsinline muted></video>
+            <div style="display:flex;gap:8px;justify-content:flex-end;">
+              <button type="button" class="btn btn-secondary btn-sm" id="${prefix}-close-cam-btn">${escapeHtml(t('btn_close_camera'))}</button>
+              <button type="button" class="btn btn-accent btn-sm" id="${prefix}-snap-btn">${escapeHtml(t('btn_snap_photo'))}</button>
+            </div>
+          </div>
+
+          <div id="${prefix}-preview-wrap" class="cover-preview-wrap" style="${initialImage ? '' : 'display:none;'}">
+            <img id="${prefix}-preview-img" class="cover-preview-img${round ? ' round' : ''}" src="${escapeHtml(initialImage)}" alt="Preview" />
+            <button type="button" class="btn btn-danger btn-sm" id="${prefix}-remove-btn">${escapeHtml(t('btn_remove_photo'))}</button>
+          </div>
+
+          ${hint ? `<span class="field-hint">${escapeHtml(hint)}</span>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function bindPhotoCaptureControls(body, { prefix, initialImage = '', facingMode = 'environment' }) {
+    const { t } = window.RabbitI18n;
+    let photoValue = initialImage || '';
+    let activeStream = null;
+
+    const previewWrap = body.querySelector(`#${prefix}-preview-wrap`);
+    const previewImg = body.querySelector(`#${prefix}-preview-img`);
+    const camStage = body.querySelector(`#${prefix}-camera-stage`);
+    const videoEl = body.querySelector(`#${prefix}-camera-video`);
+
+    function stopStream() {
+      if (activeStream) {
+        activeStream.getTracks().forEach((tr) => tr.stop());
+        activeStream = null;
+      }
+      if (camStage) camStage.style.display = 'none';
+    }
+
+    function setPhoto(dataUrl) {
+      photoValue = dataUrl || '';
+      if (photoValue) {
+        previewImg.src = photoValue;
+        previewWrap.style.display = 'flex';
+      } else {
+        previewImg.removeAttribute('src');
+        previewWrap.style.display = 'none';
+      }
+    }
+
+    async function handleFileInput(inputEl) {
+      const file = inputEl && inputEl.files && inputEl.files[0];
+      if (!file) return;
+      try {
+        const compressed = await compressImageFile(file);
+        setPhoto(compressed);
+        stopStream();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        inputEl.value = '';
+      }
+    }
+
+    body.querySelector(`#${prefix}-cam-input`)?.addEventListener('change', (e) => handleFileInput(e.target));
+    body.querySelector(`#${prefix}-file-input`)?.addEventListener('change', (e) => handleFileInput(e.target));
+    body.querySelector(`#${prefix}-remove-btn`)?.addEventListener('click', () => setPhoto(''));
+
+    const liveBtn = body.querySelector(`#${prefix}-live-cam-btn`);
+    if (liveBtn) {
+      liveBtn.addEventListener('click', async () => {
+        try {
+          stopStream();
+          activeStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: facingMode } },
+            audio: false,
+          });
+          videoEl.srcObject = activeStream;
+          camStage.style.display = 'grid';
+        } catch {
+          showToast(t('err_camera_unavailable'), true);
+        }
+      });
+    }
+
+    body.querySelector(`#${prefix}-close-cam-btn`)?.addEventListener('click', stopStream);
+    body.querySelector(`#${prefix}-snap-btn`)?.addEventListener('click', () => {
+      if (!videoEl || !videoEl.videoWidth) return;
+      const compressed = compressImageElement(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+      setPhoto(compressed);
+      stopStream();
+    });
+
+    return {
+      getPhoto: () => photoValue,
+      stopStream,
+    };
+  }
+
   function renderSourceBadge(bookSource) {
     if (bookSource !== 'school_library') return '';
     return `<span class="badge badge-library">${escapeHtml(window.RabbitI18n.t('badge_school_library'))}</span>`;
@@ -471,7 +618,116 @@ window.RabbitUI = (() => {
     });
   }
 
+  const AVATAR_SWATCHES = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
+  let lastTopbarUser = null;
+
+  function openEditProfileModal(user) {
+    if (!user) return;
+    const { t } = window.RabbitI18n;
+    let selectedColor = user.avatar_color || AVATAR_SWATCHES[0];
+    let photoCtrl = null;
+
+    openModal({
+      title: t('modal_edit_profile'),
+      onClose: () => {
+        if (photoCtrl) photoCtrl.stopStream();
+      },
+      bodyHtml: `
+        <form id="edit-profile-form" class="form-grid">
+          <div id="prof-err" class="form-error" style="display:none"></div>
+          ${renderPhotoCaptureMarkup({
+            prefix: 'prof',
+            label: t('lbl_profile_photo'),
+            hint: t('hint_profile_photo'),
+            initialImage: user.avatar_image || '',
+            captureMode: 'user',
+            round: true,
+          })}
+          <div class="field">
+            <label for="prof-name">${escapeHtml(t('lbl_full_name'))}</label>
+            <input id="prof-name" class="input" type="text" required minlength="2" maxlength="80" value="${escapeHtml(user.full_name || '')}" />
+          </div>
+          ${
+            user.role === 'student'
+              ? `
+            <div class="form-row-2">
+              <div class="field">
+                <label for="prof-class">${escapeHtml(t('lbl_grade_class'))}</label>
+                <input id="prof-class" class="input" type="text" required maxlength="24" value="${escapeHtml(user.grade_class || '')}" />
+              </div>
+              <div class="field">
+                <label for="prof-email">${escapeHtml(t('lbl_email_opt'))}</label>
+                <input id="prof-email" class="input" type="email" value="${escapeHtml(user.email || '')}" placeholder="${escapeHtml(t('ph_email_opt'))}" />
+              </div>
+            </div>
+          `
+              : `
+            <div class="field">
+              <label for="prof-email">${escapeHtml(t('lbl_email_opt'))}</label>
+              <input id="prof-email" class="input" type="email" value="${escapeHtml(user.email || '')}" placeholder="${escapeHtml(t('ph_email_opt'))}" />
+            </div>
+          `
+          }
+          <div class="field">
+            <label>${escapeHtml(t('lbl_avatar_color'))}</label>
+            <div class="color-swatches">
+              ${AVATAR_SWATCHES.map(
+                (c) => `<button type="button" class="swatch-btn ${c === selectedColor ? 'selected' : ''}" data-prof-color="${c}" style="background:${c}"></button>`
+              ).join('')}
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
+            <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_profile'))}</button>
+          </div>
+        </form>
+      `,
+      onMount: (body, close) => {
+        photoCtrl = bindPhotoCaptureControls(body, {
+          prefix: 'prof',
+          initialImage: user.avatar_image || '',
+          facingMode: 'user',
+        });
+
+        body.querySelectorAll('[data-prof-color]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            selectedColor = btn.dataset.profColor;
+            body.querySelectorAll('[data-prof-color]').forEach((b) => b.classList.remove('selected'));
+            btn.classList.add('selected');
+          });
+        });
+
+        const errBox = body.querySelector('#prof-err');
+        body.querySelector('#edit-profile-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          errBox.style.display = 'none';
+          try {
+            const payload = {
+              full_name: body.querySelector('#prof-name').value,
+              email: body.querySelector('#prof-email').value,
+              avatar_color: selectedColor,
+              avatar_image: photoCtrl.getPhoto(),
+            };
+            const clsEl = body.querySelector('#prof-class');
+            if (clsEl) payload.grade_class = clsEl.value;
+
+            const res = await apiFetch('/api/auth/profile', {
+              method: 'PATCH',
+              body: payload,
+            });
+            showToast(t('toast_profile_saved'));
+            close();
+            window.dispatchEvent(new CustomEvent('rabbit-user-updated', { detail: res.user }));
+          } catch (err) {
+            errBox.textContent = err.message;
+            errBox.style.display = 'block';
+          }
+        });
+      },
+    });
+  }
+
   function renderTopbar(user, clubInfo) {
+    lastTopbarUser = user;
     const { t, renderLangToggle } = window.RabbitI18n;
     const roleLabel =
       user.role === 'librarian'
@@ -492,15 +748,14 @@ window.RabbitUI = (() => {
           </div>
           <div class="topbar-actions">
             ${renderLangToggle()}
-            <div class="user-chip">
-              <span class="avatar-dot" style="background:${escapeHtml(user.avatar_color || '#1F4D3A')}">
-                ${escapeHtml(initials(user.full_name))}
-              </span>
+            <button type="button" class="user-chip user-chip-btn" id="btn-chip-profile" title="${escapeHtml(t('modal_edit_profile'))}">
+              ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
               <span>${escapeHtml(user.full_name)}</span>
               <span class="badge ${user.role === 'librarian' ? 'badge-green' : 'badge-orange'}">
                 ${escapeHtml(roleLabel)}
               </span>
-            </div>
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-profile">${escapeHtml(t('btn_profile'))}</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btn-change-pw">${escapeHtml(t('btn_password'))}</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-logout">${escapeHtml(t('btn_sign_out'))}</button>
           </div>
@@ -509,10 +764,15 @@ window.RabbitUI = (() => {
     `;
   }
 
-  function bindTopbarEvents(container, onLogout) {
+  function bindTopbarEvents(container, onLogout, explicitUser = null) {
     window.RabbitI18n.bindLangToggle(container);
+    const activeUser = explicitUser || lastTopbarUser;
+    const profBtn = container.querySelector('#btn-edit-profile');
+    const chipBtn = container.querySelector('#btn-chip-profile');
     const pwBtn = container.querySelector('#btn-change-pw');
     const outBtn = container.querySelector('#btn-logout');
+    if (profBtn && activeUser) profBtn.addEventListener('click', () => openEditProfileModal(activeUser));
+    if (chipBtn && activeUser) chipBtn.addEventListener('click', () => openEditProfileModal(activeUser));
     if (pwBtn) pwBtn.addEventListener('click', openChangePasswordModal);
     if (outBtn) {
       outBtn.addEventListener('click', async () => {
@@ -564,9 +824,7 @@ window.RabbitUI = (() => {
             return `
               <div class="rank-row ${isMe ? 'me' : ''}">
                 <span class="wall-rank">${medalForRank(r.rank)}</span>
-                <span class="avatar-dot" style="background:${escapeHtml(r.avatar_color || '#1F4D3A')}">
-                  ${escapeHtml(initials(r.full_name))}
-                </span>
+                ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                 <div style="flex:1;min-width:0;">
                   <div class="rank-name-row">
                     <strong>${escapeHtml(r.full_name)}</strong>
@@ -618,9 +876,7 @@ window.RabbitUI = (() => {
             const actionHtml = renderActions ? renderActions(c, isMine) : '';
             return `
               <article class="card clan-card ${isMine ? 'mine' : ''}">
-                <div class="clan-emblem" style="background:${escapeHtml(c.badge_color || '#1F4D3A')}">
-                  <span>${escapeHtml(initials(c.name))}</span>
-                </div>
+                ${renderClanEmblem(c.name, c.badge_color, c.avatar_image)}
                 <div style="flex:1;min-width:0;">
                   <div class="clan-card-head">
                     <div>
@@ -701,9 +957,14 @@ window.RabbitUI = (() => {
     compressImageElement,
     compressImageFile,
     renderBookThumb,
+    renderAvatarDot,
+    renderClanEmblem,
+    renderPhotoCaptureMarkup,
+    bindPhotoCaptureControls,
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
+    openEditProfileModal,
     renderPeriodFilterPills,
     renderDualStudentLeaderboards,
     renderClanLeaderboardCards,

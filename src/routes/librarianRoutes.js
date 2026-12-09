@@ -43,7 +43,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     const period = req.query.period || 'month';
 
     const students = await db.all(
-      `SELECT id, username, email, full_name, grade_class, avatar_color, created_at
+      `SELECT id, username, email, full_name, grade_class, avatar_color, avatar_image, created_at
        FROM users
        WHERE role = 'student'
        ORDER BY LOWER(full_name) ASC`
@@ -91,7 +91,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     const studentLogs = await db.all(
       `SELECT l.*,
               'student_log' AS feed_type,
-              u.full_name AS student_name, u.username AS student_username, u.grade_class AS student_class, u.avatar_color AS student_color,
+              u.full_name AS student_name, u.username AS student_username, u.grade_class AS student_class, u.avatar_color AS student_color, u.avatar_image AS student_avatar_image,
               b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_color AS book_cover_color, b.cover_image AS book_cover_image, b.book_source AS book_source,
               p.full_name AS peer_comment_author, p.grade_class AS peer_comment_class
        FROM reading_logs l
@@ -133,7 +133,7 @@ function createLibrarianRoutes(db, authMiddleware) {
       getAllClassesStudentRankings(db, period),
       db.all(
         `SELECT cm.clan_id, cm.role AS clan_role, cm.joined_at,
-                u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color
+                u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color, u.avatar_image
          FROM clan_members cm
          JOIN users u ON u.id = cm.user_id
          ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`

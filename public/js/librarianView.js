@@ -5,6 +5,8 @@ window.RabbitLibrarianView = (() => {
     formatDate,
     compressImageFile,
     renderBookThumb,
+    renderAvatarDot,
+    renderClanEmblem,
     renderSourceBadge,
     renderPeerCommentBox,
     apiFetch,
@@ -965,7 +967,7 @@ window.RabbitLibrarianView = (() => {
                           <tr>
                             <td>
                               <div class="student-cell">
-                                <span class="avatar-dot" style="background:${escapeHtml(s.avatar_color)}">${escapeHtml(initials(s.full_name))}</span>
+                                ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                                 <div>
                                   <div style="font-weight:700;">${escapeHtml(s.full_name)}</div>
                                   <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
@@ -1033,7 +1035,7 @@ window.RabbitLibrarianView = (() => {
                       <div style="flex:1;min-width:0;">
                         <div class="journal-head">
                           <div class="student-cell">
-                            <span class="avatar-dot" style="background:${escapeHtml(l.student_color)}">${escapeHtml(initials(l.student_name))}</span>
+                            ${renderAvatarDot(l.student_name, l.student_color, l.student_avatar_image)}
                             <div>
                               <div>
                                 <strong>${escapeHtml(l.student_name)}</strong>
@@ -1162,9 +1164,7 @@ window.RabbitLibrarianView = (() => {
                                       return `
                                         <div class="rank-row">
                                           <span class="wall-rank">${medal}</span>
-                                          <span class="avatar-dot" style="background:${escapeHtml(st.avatar_color || '#1F4D3A')}">
-                                            ${escapeHtml(initials(st.full_name))}
-                                          </span>
+                                          ${renderAvatarDot(st.full_name, st.avatar_color, st.avatar_image)}
                                           <div style="flex:1;min-width:0;">
                                             <div class="rank-name-row">
                                               <strong>${escapeHtml(st.full_name)}</strong>
@@ -1229,9 +1229,7 @@ window.RabbitLibrarianView = (() => {
                                   .map(
                                     (c) => `
                                   <article class="card clan-card">
-                                    <div class="clan-emblem" style="background:${escapeHtml(c.badge_color || '#1F4D3A')}">
-                                      <span>${escapeHtml(initials(c.name))}</span>
-                                    </div>
+                                    ${renderClanEmblem(c.name, c.badge_color, c.avatar_image)}
                                     <div style="flex:1;min-width:0;">
                                       <div class="clan-card-head">
                                         <div>

@@ -33,6 +33,12 @@
     renderForUser(currentUser);
   });
 
+  window.addEventListener('rabbit-user-updated', (e) => {
+    if (e.detail) {
+      renderForUser(e.detail);
+    }
+  });
+
   async function boot() {
     try {
       const [info, me] = await Promise.all([

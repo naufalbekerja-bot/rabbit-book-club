@@ -1,4 +1,5 @@
 const express = require('express');
+const { validateImageDataUrl } = require('../db');
 const {
   CLAN_BADGE_COLORS,
   getTeacherClassSet,
@@ -43,6 +44,7 @@ function createClubRoutes(db, authMiddleware) {
                   u.username AS student_username,
                   u.grade_class AS student_class,
                   u.avatar_color AS student_color,
+                  u.avatar_image AS student_avatar_image,
                   b.title AS book_title,
                   b.author AS book_author,
                   b.genre AS book_genre,
@@ -74,6 +76,7 @@ function createClubRoutes(db, authMiddleware) {
                   u.username AS student_username,
                   u.grade_class AS student_class,
                   u.avatar_color AS student_color,
+                  u.avatar_image AS student_avatar_image,
                   b.title AS book_title,
                   b.author AS book_author,
                   b.genre AS book_genre,
@@ -112,6 +115,7 @@ function createClubRoutes(db, authMiddleware) {
                 u.username AS student_username,
                 u.grade_class AS student_class,
                 u.avatar_color AS student_color,
+                u.avatar_image AS student_avatar_image,
                 b.title AS book_title,
                 b.author AS book_author,
                 b.genre AS book_genre,
@@ -298,7 +302,7 @@ function createClubRoutes(db, authMiddleware) {
     if (myClan) {
       myClanRankings = await getClanMemberLeaderboards(db, myClan.id, period);
       const rawMembers = await db.all(
-        `SELECT u.id, u.username, u.full_name, u.grade_class, u.avatar_color, cm.role AS clan_role, cm.joined_at
+        `SELECT u.id, u.username, u.full_name, u.grade_class, u.avatar_color, u.avatar_image, cm.role AS clan_role, cm.joined_at
          FROM clan_members cm
          JOIN users u ON u.id = cm.user_id
          WHERE cm.clan_id = ?
@@ -317,7 +321,7 @@ function createClubRoutes(db, authMiddleware) {
 
       if (Number(myClan.leader_id) === Number(req.user.id)) {
         joinRequests = await db.all(
-          `SELECT r.*, u.full_name, u.username, u.grade_class, u.avatar_color
+          `SELECT r.*, u.full_name, u.username, u.grade_class, u.avatar_color, u.avatar_image
            FROM clan_join_requests r
            JOIN users u ON u.id = r.user_id
            WHERE r.clan_id = ? AND r.status = 'pending'
@@ -541,6 +545,66 @@ function createClubRoutes(db, authMiddleware) {
     }
     const outcome = await removeMemberFromClan(db, myClan.id, req.user.id);
     return res.json({ ok: true, ...outcome });
+  });
+
+  // Leader updates Klan profile photo / emblem / name / description
+  router.patch('/clans/:clanId/profile', async (req, res) => {
+    if (!(await ensureSecondaryStudent(req, res))) return;
+    const clanId = Number.parseInt(req.params.clanId, 10);
+    const clan = await db.get('SELECT * FROM clans WHERE id = ?', clanId);
+    if (!clan) {
+      return res.status(404).json({ error: 'Klan not found.' });
+    }
+    if (Number(clan.leader_id) !== Number(req.user.id)) {
+      return res.status(403).json({ error: 'Only the Klan leader can update Klan profile.' });
+    }
+
+    const body = req.body || {};
+    const nextName = body.name !== undefined ? String(body.name).trim() : clan.name;
+    if (nextName.length < 3 || nextName.length > 40) {
+      return res.status(400).json({ error: 'Klan name must be 3–40 characters.' });
+    }
+    const nextDesc =
+      body.description !== undefined ? String(body.description).trim() : clan.description;
+    if (nextDesc.length > 200) {
+      return res.status(400).json({ error: 'Description must be under 200 characters.' });
+    }
+
+    if (nextName.toLowerCase() !== clan.name.toLowerCase()) {
+      const dup = await db.get(
+        'SELECT id FROM clans WHERE LOWER(name) = ? AND id != ?',
+        nextName.toLowerCase(),
+        clanId
+      );
+      if (dup) {
+        return res.status(409).json({ error: 'That Klan name is already taken.' });
+      }
+    }
+
+    const nextColor =
+      body.badge_color && CLAN_BADGE_COLORS.includes(body.badge_color)
+        ? body.badge_color
+        : clan.badge_color;
+
+    const photoCheck = validateImageDataUrl(body.avatar_image);
+    if (photoCheck.error) {
+      return res.status(400).json({ error: photoCheck.error });
+    }
+    const nextAvatar = photoCheck.provided ? photoCheck.value : clan.avatar_image || '';
+
+    await db.run(
+      `UPDATE clans
+       SET name = ?, description = ?, badge_color = ?, avatar_image = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      nextName,
+      nextDesc,
+      nextColor,
+      nextAvatar,
+      clanId
+    );
+
+    const updated = await getStudentClanMembership(db, req.user.id);
+    return res.json({ clan: updated });
   });
 
   return router;

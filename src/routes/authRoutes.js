@@ -6,7 +6,7 @@ const {
   setSessionCookie,
   clearSessionCookie,
 } = require('../auth');
-const { AVATAR_COLORS, getSetting } = require('../db');
+const { AVATAR_COLORS, getSetting, validateImageDataUrl } = require('../db');
 
 function createAuthRoutes(db, sessionSecret, authMiddleware) {
   const router = express.Router();
@@ -103,7 +103,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     );
 
     const newUser = await db.get(
-      `SELECT id, username, email, full_name, role, grade_class, avatar_color, created_at
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, created_at
        FROM users WHERE id = ?`,
       result.lastInsertRowid
     );
@@ -139,6 +139,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       role: userRow.role,
       grade_class: userRow.grade_class,
       avatar_color: userRow.avatar_color,
+      avatar_image: userRow.avatar_image || '',
       created_at: userRow.created_at,
     };
 
@@ -170,13 +171,71 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
   });
 
   router.patch('/profile', authMiddleware.requireAuth, async (req, res) => {
-    const cleanName = String((req.body && req.body.full_name) || '').trim();
-    if (cleanName.length < 2 || cleanName.length > 80) {
+    const body = req.body || {};
+    const current = await db.get('SELECT * FROM users WHERE id = ?', req.user.id);
+    if (!current) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const nextName =
+      body.full_name !== undefined ? String(body.full_name).trim() : current.full_name;
+    if (nextName.length < 2 || nextName.length > 80) {
       return res.status(400).json({ error: 'Full name must be 2–80 characters.' });
     }
-    await db.run('UPDATE users SET full_name = ? WHERE id = ?', cleanName, req.user.id);
+
+    let nextEmail = current.email;
+    if (body.email !== undefined) {
+      const cleanEmail = String(body.email || '').trim().toLowerCase();
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+      }
+      if (cleanEmail) {
+        const dupEmail = await db.get(
+          'SELECT id FROM users WHERE LOWER(email) = ? AND id != ?',
+          cleanEmail,
+          req.user.id
+        );
+        if (dupEmail) {
+          return res.status(409).json({ error: 'Another account already uses that email.' });
+        }
+      }
+      nextEmail = cleanEmail || null;
+    }
+
+    let nextClass = current.grade_class;
+    if (body.grade_class !== undefined && current.role === 'student') {
+      const cleanClass = String(body.grade_class || '').trim();
+      if (!cleanClass || cleanClass.length > 24) {
+        return res.status(400).json({ error: 'Class must be 1–24 characters.' });
+      }
+      nextClass = cleanClass;
+    }
+
+    const nextColor =
+      body.avatar_color && AVATAR_COLORS.includes(body.avatar_color)
+        ? body.avatar_color
+        : current.avatar_color;
+
+    const photoCheck = validateImageDataUrl(body.avatar_image);
+    if (photoCheck.error) {
+      return res.status(400).json({ error: photoCheck.error });
+    }
+    const nextAvatarImg = photoCheck.provided ? photoCheck.value : current.avatar_image || '';
+
+    await db.run(
+      `UPDATE users
+       SET full_name = ?, email = ?, grade_class = ?, avatar_color = ?, avatar_image = ?
+       WHERE id = ?`,
+      nextName,
+      nextEmail,
+      nextClass,
+      nextColor,
+      nextAvatarImg,
+      req.user.id
+    );
+
     const updated = await db.get(
-      `SELECT id, username, email, full_name, role, grade_class, avatar_color, created_at
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, created_at
        FROM users WHERE id = ?`,
       req.user.id
     );

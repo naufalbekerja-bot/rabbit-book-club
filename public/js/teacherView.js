@@ -5,6 +5,7 @@ window.RabbitTeacherView = (() => {
     formatDate,
     todayISO,
     renderBookThumb,
+    renderAvatarDot,
     compressImageFile,
     apiFetch,
     initLazyReflections,
@@ -671,7 +672,7 @@ window.RabbitTeacherView = (() => {
                     (s) => `
                   <button type="button" class="card student-tap-btn ${s.logged_today ? 'done' : ''}" data-checkin-student="${s.id}">
                     <div style="display:flex;align-items:center;gap:10px;width:100%;">
-                      <span class="avatar-dot" style="background:${escapeHtml(s.avatar_color)}">${escapeHtml(initials(s.full_name))}</span>
+                      ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                       <div style="text-align:left;flex:1;min-width:0;">
                         <div style="font-weight:700;font-size:0.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(s.full_name)}</div>
                         <div style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
@@ -815,7 +816,7 @@ window.RabbitTeacherView = (() => {
                       <tr>
                         <td>
                           <div class="student-cell">
-                            <span class="avatar-dot" style="background:${escapeHtml(s.avatar_color)}">${escapeHtml(initials(s.full_name))}</span>
+                            ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                             <strong>${escapeHtml(s.full_name)}</strong>
                           </div>
                         </td>
@@ -885,7 +886,7 @@ window.RabbitTeacherView = (() => {
                         (r, idx) => `
                       <div class="card card-pad" style="display:flex;align-items:center;gap:12px;">
                         <span class="wall-rank">${idx === 0 ? '🏆' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}</span>
-                        <span class="avatar-dot" style="background:${escapeHtml(r.avatar_color)}">${escapeHtml(initials(r.full_name))}</span>
+                        ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                         <div style="flex:1;">
                           <div style="font-weight:700;">${escapeHtml(r.full_name)}</div>
                           <div style="font-size:0.82rem;color:var(--text-muted);">${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</div>

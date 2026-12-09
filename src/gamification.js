@@ -77,7 +77,7 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
   const teacherClassSet = await getTeacherClassSet(db);
 
   const students = await db.all(
-    `SELECT id, username, full_name, grade_class, avatar_color, created_at
+    `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, created_at
      FROM users
      WHERE role = 'student'
      ORDER BY LOWER(full_name) ASC`
@@ -105,8 +105,8 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
   const [logRows, bookRows, clanRows] = await Promise.all([
     startDate ? db.all(logQuery, startDate) : db.all(logQuery),
     startDate ? db.all(bookQuery, startDate) : db.all(bookQuery),
-    db.all(
-      `SELECT cm.user_id, cm.clan_id, cm.role AS clan_role, c.name AS clan_name, c.badge_color AS clan_badge_color
+      db.all(
+      `SELECT cm.user_id, cm.clan_id, cm.role AS clan_role, c.name AS clan_name, c.badge_color AS clan_badge_color, c.avatar_image AS clan_avatar_image
        FROM clan_members cm
        JOIN clans c ON c.id = cm.clan_id`
     ),
@@ -227,6 +227,7 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
         name: c.name,
         description: c.description || '',
         badge_color: c.badge_color || '#1F4D3A',
+        avatar_image: c.avatar_image || '',
         invite_code: c.invite_code,
         leader_id: c.leader_id ? Number(c.leader_id) : null,
         leader_name: c.leader_name || '-',
@@ -430,6 +431,7 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
           username: st.username,
           grade_class: st.grade_class,
           avatar_color: st.avatar_color,
+          avatar_image: st.avatar_image || '',
           pages_read: st.pages_read,
           books_finished: st.books_finished,
           logs_count: st.logs_count,

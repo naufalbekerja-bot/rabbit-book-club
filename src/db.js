@@ -152,6 +152,7 @@ async function initSqliteSchema(db) {
       role TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'librarian')),
       grade_class TEXT NOT NULL DEFAULT '',
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      avatar_image TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -243,6 +244,7 @@ async function initSqliteSchema(db) {
       name TEXT NOT NULL UNIQUE COLLATE NOCASE,
       description TEXT NOT NULL DEFAULT '',
       badge_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      avatar_image TEXT NOT NULL DEFAULT '',
       invite_code TEXT NOT NULL UNIQUE,
       leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -357,6 +359,12 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('classroom_sessions', 'reviewed_at'))) {
     await db.exec('ALTER TABLE classroom_sessions ADD COLUMN reviewed_at TEXT;');
   }
+  if (!(await hasCol('users', 'avatar_image'))) {
+    await db.exec("ALTER TABLE users ADD COLUMN avatar_image TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('clans', 'avatar_image'))) {
+    await db.exec("ALTER TABLE clans ADD COLUMN avatar_image TEXT NOT NULL DEFAULT '';");
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -376,6 +384,7 @@ async function initPostgresSchema(db) {
       role TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'librarian')),
       grade_class TEXT NOT NULL DEFAULT '',
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      avatar_image TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
@@ -467,6 +476,7 @@ async function initPostgresSchema(db) {
       name TEXT NOT NULL UNIQUE,
       description TEXT NOT NULL DEFAULT '',
       badge_color TEXT NOT NULL DEFAULT '#1F4D3A',
+      avatar_image TEXT NOT NULL DEFAULT '',
       invite_code TEXT NOT NULL UNIQUE,
       leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
@@ -513,6 +523,8 @@ async function initPostgresSchema(db) {
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS librarian_reaction TEXT NOT NULL DEFAULT '';
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_image TEXT NOT NULL DEFAULT '';
+    ALTER TABLE clans ADD COLUMN IF NOT EXISTS avatar_image TEXT NOT NULL DEFAULT '';
   `);
 }
 
@@ -1128,6 +1140,22 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
   };
 }
 
+function validateImageDataUrl(raw) {
+  if (raw === undefined) return { provided: false, value: undefined };
+  if (raw === null || raw === '') return { provided: true, value: '' };
+  if (typeof raw !== 'string') {
+    return { error: 'Invalid photo format.' };
+  }
+  const trimmed = raw.trim();
+  if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return { error: 'Photo must be a JPEG, PNG, or WebP image.' };
+  }
+  if (trimmed.length > 700000) {
+    return { error: 'Photo is too large. Please try a smaller photo.' };
+  }
+  return { provided: true, value: trimmed };
+}
+
 module.exports = {
   AVATAR_COLORS,
   DEFAULT_DB_PATH,
@@ -1136,4 +1164,5 @@ module.exports = {
   setSetting,
   ensureDemoDataset,
   todayISO,
+  validateImageDataUrl,
 };

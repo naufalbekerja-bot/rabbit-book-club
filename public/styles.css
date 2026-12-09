@@ -230,6 +230,17 @@ textarea {
   border: 1px solid var(--border);
   font-size: 0.875rem;
   font-weight: 600;
+  color: var(--text);
+}
+
+.user-chip-btn {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.user-chip-btn:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
 }
 
 .avatar-dot {
@@ -243,6 +254,14 @@ textarea {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.avatar-dot.avatar-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .avatar-dot.lg {
@@ -975,6 +994,12 @@ textarea {
   background: #fff;
 }
 
+.cover-preview-img.round {
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+}
+
 .camera-stage {
   display: grid;
   gap: 10px;
@@ -1655,6 +1680,14 @@ textarea {
   justify-content: center;
   flex-shrink: 0;
   box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.clan-emblem.has-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .clan-emblem.lg {

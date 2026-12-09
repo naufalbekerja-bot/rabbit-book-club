@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL CHECK (role IN ('student', 'librarian')),
   grade_class TEXT NOT NULL DEFAULT '',
   avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
+  avatar_image TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
 );
 
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS clans (
   name TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '',
   badge_color TEXT NOT NULL DEFAULT '#1F4D3A',
+  avatar_image TEXT NOT NULL DEFAULT '',
   invite_code TEXT NOT NULL UNIQUE,
   leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),

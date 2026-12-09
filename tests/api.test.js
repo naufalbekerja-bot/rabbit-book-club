@@ -332,6 +332,46 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   assert.equal(joinByCode.status, 200);
 
+  // Student updates own profile photo, name, and class; Klan leader updates Klan profile photo
+  const stuProf = await request('/api/auth/profile', {
+    method: 'PATCH',
+    cookie: studentCookie,
+    body: {
+      full_name: 'Dewi Lestari Updated',
+      grade_class: '7B',
+      avatar_color: '#D96B27',
+      avatar_image: tinyJpeg,
+    },
+  });
+  assert.equal(stuProf.status, 200);
+  assert.equal(stuProf.json.user.full_name, 'Dewi Lestari Updated');
+  assert.equal(stuProf.json.user.grade_class, '7B');
+  assert.equal(stuProf.json.user.avatar_image, tinyJpeg);
+
+  // Non-leader (Bagas) cannot change Klan profile photo
+  const nonLeaderClanEdit = await request(`/api/club/clans/${createdClan.json.clan.id}/profile`, {
+    method: 'PATCH',
+    cookie: bagasCookie,
+    body: { avatar_image: tinyJpeg },
+  });
+  assert.equal(nonLeaderClanEdit.status, 403);
+
+  // Leader (Dewi) updates Klan profile photo & description
+  const leaderClanEdit = await request(`/api/club/clans/${createdClan.json.clan.id}/profile`, {
+    method: 'PATCH',
+    cookie: studentCookie,
+    body: { avatar_image: tinyJpeg, description: 'Suka baca sains dan teknologi' },
+  });
+  assert.equal(leaderClanEdit.status, 200);
+  assert.equal(leaderClanEdit.json.clan.avatar_image, tinyJpeg);
+
+  // Revert Dewi name back to Dewi Lestari so CSV assertion stays clean
+  await request('/api/auth/profile', {
+    method: 'PATCH',
+    cookie: studentCookie,
+    body: { full_name: 'Dewi Lestari', grade_class: '7A' },
+  });
+
   // Rankings endpoint checks (week / month / all)
   const rankMonth = await request('/api/club/rankings?period=month', { cookie: studentCookie });
   assert.equal(rankMonth.status, 200);
