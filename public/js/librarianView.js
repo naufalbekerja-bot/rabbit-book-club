@@ -47,6 +47,109 @@ window.RabbitLibrarianView = (() => {
     return t('status_reading');
   }
 
+  function levenshteinDistance(a, b) {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i += 1) {
+      let cur = i;
+      for (let j = 1; j <= b.length; j += 1) {
+        const next =
+          a[i - 1] === b[j - 1]
+            ? prev[j - 1]
+            : Math.min(prev[j - 1], prev[j], cur) + 1;
+        prev[j - 1] = cur;
+        cur = next;
+      }
+      prev[b.length] = cur;
+    }
+    return prev[b.length];
+  }
+
+  function isOrderedSubsequence(needle, haystack) {
+    let i = 0;
+    for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
+      if (haystack[j] === needle[i]) i += 1;
+    }
+    return i === needle.length;
+  }
+
+  function scoreStudentMatch(student, rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return 1;
+
+    const name = String(student.full_name || '').toLowerCase();
+    const cls = String(student.grade_class || '').toLowerCase();
+    const words = name.split(/\s+/).filter(Boolean);
+    const combined = `${name} ${cls}`;
+    const tokens = q.split(/\s+/).filter(Boolean);
+
+    if (name === q) return 1000;
+    if (name.startsWith(q)) return 600;
+    if (words.some((w) => w.startsWith(q))) return 420;
+    if (name.includes(q)) return 300;
+    if (tokens.every((tok) => combined.includes(tok))) {
+      const startsBonus = tokens.filter((tok) => words.some((w) => w.startsWith(tok))).length * 40;
+      return 200 + startsBonus;
+    }
+
+    // Typo & abbreviation fallback (e.g. "adtya" or "adita" -> "Aditya Nugroho")
+    if (q.length >= 2) {
+      const compactQ = q.replace(/\s+/g, '');
+      const compactName = name.replace(/\s+/g, '');
+      let best = 0;
+      if (isOrderedSubsequence(compactQ, compactName)) {
+        best = Math.max(best, 110);
+      }
+      const maxDist = q.length <= 4 ? 1 : 2;
+      for (const word of words) {
+        const dist = levenshteinDistance(q, word);
+        if (dist <= maxDist) {
+          best = Math.max(best, 160 - dist * 30);
+        }
+        if (word.length >= q.length) {
+          const prefixDist = levenshteinDistance(q, word.slice(0, q.length));
+          if (prefixDist <= maxDist) {
+            best = Math.max(best, 150 - prefixDist * 30);
+          }
+        }
+      }
+      return best;
+    }
+    return 0;
+  }
+
+  function rankStudentMatches(students, rawQuery) {
+    return students
+      .map((s) => ({ student: s, score: scoreStudentMatch(s, rawQuery) }))
+      .filter((item) => item.score > 0)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          String(a.student.full_name || '').localeCompare(String(b.student.full_name || ''))
+      )
+      .slice(0, 15)
+      .map((item) => item.student);
+  }
+
+  function highlightMatch(text, rawQuery) {
+    const str = String(text || '');
+    const q = String(rawQuery || '').trim();
+    if (!q) return escapeHtml(str);
+
+    const lower = str.toLowerCase();
+    const idx = lower.indexOf(q.toLowerCase());
+    if (idx !== -1) {
+      return (
+        escapeHtml(str.slice(0, idx)) +
+        `<mark class="student-match">${escapeHtml(str.slice(idx, idx + q.length))}</mark>` +
+        escapeHtml(str.slice(idx + q.length))
+      );
+    }
+    return escapeHtml(str);
+  }
+
   function render(root, user, clubInfo, onLogout) {
     let activeTab = sessionStorage.getItem('rabbit_librarian_tab') || 'roster'; // 'roster' | 'feed' | 'rankings' | 'settings'
     let overview = null;
@@ -118,18 +221,21 @@ window.RabbitLibrarianView = (() => {
         return;
       }
 
-      const defaultStudent =
-        students.find((s) => s.id === preselectedStudentId) || students[0];
+      let selectedStudent = preselectedStudentId
+        ? students.find((s) => s.id === preselectedStudentId) || null
+        : null;
       let selectedMood = '🤩';
       let photoCtrl = null;
       let isFinished = false;
       let keepOpenAfterSave = false;
+      let cleanupDocListener = null;
 
       openModal({
         title: t('modal_lib_reading_title'),
         wide: true,
         onClose: () => {
           if (photoCtrl) photoCtrl.stopStream();
+          if (cleanupDocListener) cleanupDocListener();
         },
         bodyHtml: `
           <form id="lib-reading-form" class="form-grid">
@@ -138,18 +244,39 @@ window.RabbitLibrarianView = (() => {
 
             <div class="form-row-2">
               <div class="field">
-                <label for="lr-student">${escapeHtml(t('lbl_select_student'))}</label>
-                <select id="lr-student" class="select" required>
-                  ${students
-                    .map(
-                      (s) => `
-                    <option value="${s.id}" ${s.id === defaultStudent.id ? 'selected' : ''}>
-                      ${escapeHtml(s.full_name)} (${escapeHtml(s.grade_class)})
-                    </option>
-                  `
-                    )
-                    .join('')}
-                </select>
+                <label for="lr-student-search">${escapeHtml(t('lbl_select_student'))}</label>
+                <div class="student-combobox" id="lr-student-combobox">
+                  <div class="student-combobox-input-wrap">
+                    <input
+                      id="lr-student-search"
+                      class="input"
+                      type="text"
+                      autocomplete="off"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded="false"
+                      aria-controls="lr-student-suggest"
+                      placeholder="${escapeHtml(t('ph_search_student_name'))}"
+                      value="${selectedStudent ? escapeHtml(`${selectedStudent.full_name} (${selectedStudent.grade_class})`) : ''}"
+                    />
+                    <button
+                      type="button"
+                      id="lr-student-clear"
+                      class="student-combobox-clear"
+                      aria-label="${escapeHtml(t('btn_clear_student'))}"
+                      style="display:${selectedStudent ? 'inline-flex' : 'none'};"
+                    >✕</button>
+                  </div>
+                  <div id="lr-student-suggest" class="student-suggest-list" role="listbox"></div>
+                </div>
+                <div id="lr-student-selected" class="student-selected-pill" style="display:${selectedStudent ? 'flex' : 'none'};">
+                  ${
+                    selectedStudent
+                      ? `✓ ${escapeHtml(t('lbl_student_selected'))}: ${escapeHtml(selectedStudent.full_name)} (${escapeHtml(selectedStudent.grade_class)})`
+                      : ''
+                  }
+                </div>
+                <span class="field-hint">${escapeHtml(t('hint_select_student_rec'))}</span>
               </div>
               <div class="field">
                 <label for="lr-date">${escapeHtml(t('lbl_date'))}</label>
@@ -213,7 +340,11 @@ window.RabbitLibrarianView = (() => {
         `,
         onMount: (body, close) => {
           const errBox = body.querySelector('#lr-err');
-          const studentSelect = body.querySelector('#lr-student');
+          const combobox = body.querySelector('#lr-student-combobox');
+          const searchInput = body.querySelector('#lr-student-search');
+          const clearBtn = body.querySelector('#lr-student-clear');
+          const suggestBox = body.querySelector('#lr-student-suggest');
+          const selectedPill = body.querySelector('#lr-student-selected');
           const resumeWrap = body.querySelector('#lr-resume-wrap');
           const titleInput = body.querySelector('#lr-title');
           const authorInput = body.querySelector('#lr-author');
@@ -225,8 +356,11 @@ window.RabbitLibrarianView = (() => {
             facingMode: 'environment',
           });
 
+          let matches = [];
+          let activeIdx = 0;
+
           const updateResumeChip = () => {
-            const st = students.find((s) => s.id === Number(studentSelect.value));
+            const st = selectedStudent;
             if (st && st.current_book && st.current_book.status !== 'finished') {
               const b = st.current_book;
               resumeWrap.style.display = 'block';
@@ -246,8 +380,142 @@ window.RabbitLibrarianView = (() => {
             }
           };
 
-          updateResumeChip();
-          studentSelect.addEventListener('change', updateResumeChip);
+          const closeSuggest = () => {
+            suggestBox.classList.remove('open');
+            searchInput.setAttribute('aria-expanded', 'false');
+          };
+
+          const updateSelectedUi = () => {
+            clearBtn.style.display = searchInput.value ? 'inline-flex' : 'none';
+            if (selectedStudent) {
+              selectedPill.style.display = 'flex';
+              selectedPill.textContent = `✓ ${t('lbl_student_selected')}: ${selectedStudent.full_name} (${selectedStudent.grade_class})`;
+            } else {
+              selectedPill.style.display = 'none';
+              selectedPill.textContent = '';
+            }
+            updateResumeChip();
+          };
+
+          const selectStudent = (st) => {
+            selectedStudent = st;
+            searchInput.value = `${st.full_name} (${st.grade_class})`;
+            errBox.style.display = 'none';
+            updateSelectedUi();
+            closeSuggest();
+          };
+
+          const renderSuggest = (rawQuery) => {
+            matches = rankStudentMatches(students, rawQuery);
+            activeIdx = 0;
+            if (!matches.length) {
+              suggestBox.innerHTML = `<div class="student-suggest-empty">${escapeHtml(t('empty_student_suggest'))}</div>`;
+            } else {
+              suggestBox.innerHTML = matches
+                .map((s, idx) => {
+                  const subBook =
+                    s.current_book && s.current_book.status !== 'finished'
+                      ? `<div class="student-suggest-sub">📖 ${escapeHtml(t('lbl_reading_short', { title: s.current_book.title }))}</div>`
+                      : '';
+                  return `
+                    <button
+                      type="button"
+                      class="student-suggest-item ${idx === activeIdx ? 'is-active' : ''}"
+                      role="option"
+                      data-student-id="${s.id}"
+                    >
+                      <div class="student-suggest-main">
+                        <div class="student-suggest-name">${highlightMatch(s.full_name, rawQuery)}</div>
+                        ${subBook}
+                      </div>
+                      <span class="student-suggest-class">${highlightMatch(s.grade_class, rawQuery)}</span>
+                    </button>
+                  `;
+                })
+                .join('');
+
+              suggestBox.querySelectorAll('.student-suggest-item').forEach((btn) => {
+                // Handle selection cleanly before any focus/blur shift on touch & desktop
+                btn.addEventListener('click', () => {
+                  const picked = students.find((s) => s.id === Number(btn.dataset.studentId));
+                  if (picked) selectStudent(picked);
+                });
+              });
+            }
+            suggestBox.classList.add('open');
+            searchInput.setAttribute('aria-expanded', 'true');
+          };
+
+          const setActiveItem = (nextIdx) => {
+            const items = suggestBox.querySelectorAll('.student-suggest-item');
+            if (!items.length) return;
+            activeIdx = (nextIdx + items.length) % items.length;
+            items.forEach((el, idx) => el.classList.toggle('is-active', idx === activeIdx));
+            items[activeIdx].scrollIntoView({ block: 'nearest' });
+          };
+
+          searchInput.addEventListener('focus', () => {
+            const q =
+              selectedStudent && searchInput.value === `${selectedStudent.full_name} (${selectedStudent.grade_class})`
+                ? ''
+                : searchInput.value;
+            renderSuggest(q);
+          });
+
+          searchInput.addEventListener('input', () => {
+            const expectedLabel = selectedStudent
+              ? `${selectedStudent.full_name} (${selectedStudent.grade_class})`
+              : '';
+            if (searchInput.value !== expectedLabel) {
+              selectedStudent = null;
+            }
+            updateSelectedUi();
+            renderSuggest(searchInput.value);
+          });
+
+          searchInput.addEventListener('keydown', (e) => {
+            if (!suggestBox.classList.contains('open')) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                renderSuggest(searchInput.value);
+              }
+              return;
+            }
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActiveItem(activeIdx + 1);
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActiveItem(activeIdx - 1);
+            } else if (e.key === 'Enter') {
+              if (matches.length) {
+                e.preventDefault();
+                selectStudent(matches[activeIdx] || matches[0]);
+              }
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              closeSuggest();
+            }
+          });
+
+          clearBtn.addEventListener('click', () => {
+            selectedStudent = null;
+            searchInput.value = '';
+            updateSelectedUi();
+            renderSuggest('');
+            searchInput.focus();
+          });
+
+          const onDocPointerDown = (e) => {
+            if (!combobox.contains(e.target)) closeSuggest();
+          };
+          document.addEventListener('pointerdown', onDocPointerDown);
+          cleanupDocListener = () => document.removeEventListener('pointerdown', onDocPointerDown);
+
+          updateSelectedUi();
+          if (!selectedStudent) {
+            setTimeout(() => searchInput.focus(), 40);
+          }
 
           body.querySelectorAll('[data-lr-quick]').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -278,11 +546,28 @@ window.RabbitLibrarianView = (() => {
           body.querySelector('#lib-reading-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             errBox.style.display = 'none';
+
+            if (!selectedStudent) {
+              const rawTyped = searchInput.value.trim().toLowerCase();
+              const exactMatches = rawTyped
+                ? students.filter((s) => String(s.full_name || '').toLowerCase() === rawTyped)
+                : [];
+              if (exactMatches.length === 1) {
+                selectStudent(exactMatches[0]);
+              } else {
+                errBox.textContent = t('err_pick_student');
+                errBox.style.display = 'block';
+                renderSuggest(searchInput.value);
+                searchInput.focus();
+                return;
+              }
+            }
+
             try {
               await apiFetch('/api/librarian/library-reading', {
                 method: 'POST',
                 body: {
-                  student_id: Number(studentSelect.value),
+                  student_id: selectedStudent.id,
                   book_title: titleInput.value,
                   book_author: authorInput.value,
                   pages_read: Number.parseInt(pagesInput.value, 10) || 10,
