@@ -53,7 +53,7 @@ window.RabbitUI = (() => {
     return canvas.toDataURL('image/jpeg', quality);
   }
 
-  function compressImageFile(file) {
+  function loadImageFile(file) {
     return new Promise((resolve, reject) => {
       if (!file || !file.type.startsWith('image/')) {
         return reject(new Error('Please choose an image file.'));
@@ -61,15 +61,19 @@ window.RabbitUI = (() => {
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
-        img.onload = () => {
-          resolve(compressImageElement(img, img.naturalWidth, img.naturalHeight));
-        };
+        img.onload = () => resolve(img);
         img.onerror = () => reject(new Error('Could not read the selected image.'));
         img.src = reader.result;
       };
       reader.onerror = () => reject(new Error('Could not read the selected file.'));
       reader.readAsDataURL(file);
     });
+  }
+
+  function compressImageFile(file) {
+    return loadImageFile(file).then((img) =>
+      compressImageElement(img, img.naturalWidth, img.naturalHeight)
+    );
   }
 
   function renderBookThumb(coverImage, title, small = false) {
@@ -102,8 +106,10 @@ window.RabbitUI = (() => {
     initialImage = '',
     captureMode = 'environment',
     round = false,
+    crop = false,
   }) {
     const { t } = window.RabbitI18n;
+    const enableCrop = Boolean(crop || round);
     return `
       <div class="field">
         <label>${escapeHtml(label)}</label>
@@ -127,9 +133,41 @@ window.RabbitUI = (() => {
             </div>
           </div>
 
+          ${
+            enableCrop
+              ? `
+          <div id="${prefix}-crop-stage" class="photo-crop-stage" style="display:none;">
+            <div class="photo-crop-stage-frame">
+              <div id="${prefix}-crop-viewport" class="photo-crop-viewport${round ? ' round' : ''}">
+                <img id="${prefix}-crop-img" class="photo-crop-img" alt="Crop preview" draggable="false" />
+              </div>
+            </div>
+            <div class="photo-zoom-controls">
+              <button type="button" class="btn btn-secondary btn-sm photo-zoom-step" id="${prefix}-zoom-out" aria-label="${escapeHtml(t('btn_zoom_out'))}" title="${escapeHtml(t('btn_zoom_out'))}">−</button>
+              <input id="${prefix}-zoom-range" class="photo-zoom-slider" type="range" min="0.7" max="3" step="0.02" value="1" aria-label="Zoom" />
+              <button type="button" class="btn btn-secondary btn-sm photo-zoom-step" id="${prefix}-zoom-in" aria-label="${escapeHtml(t('btn_zoom_in'))}" title="${escapeHtml(t('btn_zoom_in'))}">+</button>
+              <span id="${prefix}-zoom-pct" class="photo-zoom-pct">100%</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="${prefix}-zoom-reset">${escapeHtml(t('btn_zoom_reset'))}</button>
+            </div>
+            <div class="photo-crop-footer">
+              <span class="field-hint" style="margin:0;">${escapeHtml(t('hint_crop_drag'))}</span>
+              <button type="button" class="btn btn-danger btn-sm" id="${prefix}-crop-remove-btn">${escapeHtml(t('btn_remove_photo'))}</button>
+            </div>
+          </div>
+          `
+              : ''
+          }
+
           <div id="${prefix}-preview-wrap" class="cover-preview-wrap" style="${initialImage ? '' : 'display:none;'}">
             <img id="${prefix}-preview-img" class="cover-preview-img${round ? ' round' : ''}" src="${escapeHtml(initialImage)}" alt="Preview" />
-            <button type="button" class="btn btn-danger btn-sm" id="${prefix}-remove-btn">${escapeHtml(t('btn_remove_photo'))}</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              ${
+                enableCrop
+                  ? `<button type="button" class="btn btn-secondary btn-sm" id="${prefix}-edit-crop-btn">${escapeHtml(t('btn_adjust_zoom'))}</button>`
+                  : ''
+              }
+              <button type="button" class="btn btn-danger btn-sm" id="${prefix}-remove-btn">${escapeHtml(t('btn_remove_photo'))}</button>
+            </div>
           </div>
 
           ${hint ? `<span class="field-hint">${escapeHtml(hint)}</span>` : ''}
@@ -138,16 +176,35 @@ window.RabbitUI = (() => {
     `;
   }
 
-  function bindPhotoCaptureControls(body, { prefix, initialImage = '', facingMode = 'environment' }) {
+  function bindPhotoCaptureControls(
+    body,
+    { prefix, initialImage = '', facingMode = 'environment', round = false, crop = false }
+  ) {
     const { t } = window.RabbitI18n;
+    const enableCrop = Boolean(crop || round);
+    const STAGE_SIZE = 184;
+    const OUTPUT_SIZE = 320;
+    const MIN_ZOOM = 0.7;
+    const MAX_ZOOM = 3.0;
+
     let photoValue = initialImage || '';
     let activeStream = null;
+    let cropSourceImg = null;
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
 
     const previewWrap = body.querySelector(`#${prefix}-preview-wrap`);
     const previewImg = body.querySelector(`#${prefix}-preview-img`);
     const camStage = body.querySelector(`#${prefix}-camera-stage`);
     const videoEl = body.querySelector(`#${prefix}-camera-video`);
     const camInput = body.querySelector(`#${prefix}-cam-input`);
+
+    const cropStage = body.querySelector(`#${prefix}-crop-stage`);
+    const cropViewport = body.querySelector(`#${prefix}-crop-viewport`);
+    const cropImg = body.querySelector(`#${prefix}-crop-img`);
+    const zoomRange = body.querySelector(`#${prefix}-zoom-range`);
+    const zoomPct = body.querySelector(`#${prefix}-zoom-pct`);
 
     function stopStream() {
       if (activeStream) {
@@ -157,8 +214,80 @@ window.RabbitUI = (() => {
       if (camStage) camStage.style.display = 'none';
     }
 
+    function getCropGeometry() {
+      if (!cropSourceImg) return null;
+      const natW = cropSourceImg.naturalWidth || cropSourceImg.width || STAGE_SIZE;
+      const natH = cropSourceImg.naturalHeight || cropSourceImg.height || STAGE_SIZE;
+      const baseScale = Math.max(STAGE_SIZE / natW, STAGE_SIZE / natH);
+      const dispW = natW * baseScale * zoom;
+      const dispH = natH * baseScale * zoom;
+      const maxPanX = Math.abs(dispW - STAGE_SIZE) / 2;
+      const maxPanY = Math.abs(dispH - STAGE_SIZE) / 2;
+      panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+      panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+      const imgLeft = (STAGE_SIZE - dispW) / 2 + panX;
+      const imgTop = (STAGE_SIZE - dispH) / 2 + panY;
+      return { dispW, dispH, imgLeft, imgTop };
+    }
+
+    function renderCroppedDataUrl() {
+      const geo = getCropGeometry();
+      if (!geo || !cropSourceImg) return photoValue;
+      const ratio = OUTPUT_SIZE / STAGE_SIZE;
+      const canvas = document.createElement('canvas');
+      canvas.width = OUTPUT_SIZE;
+      canvas.height = OUTPUT_SIZE;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
+      ctx.drawImage(
+        cropSourceImg,
+        geo.imgLeft * ratio,
+        geo.imgTop * ratio,
+        geo.dispW * ratio,
+        geo.dispH * ratio
+      );
+      return canvas.toDataURL('image/jpeg', 0.85);
+    }
+
+    function applyCropTransform(commit = false) {
+      if (!cropStage || !cropImg || !cropSourceImg) return;
+      const geo = getCropGeometry();
+      cropImg.style.width = `${geo.dispW}px`;
+      cropImg.style.height = `${geo.dispH}px`;
+      cropImg.style.transform = `translate(${geo.imgLeft}px, ${geo.imgTop}px)`;
+      if (zoomRange) zoomRange.value = String(zoom.toFixed(2));
+      if (zoomPct) zoomPct.textContent = `${Math.round(zoom * 100)}%`;
+      if (commit) {
+        photoValue = renderCroppedDataUrl();
+      }
+    }
+
+    function openCropperWithImage(imgEl) {
+      if (!enableCrop || !cropStage || !cropImg) {
+        setPhoto(compressImageElement(imgEl, imgEl.naturalWidth, imgEl.naturalHeight));
+        return;
+      }
+      cropSourceImg = imgEl;
+      zoom = 1;
+      panX = 0;
+      panY = 0;
+      cropImg.src = imgEl.src;
+      previewWrap.style.display = 'none';
+      cropStage.style.display = 'grid';
+      applyCropTransform(true);
+    }
+
+    function setZoom(nextZoom) {
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(nextZoom) || 1));
+      applyCropTransform(true);
+    }
+
     function setPhoto(dataUrl) {
       photoValue = dataUrl || '';
+      cropSourceImg = null;
+      if (cropStage) cropStage.style.display = 'none';
+      if (cropImg) cropImg.removeAttribute('src');
       if (photoValue) {
         previewImg.src = photoValue;
         previewWrap.style.display = 'flex';
@@ -172,14 +301,93 @@ window.RabbitUI = (() => {
       const file = inputEl && inputEl.files && inputEl.files[0];
       if (!file) return;
       try {
-        const compressed = await compressImageFile(file);
-        setPhoto(compressed);
+        if (enableCrop) {
+          const imgEl = await loadImageFile(file);
+          openCropperWithImage(imgEl);
+        } else {
+          const compressed = await compressImageFile(file);
+          setPhoto(compressed);
+        }
         stopStream();
       } catch (err) {
         showToast(err.message, true);
       } finally {
         inputEl.value = '';
       }
+    }
+
+    if (enableCrop && cropViewport) {
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let startPanX = 0;
+      let startPanY = 0;
+
+      cropViewport.addEventListener('pointerdown', (e) => {
+        if (!cropSourceImg) return;
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        startPanX = panX;
+        startPanY = panY;
+        cropViewport.classList.add('dragging');
+        try {
+          cropViewport.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore if unavailable
+        }
+      });
+
+      cropViewport.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        panX = startPanX + (e.clientX - startX);
+        panY = startPanY + (e.clientY - startY);
+        applyCropTransform(false);
+      });
+
+      const endDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        cropViewport.classList.remove('dragging');
+        try {
+          cropViewport.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        applyCropTransform(true);
+      };
+      cropViewport.addEventListener('pointerup', endDrag);
+      cropViewport.addEventListener('pointercancel', endDrag);
+      cropViewport.addEventListener(
+        'wheel',
+        (e) => {
+          if (!cropSourceImg) return;
+          e.preventDefault();
+          setZoom(zoom - e.deltaY * 0.0015);
+        },
+        { passive: false }
+      );
+
+      zoomRange?.addEventListener('input', () => {
+        zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(zoomRange.value) || 1));
+        applyCropTransform(false);
+      });
+      zoomRange?.addEventListener('change', () => applyCropTransform(true));
+      body.querySelector(`#${prefix}-zoom-out`)?.addEventListener('click', () => setZoom(zoom - 0.15));
+      body.querySelector(`#${prefix}-zoom-in`)?.addEventListener('click', () => setZoom(zoom + 0.15));
+      body.querySelector(`#${prefix}-zoom-reset`)?.addEventListener('click', () => {
+        zoom = 1;
+        panX = 0;
+        panY = 0;
+        applyCropTransform(true);
+      });
+      body.querySelector(`#${prefix}-crop-remove-btn`)?.addEventListener('click', () => setPhoto(''));
+      body.querySelector(`#${prefix}-edit-crop-btn`)?.addEventListener('click', () => {
+        if (!photoValue) return;
+        const img = new Image();
+        img.onload = () => openCropperWithImage(img);
+        img.src = photoValue;
+      });
     }
 
     camInput?.addEventListener('change', (e) => handleFileInput(e.target));
@@ -216,13 +424,20 @@ window.RabbitUI = (() => {
     body.querySelector(`#${prefix}-close-cam-btn`)?.addEventListener('click', stopStream);
     body.querySelector(`#${prefix}-snap-btn`)?.addEventListener('click', () => {
       if (!videoEl || !videoEl.videoWidth) return;
-      const compressed = compressImageElement(videoEl, videoEl.videoWidth, videoEl.videoHeight);
-      setPhoto(compressed);
+      if (enableCrop) {
+        const dataUrl = compressImageElement(videoEl, videoEl.videoWidth, videoEl.videoHeight, 900, 0.9);
+        const img = new Image();
+        img.onload = () => openCropperWithImage(img);
+        img.src = dataUrl;
+      } else {
+        const compressed = compressImageElement(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+        setPhoto(compressed);
+      }
       stopStream();
     });
 
     return {
-      getPhoto: () => photoValue,
+      getPhoto: () => (enableCrop && cropSourceImg ? renderCroppedDataUrl() : photoValue),
       setPhoto,
       stopStream,
     };
@@ -749,6 +964,8 @@ window.RabbitUI = (() => {
           prefix: 'prof',
           initialImage: user.avatar_image || '',
           facingMode: 'user',
+          round: true,
+          crop: true,
         });
 
         body.querySelectorAll('[data-prof-color]').forEach((btn) => {

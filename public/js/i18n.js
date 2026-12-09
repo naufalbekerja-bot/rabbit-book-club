@@ -152,6 +152,11 @@ window.RabbitI18n = (() => {
       btn_snap_photo: 'Snap Photo',
       btn_close_camera: 'Close Camera',
       btn_remove_photo: 'Remove Photo',
+      btn_adjust_zoom: '🔍 Adjust Zoom & Position',
+      btn_zoom_in: 'Zoom In',
+      btn_zoom_out: 'Zoom Out',
+      btn_zoom_reset: 'Reset',
+      hint_crop_drag: 'Drag photo to center inside the frame, then adjust zoom in / zoom out.',
       hint_cover_photo: 'Snap a photo of your book cover so friends in the Reading Feed can recognize it.',
       err_camera_unavailable: 'Camera could not be started on this device/browser. Try "Take Photo" or "Upload Photo" instead.',
 
@@ -672,6 +677,11 @@ window.RabbitI18n = (() => {
       btn_snap_photo: 'Jepret Foto',
       btn_close_camera: 'Tutup Kamera',
       btn_remove_photo: 'Hapus Foto',
+      btn_adjust_zoom: '🔍 Atur Zoom & Posisi',
+      btn_zoom_in: 'Perbesar (Zoom In)',
+      btn_zoom_out: 'Perkecil (Zoom Out)',
+      btn_zoom_reset: 'Reset',
+      hint_crop_drag: 'Geser foto agar pas di tengah lingkaran, lalu atur zoom in / zoom out.',
       hint_cover_photo: 'Foto sampul bukumu agar teman-teman di Umpan Refleksi Membaca bisa melihat dan terinspirasi.',
       err_camera_unavailable: 'Kamera tidak dapat dibuka di perangkat/browser ini. Coba tombol "Ambil Foto" atau "Unggah Foto".',
 

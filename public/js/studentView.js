@@ -158,6 +158,7 @@ window.RabbitStudentView = (() => {
               hint: t('clan_hint_photo'),
               initialImage: clan.avatar_image || '',
               captureMode: 'environment',
+              crop: true,
             })}
             <div class="field">
               <label for="ec-name">${escapeHtml(t('clan_lbl_name'))}</label>
@@ -185,6 +186,7 @@ window.RabbitStudentView = (() => {
             prefix: 'ec',
             initialImage: clan.avatar_image || '',
             facingMode: 'environment',
+            crop: true,
           });
 
           body.querySelectorAll('[data-ec-color]').forEach((btn) => {

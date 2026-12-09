@@ -1000,6 +1000,102 @@ textarea {
   border-radius: 50%;
 }
 
+/* Interactive Zoom & Pan Crop Stage (Profile & Klan Avatars) */
+.photo-crop-stage {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.photo-crop-stage-frame {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 6px 0;
+  background: radial-gradient(circle, #f4efe6 0%, #ede6d9 100%);
+  border-radius: 12px;
+}
+
+.photo-crop-viewport {
+  width: 184px;
+  height: 184px;
+  border-radius: 24px;
+  overflow: hidden;
+  position: relative;
+  border: 3px solid var(--primary);
+  box-shadow: 0 0 0 4px var(--primary-soft), var(--shadow-md);
+  background: #fff;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.photo-crop-viewport.round {
+  border-radius: 50%;
+}
+
+.photo-crop-viewport.dragging {
+  cursor: grabbing;
+}
+
+.photo-crop-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 0 0;
+}
+
+.photo-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.photo-zoom-step {
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.photo-zoom-slider {
+  flex: 1;
+  min-width: 110px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.photo-zoom-pct {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 3px 8px;
+  border-radius: 999px;
+  min-width: 48px;
+  text-align: center;
+}
+
+.photo-crop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .camera-stage {
   display: grid;
   gap: 10px;
