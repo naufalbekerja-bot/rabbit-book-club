@@ -21,11 +21,7 @@ window.RabbitAuthView = (() => {
                 <div class="hero-logo-card">
                   ${rabbitLogoImg('hero-logo-img')}
                 </div>
-                <div class="auth-title-lockup">
-                  <h1 class="auth-brand-wordmark">${escapeHtml(clubInfo.app_name || 'Rabbit')}</h1>
-                  <p class="auth-brand-expansion">${escapeHtml(clubInfo.app_subtitle || 'Reading Habit Activity')}</p>
-                  <span class="auth-title-divider" aria-hidden="true"></span>
-                </div>
+                <h1 class="sr-only">${escapeHtml(clubInfo.app_name || 'Rabbit')} — ${escapeHtml(clubInfo.app_subtitle || 'Reading Habit Activity')}</h1>
                 <p class="lead">${escapeHtml(t('auth_hero_lead'))}</p>
               </section>
 

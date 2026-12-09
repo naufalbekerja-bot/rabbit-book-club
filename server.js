@@ -48,7 +48,7 @@ async function startLocalServer() {
     console.log('');
     console.log('  ====================================================');
     console.log('   Rabbit - Reading Habit Activity');
-    console.log('   Labschool Cibubur | Friday Book Club');
+    console.log('   Perpustakaan Labschool Cibubur');
     console.log(`   Database: ${db.dialect === 'postgres' ? 'PostgreSQL (Supabase)' : 'Local SQLite'}`);
     console.log('  ====================================================');
     console.log(`   Local URL:   http://localhost:${PORT}`);
