@@ -23,30 +23,6 @@ window.RabbitAuthView = (() => {
                 </div>
                 <h1 style="white-space:pre-line;">${escapeHtml(t('auth_hero_title'))}</h1>
                 <p class="lead">${escapeHtml(t('auth_hero_lead'))}</p>
-
-                <div class="feature-list">
-                  <div class="feature-item">
-                    <div class="feature-icon">📖</div>
-                    <div>
-                      <strong>${escapeHtml(t('auth_feat1_title'))}</strong>
-                      <span>${escapeHtml(t('auth_feat1_desc'))}</span>
-                    </div>
-                  </div>
-                  <div class="feature-item">
-                    <div class="feature-icon">✍️</div>
-                    <div>
-                      <strong>${escapeHtml(t('auth_feat2_title'))}</strong>
-                      <span>${escapeHtml(t('auth_feat2_desc'))}</span>
-                    </div>
-                  </div>
-                  <div class="feature-item">
-                    <div class="feature-icon">🏫</div>
-                    <div>
-                      <strong>${escapeHtml(t('auth_feat3_title'))}</strong>
-                      <span>${escapeHtml(t('auth_feat3_desc'))}</span>
-                    </div>
-                  </div>
-                </div>
               </section>
 
               <section class="card auth-card">

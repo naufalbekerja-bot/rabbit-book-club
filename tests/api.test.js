@@ -70,7 +70,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   const info = await request('/api/auth/club-info');
   assert.equal(info.status, 200);
   assert.equal(info.json.school_name, 'Labschool Cibubur');
-  assert.equal(info.json.club_name, 'Friday Book Club');
+  assert.equal(info.json.club_name, 'Perpustakaan');
   assert.equal(info.json.club_code, undefined);
 
   // 2. Student registration rejects wrong club code

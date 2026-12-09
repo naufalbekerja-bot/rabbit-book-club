@@ -490,17 +490,26 @@ async function setSetting(db, key, value) {
 async function ensureDefaultSettings(db) {
   const defaults = {
     school_name: 'Labschool Cibubur',
-    club_name: 'Friday Book Club',
+    club_name: 'Perpustakaan',
     club_code: 'FRIDAYBOOK2026',
     session_secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
   };
 
   for (const [key, val] of Object.entries(defaults)) {
-    const existing = await db.get('SELECT key FROM settings WHERE key = ?', key);
+    const existing = await db.get('SELECT key, value FROM settings WHERE key = ?', key);
     if (!existing) {
+      await setSetting(db, key, val);
+    } else if (key === 'club_name' && existing.value === 'Friday Book Club') {
       await setSetting(db, key, val);
     }
   }
+
+  // Clean up legacy Friday Book Club text in seeded demo librarian notes if present
+  await db.run(
+    `UPDATE reading_logs
+     SET librarian_note = REPLACE(librarian_note, 'Friday Book Club', 'Perpustakaan Labschool Cibubur')
+     WHERE librarian_note LIKE '%Friday Book Club%'`
+  );
 }
 
 async function seedIfEmpty(db) {

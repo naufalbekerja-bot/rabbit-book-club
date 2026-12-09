@@ -8,7 +8,7 @@
     app_name: 'Rabbit',
     app_subtitle: 'Reading Habit Activity',
     school_name: 'Labschool Cibubur',
-    club_name: 'Friday Book Club',
+    club_name: 'Perpustakaan',
   };
 
   function renderForUser(user) {

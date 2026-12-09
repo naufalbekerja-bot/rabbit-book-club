@@ -14,7 +14,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
   router.get('/club-info', async (_req, res) => {
     const [school_name, club_name] = await Promise.all([
       getSetting(db, 'school_name', 'Labschool Cibubur'),
-      getSetting(db, 'club_name', 'Friday Book Club'),
+      getSetting(db, 'club_name', 'Perpustakaan'),
     ]);
     res.json({
       app_name: 'Rabbit',
@@ -68,7 +68,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     const activeClubCode = await getSetting(db, 'club_code', 'FRIDAYBOOK2026');
     if (cleanCode.toUpperCase() !== activeClubCode.toUpperCase()) {
       return res.status(403).json({
-        error: 'Invalid Friday Book Club join code. Ask your librarian for the current code.',
+        error: 'Invalid registration code. Ask your Labschool Cibubur librarian for the current code.',
       });
     }
 

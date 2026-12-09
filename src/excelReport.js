@@ -212,7 +212,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   const today = todayISO();
   const thirtyDaysAgo = shiftDateISO(today, -29);
   const schoolName = clubMeta.school_name || 'Labschool Cibubur';
-  const clubName = clubMeta.club_name || 'Friday Book Club';
+  const clubName = clubMeta.club_name || 'Perpustakaan';
 
   const students = await db.all(
     `SELECT id, username, full_name, grade_class, created_at

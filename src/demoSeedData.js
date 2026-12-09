@@ -59,7 +59,7 @@ function buildDemoStudents() {
               tag: 'Book Finished',
               reflection:
                 'Selesai baca Bumi! World-building Klan Bulan luar biasa, siap lanjut ke buku Bulan.',
-              note: 'Selamat menamatkan Bumi! Ringkasanmu di Friday Book Club membuat teman lain ingin meminjamnya.',
+              note: 'Selamat menamatkan Bumi! Ringkasanmu membuat teman lain di perpustakaan ingin meminjamnya.',
               reaction: '👏',
               peerBy: 'rafi.pratama',
               peerComment: 'Keren banget udah tamat! Jadi pengen baca seri Bumi juga nih.',
@@ -95,7 +95,7 @@ function buildDemoStudents() {
               tag: 'Club Discussion Idea',
               reflection:
                 'Bu Muslimah menolak menutup sekolah meski muridnya hanya sepuluh orang. Cocok banget dibahas hari Jumat!',
-              note: 'Ide diskusi yang bagus sekali, Nadia! Kita bahas di Friday Book Club ya.',
+              note: 'Ide diskusi yang bagus sekali, Nadia! Bagikan ceritamu di sesi membaca berikutnya ya.',
               reaction: '⭐',
               peerBy: 'alya.kurnia',
               peerComment: 'Bagian Bu Muslimah memang bikin terharu banget!',
@@ -206,7 +206,7 @@ function buildDemoStudents() {
               tag: 'Favorite Quote',
               reflection:
                 'Man Jadda Wajada — siapa yang bersungguh-sungguh pasti berhasil!',
-              note: 'Kutipan favorit sepanjang masa di Friday Book Club!',
+              note: 'Kutipan favorit sepanjang masa di Perpustakaan Labschool Cibubur!',
               reaction: '⭐',
             },
             {

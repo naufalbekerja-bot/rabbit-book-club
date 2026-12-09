@@ -402,7 +402,7 @@ function createLibrarianRoutes(db, authMiddleware) {
   router.get('/settings', async (_req, res) => {
     const [school_name, club_name, club_code, librarians, teachers, carts] = await Promise.all([
       getSetting(db, 'school_name', 'Labschool Cibubur'),
-      getSetting(db, 'club_name', 'Friday Book Club'),
+      getSetting(db, 'club_name', 'Perpustakaan'),
       getSetting(db, 'club_code', 'FRIDAYBOOK2026'),
       db.all(
         `SELECT id, username, email, full_name, created_at
@@ -726,7 +726,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="rabbit-friday-book-club-${todayISO()}.csv"`
+      `attachment; filename="rabbit-perpustakaan-labschool-${todayISO()}.csv"`
     );
     res.send(csvContent);
   });
@@ -734,7 +734,7 @@ function createLibrarianRoutes(db, authMiddleware) {
   router.get('/export.xlsx', async (_req, res) => {
     const [school_name, club_name] = await Promise.all([
       getSetting(db, 'school_name', 'Labschool Cibubur'),
-      getSetting(db, 'club_name', 'Friday Book Club'),
+      getSetting(db, 'club_name', 'Perpustakaan'),
     ]);
     const buffer = await generateClubExcelBuffer(db, { school_name, club_name });
     res.setHeader(
