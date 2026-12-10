@@ -1339,6 +1339,274 @@ window.RabbitLibrarianView = (() => {
       });
     }
 
+    function openBatchAssignModal() {
+      const allStudents = (overview && overview.students) || [];
+      if (allStudents.length === 0) {
+        showToast(t('empty_roster_title'), true);
+        return;
+      }
+      const isId = window.RabbitI18n.getLang() === 'id';
+      const gradeNums = Array.from(
+        new Set(
+          allStudents
+            .map((s) => {
+              const m = String(s.grade_class || '').trim().match(/^(\d{1,2})/);
+              return m ? Number(m[1]) : null;
+            })
+            .filter((n) => n !== null)
+        )
+      ).sort((a, b) => a - b);
+
+      const stagedMap = new Map();
+      const targetClasses = Array.from(new Set(allStudents.map((s) => s.grade_class).filter(Boolean))).sort();
+      const checkedIds = new Set();
+      let filterGrade = gradeNums.length ? String(gradeNums[0]) : 'all';
+      let searchQ = '';
+      let activeBulkTarget = targetClasses[0] || '';
+
+      openModal({
+        title: t('settings_batch_title'),
+        wide: true,
+        bodyHtml: `<div id="ba-root" class="form-grid"></div>`,
+        onMount: (body, close) => {
+          const rootBox = body.querySelector('#ba-root');
+
+          const getVisibleStudents = () => {
+            const q = searchQ.trim().toLowerCase();
+            return allStudents.filter((s) => {
+              if (filterGrade !== 'all') {
+                const m = String(s.grade_class || '').trim().match(/^(\d{1,2})/);
+                if (!m || m[1] !== filterGrade) return false;
+              }
+              if (q) {
+                return (
+                  String(s.full_name || '').toLowerCase().includes(q) ||
+                  String(s.grade_class || '').toLowerCase().includes(q) ||
+                  String(s.username || '').toLowerCase().includes(q)
+                );
+              }
+              return true;
+            });
+          };
+
+          const renderBoard = () => {
+            const visible = getVisibleStudents();
+            const stagedCount = stagedMap.size;
+            const targetCounts = new Map();
+            for (const st of allStudents) {
+              const effectiveCls = stagedMap.get(st.id) || st.grade_class;
+              targetCounts.set(effectiveCls, (targetCounts.get(effectiveCls) || 0) + 1);
+            }
+            const allVisibleChecked = visible.length > 0 && visible.every((s) => checkedIds.has(s.id));
+
+            rootBox.innerHTML = `
+              <div id="ba-err" class="form-error" style="display:none"></div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="ba-grade-filter">${escapeHtml(isId ? 'Filter Angkatan Asal' : 'Source Grade Level')}</label>
+                  <select id="ba-grade-filter" class="select">
+                    <option value="all" ${filterGrade === 'all' ? 'selected' : ''}>${escapeHtml(t('settings_excel_grade_all'))}</option>
+                    ${gradeNums
+                      .map((n) => `<option value="${n}" ${filterGrade === String(n) ? 'selected' : ''}>${escapeHtml(t('settings_excel_grade_n', { n }))}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="ba-search">${escapeHtml(isId ? 'Cari Nama / Kelas Siswa' : 'Search Student / Class')}</label>
+                  <input id="ba-search" class="input" type="search" value="${escapeHtml(searchQ)}" placeholder="${escapeHtml(t('ph_search_students'))}" />
+                </div>
+              </div>
+
+              <div class="card" style="padding:12px 14px;background:#f8faf9;border:1px solid var(--border);display:grid;gap:10px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <input id="ba-new-target" class="input" type="text" style="flex:1;min-width:190px;" maxlength="40" placeholder="${escapeHtml(isId ? 'Tambah nama kelas baru (mis. 2 Singa, 2 Elang)...' : 'Add new class name (e.g. 2 Singa)...')}" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="ba-add-target-btn">${escapeHtml(isId ? '+ Tambah Kelas' : '+ Add Class')}</button>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  ${targetClasses
+                    .map((tc) => {
+                      const cnt = targetCounts.get(tc) || 0;
+                      const isSel = tc === activeBulkTarget;
+                      return `<button type="button" class="badge ${isSel ? 'badge-green' : 'badge-neutral'}" data-ba-chip="${escapeHtml(tc)}" style="cursor:pointer;border:1px solid var(--border);padding:4px 10px;">${escapeHtml(tc)} (${cnt})</button>`;
+                    })
+                    .join('')}
+                </div>
+              </div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;background:#fff7ed;border:1px solid #fed7aa;padding:10px 12px;border-radius:10px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="ba-check-all" ${allVisibleChecked ? 'checked' : ''} />
+                  <span>${escapeHtml(isId ? `Pilih Semua Terlihat (${visible.length})` : `Select All Visible (${visible.length})`)}</span>
+                </label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <select id="ba-bulk-target" class="select" style="width:auto;min-width:150px;">
+                    ${targetClasses
+                      .map((tc) => `<option value="${escapeHtml(tc)}" ${tc === activeBulkTarget ? 'selected' : ''}>${escapeHtml(tc)}</option>`)
+                      .join('')}
+                  </select>
+                  <button type="button" class="btn btn-accent btn-sm" id="ba-apply-checked" ${checkedIds.size === 0 ? 'disabled' : ''}>
+                    ${escapeHtml(isId ? `Pindahkan Tercentang (${checkedIds.size})` : `Assign Checked (${checkedIds.size})`)}
+                  </button>
+                </div>
+              </div>
+
+              <div style="max-height:300px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;">
+                ${
+                  visible.length === 0
+                    ? `<p style="padding:16px;color:var(--text-muted);font-size:0.88rem;">${escapeHtml(t('empty_roster_title'))}</p>`
+                    : visible
+                        .map((s) => {
+                          const stagedCls = stagedMap.get(s.id) || '';
+                          const isChecked = checkedIds.has(s.id);
+                          return `
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+                            <label style="display:flex;align-items:center;gap:10px;flex:1;min-width:200px;cursor:pointer;">
+                              <input type="checkbox" class="ba-row-chk" data-ba-id="${s.id}" ${isChecked ? 'checked' : ''} />
+                              <div>
+                                <div style="font-weight:600;font-size:0.9rem;">${escapeHtml(s.full_name)}</div>
+                                <div style="font-size:0.78rem;color:var(--text-muted);">
+                                  ${escapeHtml(s.grade_class)}
+                                  ${stagedCls ? `<span style="color:#15803d;font-weight:700;"> → ${escapeHtml(stagedCls)}</span>` : ''}
+                                </div>
+                              </div>
+                            </label>
+                            <select class="select ba-row-select" data-ba-row-select="${s.id}" style="width:auto;min-width:130px;padding:5px 8px;font-size:0.82rem;">
+                              <option value="">${escapeHtml(isId ? `Tetap (${s.grade_class})` : `Keep (${s.grade_class})`)}</option>
+                              ${targetClasses
+                                .filter((tc) => tc !== s.grade_class)
+                                .map((tc) => `<option value="${escapeHtml(tc)}" ${stagedCls === tc ? 'selected' : ''}>→ ${escapeHtml(tc)}</option>`)
+                                .join('')}
+                            </select>
+                          </div>
+                        `;
+                        })
+                        .join('')
+                }
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span style="font-size:0.86rem;color:var(--text-muted);">
+                  ${escapeHtml(isId ? `${stagedCount} siswa siap dipindahkan kelasnya` : `${stagedCount} students ready to move`)}
+                </span>
+                <button type="button" class="btn btn-primary" id="ba-save-all" ${stagedCount === 0 ? 'disabled' : ''}>
+                  ${escapeHtml(t('settings_batch_save_btn', { count: stagedCount }))}
+                </button>
+              </div>
+            `;
+
+            rootBox.querySelector('#ba-grade-filter')?.addEventListener('change', (e) => {
+              filterGrade = e.target.value;
+              renderBoard();
+            });
+            const srchEl = rootBox.querySelector('#ba-search');
+            srchEl?.addEventListener('input', (e) => {
+              searchQ = e.target.value;
+              const pos = e.target.selectionStart;
+              renderBoard();
+              const nextS = rootBox.querySelector('#ba-search');
+              if (nextS) {
+                nextS.focus();
+                if (pos !== null) nextS.setSelectionRange(pos, pos);
+              }
+            });
+
+            const addTargetFn = () => {
+              const inp = rootBox.querySelector('#ba-new-target');
+              const val = String(inp?.value || '').trim();
+              if (!val) return;
+              if (!targetClasses.includes(val)) {
+                targetClasses.unshift(val);
+              }
+              activeBulkTarget = val;
+              renderBoard();
+            };
+            rootBox.querySelector('#ba-add-target-btn')?.addEventListener('click', addTargetFn);
+            rootBox.querySelector('#ba-new-target')?.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addTargetFn();
+              }
+            });
+
+            rootBox.querySelectorAll('[data-ba-chip]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                activeBulkTarget = btn.dataset.baChip;
+                renderBoard();
+              });
+            });
+            rootBox.querySelector('#ba-bulk-target')?.addEventListener('change', (e) => {
+              activeBulkTarget = e.target.value;
+            });
+
+            rootBox.querySelector('#ba-check-all')?.addEventListener('change', (e) => {
+              for (const s of visible) {
+                if (e.target.checked) checkedIds.add(s.id);
+                else checkedIds.delete(s.id);
+              }
+              renderBoard();
+            });
+            rootBox.querySelectorAll('.ba-row-chk').forEach((chk) => {
+              chk.addEventListener('change', () => {
+                const sid = Number(chk.dataset.baId);
+                if (chk.checked) checkedIds.add(sid);
+                else checkedIds.delete(sid);
+                renderBoard();
+              });
+            });
+
+            rootBox.querySelector('#ba-apply-checked')?.addEventListener('click', () => {
+              const target = rootBox.querySelector('#ba-bulk-target')?.value || activeBulkTarget;
+              if (!target) return;
+              for (const sid of checkedIds) {
+                const st = allStudents.find((x) => x.id === sid);
+                if (st && st.grade_class !== target) stagedMap.set(sid, target);
+                else stagedMap.delete(sid);
+              }
+              checkedIds.clear();
+              renderBoard();
+            });
+
+            rootBox.querySelectorAll('[data-ba-row-select]').forEach((sel) => {
+              sel.addEventListener('change', () => {
+                const sid = Number(sel.dataset.baRowSelect);
+                const val = sel.value;
+                if (val) stagedMap.set(sid, val);
+                else stagedMap.delete(sid);
+                renderBoard();
+              });
+            });
+
+            rootBox.querySelector('#ba-save-all')?.addEventListener('click', async () => {
+              if (stagedMap.size === 0) return;
+              const updates = Array.from(stagedMap.entries()).map(([id, grade_class]) => ({
+                id,
+                grade_class,
+              }));
+              try {
+                const res = await apiFetch('/api/librarian/students/batch-classes', {
+                  method: 'POST',
+                  body: { updates },
+                });
+                showToast(t('settings_excel_done', { count: res.updated_count || updates.length }));
+                close();
+                await load();
+              } catch (err) {
+                const errEl = rootBox.querySelector('#ba-err');
+                if (errEl) {
+                  errEl.textContent = err.message;
+                  errEl.style.display = 'block';
+                } else {
+                  showToast(err.message, true);
+                }
+              }
+            });
+          };
+
+          renderBoard();
+        },
+      });
+    }
+
     function openClassLibraryVisitModal(initialGradeClass = '', existingVisit = null) {
       const isEditing = Boolean(existingVisit && existingVisit.id);
       const classPoolRaw =
@@ -2649,32 +2917,86 @@ window.RabbitLibrarianView = (() => {
                 </div>
 
                 <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_promote_title'))}</h2>
-                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_promote_desc'))}</p>
-                  <form id="promote-class-form" class="form-grid">
-                    <div id="pm-err" class="form-error" style="display:none"></div>
-                    <div class="form-row-2">
-                      <div class="field">
-                        <label for="pm-from">${escapeHtml(t('settings_promote_from'))}</label>
-                        <select id="pm-from" class="select" required>
-                          ${classes
-                            .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(t('role_class_prefix', { cls: c }))}</option>`)
-                            .join('')}
-                        </select>
-                      </div>
-                      <div class="field">
-                        <label for="pm-to">${escapeHtml(t('settings_promote_to'))}</label>
-                        <input id="pm-to" class="input" type="text" required maxlength="40" placeholder="e.g. 2 Bintang / 8A" />
-                      </div>
+                  <div class="section-header" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+                    <h2 class="section-title">${escapeHtml(t('settings_sec_prompt_title'))}</h2>
+                    ${(() => {
+                      const cp = settings.class_update_prompt || {};
+                      return cp.enabled
+                        ? `<span class="badge badge-success">${escapeHtml(t('settings_sec_prompt_status_on', { confirmed: cp.confirmed_count || 0, total: cp.total_secondary_students || 0 }))}</span>`
+                        : `<span class="badge badge-neutral">${escapeHtml(t('settings_sec_prompt_status_off'))}</span>`;
+                    })()}
+                  </div>
+                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('settings_sec_prompt_desc'))}</p>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="cp-allowed-classes">${escapeHtml(t('settings_sec_prompt_classes_lbl'))}</label>
+                      <input id="cp-allowed-classes" class="input" type="text" placeholder="7A, 7B, 8A, 8B, 9A, 9B, 10 IPA 1, 11 IPA 1" value="${escapeHtml((settings.class_update_prompt && settings.class_update_prompt.allowed_classes) || '')}" />
                     </div>
-                    <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--text-muted);cursor:pointer;">
-                      <input type="checkbox" id="pm-teachers" />
-                      <span>${escapeHtml(t('settings_promote_teachers'))}</span>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      ${
+                        settings.class_update_prompt && settings.class_update_prompt.enabled
+                          ? `
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-cp-save-list">${escapeHtml(t('settings_sec_prompt_save_list'))}</button>
+                        <button type="button" class="btn btn-accent btn-sm" id="btn-cp-reset">${escapeHtml(t('settings_sec_prompt_reset'))}</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-cp-disable" style="color:var(--danger);">${escapeHtml(t('settings_sec_prompt_disable'))}</button>
+                      `
+                          : `
+                        <button type="button" class="btn btn-accent" id="btn-cp-enable">${escapeHtml(t('settings_sec_prompt_enable'))}</button>
+                      `
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_excel_title'))}</h2>
+                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('settings_excel_desc'))}</p>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+                    <select id="tpl-grade-filter" class="select" style="width:auto;min-width:220px;">
+                      <option value="new_sd">${escapeHtml(t('settings_excel_grade_new_sd'))}</option>
+                      <option value="sd">${escapeHtml(t('settings_excel_grade_sd'))}</option>
+                      ${[1, 2, 3, 4, 5, 6]
+                        .map((n) => `<option value="${n}">${escapeHtml(t('settings_excel_grade_n', { n }))}</option>`)
+                        .join('')}
+                      <option value="all">${escapeHtml(t('settings_excel_grade_all'))}</option>
+                    </select>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-dl-class-template">
+                      ${svgIcon('download', 14)} <span>${escapeHtml(t('settings_excel_download'))}</span>
+                    </button>
+                    <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+                      ${svgIcon('file', 14)} <span>${escapeHtml(t('settings_excel_upload'))}</span>
+                      <input type="file" id="inp-import-classes-xlsx" accept=".xlsx" hidden />
                     </label>
-                    <div>
-                      <button type="submit" class="btn btn-primary">${escapeHtml(t('settings_promote_btn'))}</button>
-                    </div>
-                  </form>
+                  </div>
+                  <div id="import-classes-preview"></div>
+
+                  <details style="margin-top:14px;">
+                    <summary style="cursor:pointer;font-size:0.85rem;color:var(--text-muted);font-weight:600;">${escapeHtml(t('settings_promote_title'))}</summary>
+                    <form id="promote-class-form" class="form-grid" style="margin-top:10px;">
+                      <div id="pm-err" class="form-error" style="display:none"></div>
+                      <div class="form-row-2">
+                        <div class="field">
+                          <label for="pm-from">${escapeHtml(t('settings_promote_from'))}</label>
+                          <select id="pm-from" class="select" required>
+                            ${classes
+                              .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(t('role_class_prefix', { cls: c }))}</option>`)
+                              .join('')}
+                          </select>
+                        </div>
+                        <div class="field">
+                          <label for="pm-to">${escapeHtml(t('settings_promote_to'))}</label>
+                          <input id="pm-to" class="input" type="text" required maxlength="40" placeholder="e.g. 2 Bintang / 8A" />
+                        </div>
+                      </div>
+                      <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--text-muted);cursor:pointer;">
+                        <input type="checkbox" id="pm-teachers" />
+                        <span>${escapeHtml(t('settings_promote_teachers'))}</span>
+                      </label>
+                      <div>
+                        <button type="submit" class="btn btn-secondary btn-sm">${escapeHtml(t('settings_promote_btn'))}</button>
+                      </div>
+                    </form>
+                  </details>
                 </div>
               </section>
 
@@ -3184,6 +3506,95 @@ window.RabbitLibrarianView = (() => {
           } catch (err) {
             showToast(err.message, true);
           }
+        });
+
+        const updateClassPromptFn = async (action) => {
+          try {
+            await apiFetch('/api/librarian/class-update-prompt', {
+              method: 'POST',
+              body: {
+                action,
+                allowed_classes: root.querySelector('#cp-allowed-classes')?.value || '',
+              },
+            });
+            showToast(t('toast_club_saved'));
+            await load();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        };
+        root.querySelector('#btn-cp-enable')?.addEventListener('click', () => updateClassPromptFn('enable'));
+        root.querySelector('#btn-cp-save-list')?.addEventListener('click', () => updateClassPromptFn('enable'));
+        root.querySelector('#btn-cp-reset')?.addEventListener('click', () => updateClassPromptFn('reset'));
+        root.querySelector('#btn-cp-disable')?.addEventListener('click', () => updateClassPromptFn('disable'));
+
+        root.querySelector('#btn-dl-class-template')?.addEventListener('click', () => {
+          const g = root.querySelector('#tpl-grade-filter')?.value || 'all';
+          flashLoader(t('loader_exporting'), 1400);
+          window.location.href = `/api/librarian/students/class-template.xlsx?grade=${encodeURIComponent(g)}`;
+        });
+
+        root.querySelector('#inp-import-classes-xlsx')?.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          const previewBox = root.querySelector('#import-classes-preview');
+          if (!file || !previewBox) return;
+          const reader = new FileReader();
+          reader.onload = async () => {
+            try {
+              const b64 = String(reader.result || '');
+              const dry = await apiFetch('/api/librarian/students/import-classes', {
+                method: 'POST',
+                body: { file_base64: b64, dry_run: true },
+              });
+              const errRowsHtml = (dry.errors || []).length
+                ? `<div style="color:var(--danger);font-size:0.82rem;margin-top:6px;">${dry.errors.slice(0, 5).map((er) => escapeHtml(`Baris ${er.row}: ${er.error}`)).join('<br/>')}</div>`
+                : '';
+              const sampleHtml = (dry.preview || []).length
+                ? `<div style="margin-top:8px;max-height:150px;overflow-y:auto;font-size:0.82rem;border:1px solid var(--border);border-radius:8px;padding:8px;background:#fff;">${dry.preview
+                    .slice(0, 14)
+                    .map((p) =>
+                      p.action === 'create'
+                        ? `<div><span class="badge badge-success" style="font-size:0.7rem;">BARU</span> <strong>${escapeHtml(p.full_name)}</strong> → <span style="color:#15803d;font-weight:700;">${escapeHtml(p.to_class)}</span></div>`
+                        : `<div><span class="badge badge-neutral" style="font-size:0.7rem;">PINDAH</span> <strong>${escapeHtml(p.full_name)}</strong>: ${escapeHtml(p.from_class)} → <span style="color:#15803d;font-weight:700;">${escapeHtml(p.to_class)}</span></div>`
+                    )
+                    .join('')}</div>`
+                : '';
+              previewBox.innerHTML = `
+                <div style="padding:12px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;">
+                  <div style="font-weight:700;font-size:0.88rem;color:#14532d;">
+                    ${escapeHtml(t('settings_excel_preview_summary', { creates: dry.creates_count || 0, moves: dry.moves_count || 0, unchanged: dry.unchanged || 0, blank: dry.skipped_blank || 0 }))}
+                  </div>
+                  ${sampleHtml}
+                  ${errRowsHtml}
+                  <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-apply-import-classes" ${dry.changes_count > 0 ? '' : 'disabled'}>
+                      ${escapeHtml(t('settings_excel_apply', { count: dry.changes_count || 0 }))}
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-import-classes">Batal</button>
+                  </div>
+                </div>
+              `;
+              previewBox.querySelector('#btn-cancel-import-classes')?.addEventListener('click', () => {
+                previewBox.innerHTML = '';
+              });
+              previewBox.querySelector('#btn-apply-import-classes')?.addEventListener('click', async () => {
+                try {
+                  const applied = await apiFetch('/api/librarian/students/import-classes', {
+                    method: 'POST',
+                    body: { file_base64: b64, dry_run: false },
+                  });
+                  showToast(t('settings_excel_done', { created: applied.created_count || 0, updated: applied.updated_count || 0 }));
+                  previewBox.innerHTML = '';
+                  await load();
+                } catch (err) {
+                  showToast(err.message, true);
+                }
+              });
+            } catch (err) {
+              previewBox.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+            }
+          };
+          reader.readAsDataURL(file);
         });
 
         root.querySelector('#promote-class-form')?.addEventListener('submit', async (e) => {

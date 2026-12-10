@@ -948,14 +948,14 @@ window.RabbitUI = (() => {
     }, 3400);
   }
 
-  function openModal({ title, bodyHtml, wide = false, onMount, onClose }) {
+  function openModal({ title, bodyHtml, wide = false, closable = true, onMount, onClose }) {
     const root = document.getElementById('modal-root');
     root.innerHTML = `
-      <div class="modal-backdrop" data-close-backdrop="true">
+      <div class="modal-backdrop" ${closable ? 'data-close-backdrop="true"' : ''}>
         <div class="modal-panel${wide ? ' wide' : ''}" role="dialog" aria-modal="true">
           <div class="modal-header">
             <h3>${escapeHtml(title)}</h3>
-            <button type="button" class="btn btn-ghost btn-sm" data-close-modal="true" aria-label="Close">✕</button>
+            ${closable ? '<button type="button" class="btn btn-ghost btn-sm" data-close-modal="true" aria-label="Close">✕</button>' : ''}
           </div>
           <div class="modal-body">${bodyHtml}</div>
         </div>
@@ -978,10 +978,12 @@ window.RabbitUI = (() => {
       root.innerHTML = '';
     };
 
-    root.querySelector('[data-close-modal]').addEventListener('click', close);
-    root.querySelector('[data-close-backdrop]').addEventListener('click', (e) => {
-      if (e.target.dataset.closeBackdrop === 'true') close();
-    });
+    if (closable) {
+      root.querySelector('[data-close-modal]')?.addEventListener('click', close);
+      root.querySelector('[data-close-backdrop]')?.addEventListener('click', (e) => {
+        if (e.target.dataset.closeBackdrop === 'true') close();
+      });
+    }
 
     if (onMount) {
       onMount(root.querySelector('.modal-body'), close);

@@ -1,4 +1,6 @@
 const express = require('express');
+const crypto = require('node:crypto');
+const ExcelJS = require('exceljs');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity } = require('../db');
 const { computeStudentStats, shiftDateISO, getUserMedalsMap } = require('../stats');
@@ -190,6 +192,101 @@ function createLibrarianRoutes(db, authMiddleware) {
       },
       clans: clansWithMembers,
     });
+  });
+
+  // Download editable Excel template for SD new students or shuffled class division
+  router.get('/students/class-template.xlsx', async (req, res) => {
+    const gradeFilter = String((req.query && req.query.grade) || 'new_sd').trim().toLowerCase();
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Rabbit - Perpustakaan Labschool Cibubur';
+
+    if (gradeFilter === 'new_sd') {
+      const ws = wb.addWorksheet('Pembagian Kelas Baru', {
+        views: [{ state: 'frozen', ySplit: 1 }],
+      });
+      const headRow = ws.getRow(1);
+      headRow.values = ['ID (Kosongkan jika baru)', 'Username (Opsional)', 'Nama Lengkap', 'Kelas Baru'];
+      headRow.height = 24;
+      headRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4D3A' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'left' };
+      });
+      const sampleRow = ws.getRow(2);
+      sampleRow.values = ['CONTOH (hapus baris ini)', 'contoh.user', 'Ahmad Zaki', '1 Bintang'];
+      sampleRow.eachCell((cell) => {
+        cell.font = { italic: true, color: { argb: 'FF6B7280' }, size: 10.5 };
+      });
+      ws.columns = [
+        { width: 24 },
+        { width: 22 },
+        { width: 32 },
+        { width: 20 },
+      ];
+    } else {
+      const [teacherClassSet, allStudents] = await Promise.all([
+        getTeacherClassSet(db),
+        db.all(
+          `SELECT id, username, full_name, grade_class
+           FROM users
+           WHERE role = 'student'
+           ORDER BY grade_class ASC, LOWER(full_name) ASC`
+        ),
+      ]);
+      const filtered =
+        gradeFilter === 'sd'
+          ? allStudents.filter((s) => isElementaryClass(s.grade_class, teacherClassSet))
+          : gradeFilter && gradeFilter !== 'all'
+            ? allStudents.filter((s) => {
+                const m = String(s.grade_class || '').trim().match(/^(\d{1,2})/);
+                return m && m[1] === gradeFilter;
+              })
+            : allStudents;
+
+      const ws = wb.addWorksheet('Pembagian Kelas Baru', {
+        views: [{ state: 'frozen', ySplit: 1 }],
+      });
+      const headRow = ws.getRow(1);
+      headRow.values = ['ID', 'Username', 'Nama Lengkap', 'Kelas Sekarang', 'Kelas Baru'];
+      headRow.height = 24;
+      headRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4D3A' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'left' };
+      });
+
+      filtered.forEach((st, idx) => {
+        const r = ws.getRow(idx + 2);
+        r.values = [st.id, st.username, st.full_name, st.grade_class, ''];
+      });
+      ws.columns = [
+        { width: 10 },
+        { width: 22 },
+        { width: 30 },
+        { width: 18 },
+        { width: 20 },
+      ];
+    }
+
+    const guide = wb.addWorksheet('Petunjuk');
+    guide.getCell('A1').value = 'Petunjuk Pengisian Template Siswa SD (Rabbit)';
+    guide.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FF1F4D3A' } };
+    guide.getCell('A3').value = '1. Untuk SISWA BARU: cukup isi kolom "Nama Lengkap" dan "Kelas Baru" (kosongkan ID & Username, sistem akan membuatkan akunnya otomatis).';
+    guide.getCell('A4').value = '2. Untuk SISWA LAMA NAIK / PINDAH KELAS: pertahankan kolom ID/Username lalu isi kolom "Kelas Baru" (mis. 2 Singa, 2 Teluk, 3 Harimau).';
+    guide.getCell('A5').value = '3. Baris dengan "Kelas Baru" kosong akan dilewati.';
+    guide.getCell('A6').value = '4. Simpan file (.xlsx) lalu unggah kembali di Pengaturan Perpustakaan.';
+    guide.columns = [{ width: 92 }];
+
+    const buffer = await wb.xlsx.writeBuffer();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="rabbit-template-siswa-${gradeFilter || 'sd'}-${todayISO()}.xlsx"`
+    );
+    return res.send(Buffer.from(buffer));
   });
 
   router.get('/students/:id', async (req, res) => {
@@ -498,6 +595,291 @@ function createLibrarianRoutes(db, authMiddleware) {
     });
   });
 
+  // Preview or apply class moves from uploaded Excel (.xlsx)
+  router.post('/students/import-classes', async (req, res) => {
+    const body = req.body || {};
+    const rawB64 = String(body.file_base64 || '');
+    const dryRun = body.dry_run !== false;
+    if (!rawB64) {
+      return res.status(400).json({ error: 'Please select an .xlsx file first.' });
+    }
+    const cleanB64 = rawB64.replace(/^data:[^;]+;base64,/, '').trim();
+    const buf = Buffer.from(cleanB64, 'base64');
+    if (buf.length === 0 || buf.length > 6 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Invalid Excel file size (must be under 6 MB).' });
+    }
+
+    const wb = new ExcelJS.Workbook();
+    try {
+      await wb.xlsx.load(buf);
+    } catch {
+      return res.status(400).json({ error: 'Could not read Excel (.xlsx) file. Please upload a valid .xlsx workbook.' });
+    }
+    const ws =
+      wb.getWorksheet('Pembagian Kelas Baru') ||
+      wb.getWorksheet('Data Siswa SD') ||
+      wb.worksheets[0];
+    if (!ws) {
+      return res.status(400).json({ error: 'No worksheet found inside the uploaded Excel file.' });
+    }
+
+    const cellText = (val) => {
+      if (val === null || val === undefined) return '';
+      if (typeof val === 'object') {
+        if (Array.isArray(val.richText)) return val.richText.map((r) => r.text || '').join('').trim();
+        if (val.text !== undefined) return String(val.text).trim();
+        if (val.result !== undefined) return String(val.result).trim();
+      }
+      return String(val).trim();
+    };
+
+    const headerRow = ws.getRow(1);
+    const colIdx = { id: 0, username: 0, fullName: 0, newClass: 0, fallbackClass: 0 };
+    headerRow.eachCell((cell, colNumber) => {
+      const h = cellText(cell.value).toLowerCase();
+      if (h === 'id' || h.startsWith('id ')) colIdx.id = colNumber;
+      else if (h === 'username' || h.startsWith('username ')) colIdx.username = colNumber;
+      else if (h.includes('nama') || h === 'name' || h === 'full name') colIdx.fullName = colNumber;
+      else if (h.includes('kelas baru') || h === 'new class' || h === 'kelas tujuan') {
+        colIdx.newClass = colNumber;
+      } else if (h === 'kelas' || h === 'class') {
+        colIdx.fallbackClass = colNumber;
+      }
+    });
+    if (!colIdx.newClass && colIdx.fallbackClass) {
+      colIdx.newClass = colIdx.fallbackClass;
+    }
+    if (!colIdx.newClass || (!colIdx.id && !colIdx.username && !colIdx.fullName)) {
+      return res.status(400).json({
+        error: 'Header columns ("Nama Lengkap" or "ID"/"Username") and "Kelas Baru" are required on row 1.',
+      });
+    }
+
+    const [allStudents, allUsernames] = await Promise.all([
+      db.all("SELECT id, username, full_name, grade_class FROM users WHERE role = 'student'"),
+      db.all('SELECT username FROM users'),
+    ]);
+    const byId = new Map(allStudents.map((s) => [Number(s.id), s]));
+    const byUsername = new Map(allStudents.map((s) => [String(s.username || '').toLowerCase(), s]));
+    const byName = new Map();
+    for (const s of allStudents) {
+      const key = String(s.full_name || '').trim().toLowerCase();
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(s);
+    }
+    const usedUsernames = new Set(allUsernames.map((u) => String(u.username || '').toLowerCase()));
+
+    const makeUniqueUsername = (fullName, preferredUser = '') => {
+      const cleanPref = String(preferredUser || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]/g, '');
+      if (cleanPref.length >= 3 && !usedUsernames.has(cleanPref)) {
+        usedUsernames.add(cleanPref);
+        return cleanPref;
+      }
+      const baseSlug =
+        String(fullName || 'siswa')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '.')
+          .replace(/^\.+|\.+$/g, '')
+          .slice(0, 18) || 'siswa';
+      let candidate = baseSlug.length >= 3 ? baseSlug : `sd.${baseSlug}`;
+      let counter = 1;
+      while (usedUsernames.has(candidate)) {
+        counter += 1;
+        candidate = `${baseSlug}${counter}`;
+      }
+      usedUsernames.add(candidate);
+      return candidate;
+    };
+
+    const moves = [];
+    const creates = [];
+    const errors = [];
+    let unchanged = 0;
+    let skippedBlank = 0;
+    let totalRows = 0;
+
+    ws.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rawId = colIdx.id ? cellText(row.getCell(colIdx.id).value) : '';
+      const rawUser = colIdx.username ? cellText(row.getCell(colIdx.username).value).toLowerCase() : '';
+      const rawFullName = colIdx.fullName ? cellText(row.getCell(colIdx.fullName).value) : '';
+      const rawNewCls = cellText(row.getCell(colIdx.newClass).value);
+      if (!rawId && !rawUser && !rawFullName && !rawNewCls) return;
+      if (rawId.toUpperCase().startsWith('CONTOH') || rawUser === 'contoh.user') return;
+      totalRows += 1;
+
+      if (!rawNewCls) {
+        skippedBlank += 1;
+        return;
+      }
+      if (rawNewCls.length > 40) {
+        errors.push({ row: rowNumber, error: `Class "${rawNewCls}" exceeds 40 characters.` });
+        return;
+      }
+
+      const idNum = Number.parseInt(rawId, 10);
+      let stu = (Number.isFinite(idNum) && byId.get(idNum)) || (rawUser && byUsername.get(rawUser)) || null;
+      if (!stu && !rawId && !rawUser && rawFullName) {
+        const nameMatches = byName.get(rawFullName.toLowerCase()) || [];
+        if (nameMatches.length === 1) {
+          stu = nameMatches[0];
+        }
+      }
+
+      if (stu) {
+        if (rawNewCls === stu.grade_class) {
+          unchanged += 1;
+          return;
+        }
+        moves.push({
+          action: 'move',
+          id: stu.id,
+          username: stu.username,
+          full_name: stu.full_name,
+          from_class: stu.grade_class,
+          to_class: rawNewCls,
+        });
+        return;
+      }
+
+      // If no ID provided and full_name is filled -> create new SD student!
+      if (!rawId && rawFullName.length >= 2 && rawFullName.length <= 80) {
+        const newUsername = makeUniqueUsername(rawFullName, rawUser);
+        creates.push({
+          action: 'create',
+          username: newUsername,
+          full_name: rawFullName,
+          from_class: '-',
+          to_class: rawNewCls,
+        });
+        return;
+      }
+
+      errors.push({
+        row: rowNumber,
+        error: `Row invalid or student not found (ID=${rawId || '-'}, Name=${rawFullName || '-'}).`,
+      });
+    });
+
+    const previewAll = [...creates, ...moves];
+    if (dryRun) {
+      return res.json({
+        dry_run: true,
+        total_rows: totalRows,
+        moves_count: moves.length,
+        creates_count: creates.length,
+        changes_count: previewAll.length,
+        unchanged,
+        skipped_blank: skippedBlank,
+        errors,
+        preview: previewAll.slice(0, 60),
+      });
+    }
+
+    for (const ch of moves) {
+      await db.run('UPDATE users SET grade_class = ? WHERE id = ?', ch.to_class, ch.id);
+    }
+    for (const nc of creates) {
+      const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+      const pwHash = hashPassword(crypto.randomBytes(8).toString('hex'));
+      await db.run(
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+         VALUES (?, NULL, ?, ?, 'student', ?, ?)`,
+        nc.username,
+        nc.full_name,
+        pwHash,
+        nc.to_class,
+        color
+      );
+    }
+
+    return res.json({
+      dry_run: false,
+      updated_count: moves.length,
+      created_count: creates.length,
+      total_applied: moves.length + creates.length,
+      unchanged,
+      skipped_blank: skippedBlank,
+      errors,
+    });
+  });
+
+  // Batch update multiple shuffled students to new classes directly from UI board
+  router.post('/students/batch-classes', async (req, res) => {
+    const updates = Array.isArray(req.body && req.body.updates) ? req.body.updates : [];
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'No student class changes provided.' });
+    }
+    if (updates.length > 600) {
+      return res.status(400).json({ error: 'Maximum 600 students per batch.' });
+    }
+
+    let updatedCount = 0;
+    for (const item of updates) {
+      const idNum = Number.parseInt(item && item.id, 10);
+      const nextCls = String((item && item.grade_class) || '').trim();
+      if (!Number.isFinite(idNum) || !nextCls || nextCls.length > 40) continue;
+      const r = await db.run(
+        "UPDATE users SET grade_class = ? WHERE id = ? AND role = 'student'",
+        nextCls,
+        idNum
+      );
+      updatedCount += r.changes || 0;
+    }
+
+    return res.json({ ok: true, updated_count: updatedCount });
+  });
+
+  // Enable / reset / disable SMP & SMA student mandatory class update popup
+  router.post('/class-update-prompt', async (req, res) => {
+    const body = req.body || {};
+    const action = String(body.action || 'enable').toLowerCase();
+    if (body.allowed_classes !== undefined) {
+      const cleanedList = String(body.allowed_classes || '')
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0 && s.length <= 40)
+        .join(', ');
+      await setSetting(db, 'class_update_allowed_classes', cleanedList);
+    }
+
+    let enabled = await getSetting(db, 'class_update_prompt_enabled', '0');
+    let epoch = await getSetting(db, 'class_update_prompt_epoch', '');
+
+    if (action === 'disable') {
+      enabled = '0';
+      await setSetting(db, 'class_update_prompt_enabled', '0');
+    } else if (action === 'reset' || (action === 'enable' && !epoch)) {
+      enabled = '1';
+      epoch = String(Date.now());
+      await setSetting(db, 'class_update_prompt_enabled', '1');
+      await setSetting(db, 'class_update_prompt_epoch', epoch);
+    } else if (action === 'enable') {
+      enabled = '1';
+      await setSetting(db, 'class_update_prompt_enabled', '1');
+    }
+
+    const [teacherClassSet, students] = await Promise.all([
+      getTeacherClassSet(db),
+      db.all("SELECT id, grade_class, class_confirmed_epoch FROM users WHERE role = 'student'"),
+    ]);
+    const secStudents = students.filter((s) => !isElementaryClass(s.grade_class, teacherClassSet));
+    const confirmedCount = secStudents.filter(
+      (s) => epoch && String(s.class_confirmed_epoch || '') === String(epoch)
+    ).length;
+
+    return res.json({
+      enabled: enabled === '1',
+      epoch,
+      allowed_classes: await getSetting(db, 'class_update_allowed_classes', ''),
+      total_secondary_students: secStudents.length,
+      confirmed_count: confirmedCount,
+      pending_count: Math.max(0, secStudents.length - confirmedCount),
+    });
+  });
+
   router.post('/students/:id/reset-password', async (req, res) => {
     const studentId = Number.parseInt(req.params.id, 10);
     const { new_password = '' } = req.body || {};
@@ -534,10 +916,27 @@ function createLibrarianRoutes(db, authMiddleware) {
   });
 
   router.get('/settings', async (_req, res) => {
-    const [school_name, club_name, club_code, librarians, teachers, carts] = await Promise.all([
+    const [
+      school_name,
+      club_name,
+      club_code,
+      promptEnabled,
+      promptEpoch,
+      promptAllowedClasses,
+      teacherClassSet,
+      allStudents,
+      librarians,
+      teachers,
+      carts,
+    ] = await Promise.all([
       getSetting(db, 'school_name', 'Labschool Cibubur'),
       getSetting(db, 'club_name', 'Perpustakaan'),
       getSetting(db, 'club_code', 'FRIDAYBOOK2026'),
+      getSetting(db, 'class_update_prompt_enabled', '0'),
+      getSetting(db, 'class_update_prompt_epoch', ''),
+      getSetting(db, 'class_update_allowed_classes', ''),
+      getTeacherClassSet(db),
+      db.all("SELECT id, grade_class, class_confirmed_epoch FROM users WHERE role = 'student'"),
       db.all(
         `SELECT id, username, email, full_name, created_at
          FROM users WHERE role = 'librarian' ORDER BY id ASC`
@@ -552,10 +951,23 @@ function createLibrarianRoutes(db, authMiddleware) {
       ),
     ]);
 
+    const secStudents = allStudents.filter((s) => !isElementaryClass(s.grade_class, teacherClassSet));
+    const confirmedCount = secStudents.filter(
+      (s) => promptEpoch && String(s.class_confirmed_epoch || '') === String(promptEpoch)
+    ).length;
+
     res.json({
       school_name,
       club_name,
       club_code,
+      class_update_prompt: {
+        enabled: promptEnabled === '1',
+        epoch: promptEpoch,
+        allowed_classes: promptAllowedClasses,
+        total_secondary_students: secStudents.length,
+        confirmed_count: confirmedCount,
+        pending_count: Math.max(0, secStudents.length - confirmedCount),
+      },
       librarians,
       teachers,
       carts: carts.map((c) => ({ ...c, book_count: Number(c.book_count) || 0 })),

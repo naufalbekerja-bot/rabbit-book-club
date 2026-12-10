@@ -975,6 +975,148 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     cookie: libCookie,
   });
   assert.equal(delVisit.status, 200);
+
+  // Shuffled Promotion Opsi 1: Download Grade 1 Excel template -> fill Kelas Baru -> dry_run + apply -> restore
+  const tplRes = await fetch(`${baseUrl}/api/librarian/students/class-template.xlsx?grade=1`, {
+    headers: { Cookie: libCookie },
+  });
+  assert.equal(tplRes.status, 200);
+  const tplBuf = Buffer.from(await tplRes.arrayBuffer());
+  const tplWb = new ExcelJS.Workbook();
+  await tplWb.xlsx.load(tplBuf);
+  const tplWs = tplWb.getWorksheet('Pembagian Kelas Baru');
+  assert.ok(tplWs);
+  assert.deepEqual(tplWs.getRow(1).values.slice(1, 6), [
+    'ID',
+    'Username',
+    'Nama Lengkap',
+    'Kelas Sekarang',
+    'Kelas Baru',
+  ]);
+  const row2OrigClass = String(tplWs.getRow(2).getCell(4).value || '');
+  const row3OrigClass = String(tplWs.getRow(3).getCell(4).value || '');
+  assert.ok(row2OrigClass.startsWith('1'));
+  tplWs.getRow(2).getCell(5).value = '2 Singa';
+  tplWs.getRow(3).getCell(5).value = '2 Elang';
+  const filledB64 = Buffer.from(await tplWb.xlsx.writeBuffer()).toString('base64');
+
+  const importDry = await request('/api/librarian/students/import-classes', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { file_base64: filledB64, dry_run: true },
+  });
+  assert.equal(importDry.status, 200);
+  assert.equal(importDry.json.changes_count, 2);
+
+  const importApply = await request('/api/librarian/students/import-classes', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { file_base64: filledB64, dry_run: false },
+  });
+  assert.equal(importApply.status, 200);
+  assert.equal(importApply.json.updated_count, 2);
+
+  // Also test blank SD New Student Excel template (`grade=new_sd`) -> create new SD students cleanly!
+  const newSdTplRes = await fetch(`${baseUrl}/api/librarian/students/class-template.xlsx?grade=new_sd`, {
+    headers: { Cookie: libCookie },
+  });
+  assert.equal(newSdTplRes.status, 200);
+  const newSdWb = new ExcelJS.Workbook();
+  await newSdWb.xlsx.load(Buffer.from(await newSdTplRes.arrayBuffer()));
+  const newSdWs = newSdWb.getWorksheet('Pembagian Kelas Baru');
+  assert.ok(newSdWs);
+  newSdWs.getRow(3).values = ['', '', 'Zara Alifia Uji', '1 Teratai'];
+  newSdWs.getRow(4).values = ['', '', 'Kiano Pratama Uji', '1 Teratai'];
+  const newSdB64 = Buffer.from(await newSdWb.xlsx.writeBuffer()).toString('base64');
+
+  const newSdDry = await request('/api/librarian/students/import-classes', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { file_base64: newSdB64, dry_run: true },
+  });
+  assert.equal(newSdDry.status, 200);
+  assert.equal(newSdDry.json.creates_count, 2);
+
+  const newSdApply = await request('/api/librarian/students/import-classes', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { file_base64: newSdB64, dry_run: false },
+  });
+  assert.equal(newSdApply.status, 200);
+  assert.equal(newSdApply.json.created_count, 2);
+
+  // Clean up test-created SD students
+  const ovAfterNewSd = await request('/api/librarian/overview', { cookie: libCookie });
+  for (const s of ovAfterNewSd.json.students.filter((st) => st.grade_class === '1 Teratai')) {
+    await request(`/api/librarian/students/${s.id}`, { method: 'DELETE', cookie: libCookie });
+  }
+
+  // Shuffled Promotion Opsi 2: Batch restore via batch-classes API
+  const row2Id = Number(tplWs.getRow(2).getCell(1).value);
+  const row3Id = Number(tplWs.getRow(3).getCell(1).value);
+  const batchRestore = await request('/api/librarian/students/batch-classes', {
+    method: 'POST',
+    cookie: libCookie,
+    body: {
+      updates: [
+        { id: row2Id, grade_class: row2OrigClass },
+        { id: row3Id, grade_class: row3OrigClass },
+      ],
+    },
+  });
+  assert.equal(batchRestore.status, 200);
+  assert.equal(batchRestore.json.updated_count, 2);
+
+  // SMP & SMA Mandatory Class Update Notification Popup flow
+  const promptEnable = await request('/api/librarian/class-update-prompt', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { action: 'enable', allowed_classes: '7A, 8A, 8B, 9A' },
+  });
+  assert.equal(promptEnable.status, 200);
+  assert.equal(promptEnable.json.enabled, true);
+
+  // SMP student (`rafaCookie`) MUST see class_update_prompt.required === true
+  const smpDashPrompt = await request('/api/student/dashboard', { cookie: rafaCookie });
+  assert.equal(smpDashPrompt.status, 200);
+  assert.equal(smpDashPrompt.json.class_update_prompt.required, true);
+  const rafaOrigClass = smpDashPrompt.json.class_update_prompt.current_class;
+
+  // Submitting same class should be rejected (400) so popup persists until changed
+  const sameClassAttempt = await request('/api/student/confirm-class', {
+    method: 'POST',
+    cookie: rafaCookie,
+    body: { grade_class: rafaOrigClass },
+  });
+  assert.equal(sameClassAttempt.status, 400);
+
+  // Changing class (`8B`) succeeds and clears prompt requirement
+  const nextSecClass = rafaOrigClass === '8B' ? '9B' : '8B';
+  const confirmClassRes = await request('/api/student/confirm-class', {
+    method: 'POST',
+    cookie: rafaCookie,
+    body: { grade_class: nextSecClass },
+  });
+  assert.equal(confirmClassRes.status, 200);
+  assert.equal(confirmClassRes.json.grade_class, nextSecClass);
+
+  const smpDashAfter = await request('/api/student/dashboard', { cookie: rafaCookie });
+  assert.equal(smpDashAfter.json.class_update_prompt.required, false);
+  assert.equal(smpDashAfter.json.user.grade_class, nextSecClass);
+
+  // Restore student's class & disable prompt cleanly
+  await request(`/api/librarian/students/${smpDashAfter.json.user.id}`, {
+    method: 'PATCH',
+    cookie: libCookie,
+    body: { grade_class: rafaOrigClass },
+  });
+  const promptDisable = await request('/api/librarian/class-update-prompt', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { action: 'disable' },
+  });
+  assert.equal(promptDisable.status, 200);
+  assert.equal(promptDisable.json.enabled, false);
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

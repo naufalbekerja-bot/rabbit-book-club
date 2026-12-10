@@ -425,6 +425,9 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('class_library_visits', 'visit_time'))) {
     await db.exec("ALTER TABLE class_library_visits ADD COLUMN visit_time TEXT NOT NULL DEFAULT '';");
   }
+  if (!(await hasCol('users', 'class_confirmed_epoch'))) {
+    await db.exec("ALTER TABLE users ADD COLUMN class_confirmed_epoch TEXT NOT NULL DEFAULT '';");
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -632,6 +635,7 @@ async function initPostgresSchema(db) {
     ALTER TABLE books ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS activity_photo TEXT NOT NULL DEFAULT '';
     ALTER TABLE class_library_visits ADD COLUMN IF NOT EXISTS visit_time TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS class_confirmed_epoch TEXT NOT NULL DEFAULT '';
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }

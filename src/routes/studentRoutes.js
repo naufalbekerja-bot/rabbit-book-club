@@ -1,5 +1,6 @@
 const express = require('express');
 const QRCode = require('qrcode');
+const { getSetting, recordActivity } = require('../db');
 const { computeStudentStats } = require('../stats');
 const { getTeacherClassSet, isElementaryClass } = require('../gamification');
 const { attachPersonalReadingRoutes } = require('./personalRoutes');
@@ -42,6 +43,26 @@ function createStudentRoutes(db, authMiddleware) {
 
     const isElementary = isElementaryClass(req.user.grade_class, teacherClassSet);
     const monthlyGoal = Number(req.user.monthly_goal_pages) || 200;
+    const [promptEnabled, promptEpoch, allowedClassesRaw, secClassRows] = await Promise.all([
+      getSetting(db, 'class_update_prompt_enabled', '0'),
+      getSetting(db, 'class_update_prompt_epoch', ''),
+      getSetting(db, 'class_update_allowed_classes', ''),
+      db.all("SELECT DISTINCT grade_class FROM users WHERE role = 'student' AND grade_class != '' ORDER BY grade_class ASC"),
+    ]);
+
+    const configuredOptions = String(allowedClassesRaw || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((c) => c && !isElementaryClass(c, teacherClassSet));
+    const discoveredOptions = secClassRows
+      .map((r) => String(r.grade_class || '').trim())
+      .filter((c) => c && !isElementaryClass(c, teacherClassSet));
+    const classOptions = Array.from(new Set([...configuredOptions, ...discoveredOptions]));
+    const needsClassUpdate =
+      !isElementary &&
+      promptEnabled === '1' &&
+      Boolean(promptEpoch) &&
+      String(req.user.class_confirmed_epoch || '') !== String(promptEpoch);
 
     res.json({
       user: {
@@ -50,10 +71,57 @@ function createStudentRoutes(db, authMiddleware) {
         is_elementary: isElementary,
         medal: stats.medal || null,
       },
+      class_update_prompt: {
+        required: needsClassUpdate,
+        epoch: promptEpoch,
+        current_class: req.user.grade_class,
+        options: classOptions,
+      },
       stats,
       books,
       logs,
     });
+  });
+
+  router.post('/confirm-class', async (req, res) => {
+    const teacherClassSet = await getTeacherClassSet(db);
+    if (isElementaryClass(req.user.grade_class, teacherClassSet)) {
+      return res.status(403).json({
+        error: 'Self class updates are only enabled for SMP & SMA student accounts.',
+      });
+    }
+    const cleanClass = String((req.body && req.body.grade_class) || '').trim();
+    if (!cleanClass || cleanClass.length > 40) {
+      return res.status(400).json({ error: 'Please select or enter your new class (max 40 characters).' });
+    }
+    if (isElementaryClass(cleanClass, teacherClassSet)) {
+      return res.status(400).json({ error: 'Please enter a valid SMP/SMA class.' });
+    }
+    if (cleanClass.toLowerCase() === String(req.user.grade_class || '').trim().toLowerCase()) {
+      return res.status(400).json({
+        error: 'New class must be different from your current class before continuing.',
+      });
+    }
+
+    let epoch = await getSetting(db, 'class_update_prompt_epoch', '');
+    if (!epoch) epoch = String(Date.now());
+
+    await db.run(
+      'UPDATE users SET grade_class = ?, class_confirmed_epoch = ? WHERE id = ?',
+      cleanClass,
+      epoch,
+      req.user.id
+    );
+
+    await recordActivity(db, {
+      user: { ...req.user, grade_class: cleanClass },
+      eventType: 'class_update',
+      targetTitle: cleanClass,
+      messageId: `${req.user.full_name} baru saja memperbarui kelas ke ${cleanClass}`,
+      messageEn: `${req.user.full_name} just updated their class to ${cleanClass}`,
+    });
+
+    return res.json({ ok: true, grade_class: cleanClass, class_confirmed_epoch: epoch });
   });
 
   attachPersonalReadingRoutes(router, db, '');

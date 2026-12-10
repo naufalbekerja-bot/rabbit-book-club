@@ -70,6 +70,85 @@ window.RabbitStudentView = (() => {
     let feedSourceFilter = 'all';
     let rankPeriod = 'month';
 
+    function openForceClassUpdateModal(promptInfo) {
+      if (document.querySelector('#stu-confirm-class-form')) return;
+      const curClass = String(promptInfo.current_class || user.grade_class || '').trim();
+      const filteredOptions = (promptInfo.options || []).filter(
+        (c) => String(c || '').trim().toLowerCase() !== curClass.toLowerCase()
+      );
+      const hasOptions = filteredOptions.length > 0;
+
+      openModal({
+        title: t('stu_prompt_class_title'),
+        wide: false,
+        closable: false,
+        bodyHtml: `
+          <form id="stu-confirm-class-form" class="form-grid">
+            <div id="scu-err" class="form-error" style="display:none"></div>
+            <div style="background:#fef3c7;border:1px solid #fcd34d;color:#92400e;border-radius:12px;padding:12px 14px;font-size:0.88rem;line-height:1.45;">
+              ${escapeHtml(t('stu_prompt_class_banner'))}
+            </div>
+            <div style="font-size:0.88rem;color:var(--text-muted);">
+              ${escapeHtml(t('stu_prompt_current_cls'))} <strong>${escapeHtml(t('role_class_prefix', { cls: curClass || '-' }))}</strong>
+            </div>
+            <div class="field">
+              <label for="${hasOptions ? 'scu-select' : 'scu-custom'}">${escapeHtml(t('stu_prompt_choose_cls'))}</label>
+              ${
+                hasOptions
+                  ? `
+                <select id="scu-select" class="select" required>
+                  ${filteredOptions.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(t('role_class_prefix', { cls: c }))}</option>`).join('')}
+                  <option value="__other__">${escapeHtml(t('stu_prompt_other_cls'))}</option>
+                </select>
+                <input id="scu-custom" class="input" type="text" maxlength="40" placeholder="${escapeHtml(t('stu_prompt_custom_ph'))}" style="display:none;margin-top:8px;" />
+              `
+                  : `<input id="scu-custom" class="input" type="text" required maxlength="40" placeholder="${escapeHtml(t('stu_prompt_custom_ph'))}" />`
+              }
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('stu_prompt_save_btn'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const sel = body.querySelector('#scu-select');
+          const customInp = body.querySelector('#scu-custom');
+          const errBox = body.querySelector('#scu-err');
+
+          sel?.addEventListener('change', () => {
+            if (!customInp) return;
+            const showCustom = sel.value === '__other__';
+            customInp.style.display = showCustom ? 'block' : 'none';
+            customInp.required = showCustom;
+            if (showCustom) customInp.focus();
+          });
+
+          body.querySelector('#stu-confirm-class-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            const chosenClass = sel
+              ? sel.value === '__other__'
+                ? customInp.value.trim()
+                : sel.value.trim()
+              : customInp.value.trim();
+            try {
+              const res = await apiFetch('/api/student/confirm-class', {
+                method: 'POST',
+                body: { grade_class: chosenClass },
+              });
+              user.grade_class = res.grade_class;
+              showToast(t('stu_prompt_saved_toast', { cls: res.grade_class }));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
     async function load() {
       const [dash, feed, clansRes, rankRes] = await Promise.all([
         apiFetch('/api/student/dashboard'),
@@ -86,6 +165,9 @@ window.RabbitStudentView = (() => {
         rankings: rankRes,
       };
       draw();
+      if (state.class_update_prompt && state.class_update_prompt.required) {
+        openForceClassUpdateModal(state.class_update_prompt);
+      }
     }
 
     function openCreateClanModal() {
