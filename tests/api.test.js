@@ -826,6 +826,99 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   assert.equal(libFeedbackOnTeacher.status, 200);
   assert.equal(libFeedbackOnTeacher.json.log.librarian_reaction, '⭐');
+
+  // Verify Teacher sees Librarian feedback in personal logs + teacher_rankings leaderboard
+  const teacherDashAfterFb = await request('/api/teacher/dashboard?period=all', { cookie: teacherCookie });
+  assert.equal(teacherDashAfterFb.status, 200);
+  const myFeedbackLog = teacherDashAfterFb.json.my_logs.find((l) => l.id === tAddLog.json.log.id);
+  assert.ok(myFeedbackLog);
+  assert.equal(myFeedbackLog.librarian_reaction, '⭐');
+  assert.equal(myFeedbackLog.librarian_note, 'Teladan literasi yang luar biasa, Bu Rina!');
+  assert.ok(teacherDashAfterFb.json.teacher_rankings && Array.isArray(teacherDashAfterFb.json.teacher_rankings.teachers));
+
+  // Teacher creates, updates (adding cover + activity photo), and deletes a Selasa Literasi session
+  const tempSession = await request('/api/teacher/sessions', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      book_title: 'Cerita Kelinci Pagi',
+      book_author: 'Bu Rina',
+      session_date: '2026-11-18',
+      activity_type: 'storytelling',
+      notes: 'Awal sesi belum sempat foto',
+      student_ids: teacherDashAfterFb.json.students.map((s) => s.id),
+    },
+  });
+  assert.equal(tempSession.status, 201);
+  const editSession = await request(`/api/teacher/sessions/${tempSession.json.session.id}`, {
+    method: 'PATCH',
+    cookie: teacherCookie,
+    body: {
+      book_title: 'Cerita Kelinci Pagi (Edisi Revisi)',
+      cover_image: tinyJpeg,
+      activity_photo: tinyJpeg,
+      notes: 'Foto menyusul sesudah kegiatan selesai',
+    },
+  });
+  assert.equal(editSession.status, 200);
+  assert.equal(editSession.json.session.book_title, 'Cerita Kelinci Pagi (Edisi Revisi)');
+  assert.equal(editSession.json.session.cover_image, tinyJpeg);
+  assert.equal(editSession.json.session.activity_photo, tinyJpeg);
+
+  const delSession = await request(`/api/teacher/sessions/${tempSession.json.session.id}`, {
+    method: 'DELETE',
+    cookie: teacherCookie,
+  });
+  assert.equal(delSession.status, 200);
+
+  // Check teacher & 1 Bintang student points before Class Library Visit
+  const preVisitDash = await request('/api/teacher/dashboard?period=all', { cookie: teacherCookie });
+  const preTeacherPts = Number(preVisitDash.json.my_stats.points) || 0;
+  const preVisitsCount = Number(preVisitDash.json.my_stats.class_visits_count) || 0;
+
+  // Librarian records "Berkunjung ke Perpustakaan" for Class 1 Bintang (+15 pts for all students + homeroom teacher)
+  const libVisitCreate = await request('/api/librarian/classes/1%20Bintang/library-visit', {
+    method: 'POST',
+    cookie: libCookie,
+    body: {
+      visit_date: '2026-11-20',
+      notes: 'Membaca bersama di sudut baca perpus',
+      activity_photo: tinyJpeg,
+    },
+  });
+  assert.equal(libVisitCreate.status, 201);
+  assert.ok(libVisitCreate.json.visit && libVisitCreate.json.visit.id);
+  assert.ok(libVisitCreate.json.attendees_recorded >= 2);
+
+  const postVisitDash = await request('/api/teacher/dashboard?period=all', { cookie: teacherCookie });
+  assert.equal(Number(postVisitDash.json.my_stats.class_visits_count), preVisitsCount + 1);
+  assert.equal(Number(postVisitDash.json.my_stats.points), preTeacherPts + 15);
+
+  // Class detail and directory reflect library visit
+  const classDetailVisit = await request('/api/librarian/classes/1%20Bintang', { cookie: libCookie });
+  assert.equal(classDetailVisit.status, 200);
+  assert.ok(classDetailVisit.json.library_visits.some((v) => v.id === libVisitCreate.json.visit.id));
+  const classDirCheck = await request('/api/librarian/classes', { cookie: libCookie });
+  assert.equal(classDirCheck.status, 200);
+  const b1Row = classDirCheck.json.classes.find((c) => c.grade_class === '1 Bintang');
+  assert.ok(b1Row && b1Row.visits_total >= 1);
+
+  // Point-based School Rankings & Teacher Leaderboard checks
+  const ptRankRes = await request('/api/club/rankings?period=all', { cookie: rafaCookie });
+  assert.equal(ptRankRes.status, 200);
+  assert.ok(Array.isArray(ptRankRes.json.school_top_points) && ptRankRes.json.school_top_points.length > 0);
+  for (let i = 1; i < ptRankRes.json.school_top_points.length; i += 1) {
+    assert.ok(ptRankRes.json.school_top_points[i - 1].points >= ptRankRes.json.school_top_points[i].points);
+  }
+  const libOvPoints = await request('/api/librarian/overview?period=all', { cookie: libCookie });
+  assert.ok(Array.isArray(libOvPoints.json.rankings.teacher_rankings) && libOvPoints.json.rankings.teacher_rankings.length >= 1);
+
+  // Clean up test visit
+  const delVisit = await request(`/api/librarian/library-visits/${libVisitCreate.json.visit.id}`, {
+    method: 'DELETE',
+    cookie: libCookie,
+  });
+  assert.equal(delVisit.status, 200);
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

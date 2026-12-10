@@ -301,6 +301,7 @@ function createClubRoutes(db, authMiddleware) {
       period: schoolRank.period,
       school_top_books: schoolRank.top_by_books,
       school_top_pages: schoolRank.top_by_pages,
+      school_top_points: schoolRank.top_by_points,
       clan_rankings: clanRank.clans.map(({ invite_code, ...rest }) => rest),
       elementary_classes: sdRank.classes,
       my_clan_id: myClan ? Number(myClan.id) : null,
@@ -352,7 +353,9 @@ function createClubRoutes(db, authMiddleware) {
          ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`,
         myClan.id
       );
-      const statsMap = new Map(myClanRankings.by_pages.map((m) => [Number(m.id), m]));
+      const statsMap = new Map(
+        (myClanRankings.by_points || myClanRankings.by_pages).map((m) => [Number(m.id), m])
+      );
       myMembers = rawMembers.map((m) => {
         const st = statsMap.get(Number(m.id));
         return {
@@ -360,6 +363,8 @@ function createClubRoutes(db, authMiddleware) {
           medal: (st && st.medal) || medalsMap.get(Number(m.id)) || null,
           pages_read: st ? st.pages_read : 0,
           books_finished: st ? st.books_finished : 0,
+          class_visits_count: st ? st.class_visits_count : 0,
+          points: st ? st.points : 0,
         };
       });
 

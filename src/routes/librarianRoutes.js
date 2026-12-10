@@ -1,6 +1,6 @@
 const express = require('express');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, recordActivity } = require('../db');
+const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity } = require('../db');
 const { computeStudentStats, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
@@ -8,6 +8,7 @@ const {
   getClanLeaderboards,
   getElementaryClassLeaderboard,
   getAllClassesStudentRankings,
+  getTeacherLeaderboards,
   removeMemberFromClan,
   getTeacherClassSet,
   isElementaryClass,
@@ -181,9 +182,11 @@ function createLibrarianRoutes(db, authMiddleware) {
         period: schoolRank.period,
         school_top_books: schoolRank.top_by_books,
         school_top_pages: schoolRank.top_by_pages,
+        school_top_points: schoolRank.top_by_points,
         clan_rankings: clanRank.clans,
         elementary_classes: sdRank.classes,
         class_rankings: classBreakdown.classes,
+        teacher_rankings: (await getTeacherLeaderboards(db, period)).teachers,
       },
       clans: clansWithMembers,
     });
@@ -1083,7 +1086,33 @@ function createLibrarianRoutes(db, authMiddleware) {
         a.grade_class.localeCompare(b.grade_class)
     );
 
-    return res.json({ classes: classesList });
+    const visitAggRows = await db.all(
+      `SELECT LOWER(TRIM(grade_class)) AS cls_key,
+              COUNT(*) AS visits_total,
+              MAX(visit_date) AS last_visit_date,
+              SUM(CASE WHEN visit_date >= ? THEN 1 ELSE 0 END) AS visits_week
+       FROM class_library_visits
+       GROUP BY LOWER(TRIM(grade_class))`,
+      weekStart
+    );
+    const visitMap = new Map(visitAggRows.map((v) => [v.cls_key, v]));
+    const allTeachersList = await db.all(
+      `SELECT id, full_name, username, grade_class
+       FROM users
+       WHERE role = 'teacher'
+       ORDER BY full_name ASC`
+    );
+    for (const c of classesList) {
+      const vRow = visitMap.get(String(c.grade_class || '').trim().toLowerCase());
+      c.visits_total = vRow ? Number(vRow.visits_total) || 0 : 0;
+      c.visits_week = vRow ? Number(vRow.visits_week) || 0 : 0;
+      if (vRow && vRow.last_visit_date && (!c.last_activity_date || vRow.last_visit_date > c.last_activity_date)) {
+        c.last_activity_date = vRow.last_visit_date;
+      }
+      if (c.visits_week > 0) c.is_active = true;
+    }
+
+    return res.json({ classes: classesList, teachers_list: allTeachersList });
   });
 
   // Class detail drilldown: SD Selter sessions + student reading progress; SMP/SMA active students + Clans
@@ -1200,15 +1229,144 @@ function createLibrarianRoutes(db, authMiddleware) {
       rawClass
     );
 
+    const libraryVisits = await db.all(
+      `SELECT v.*, t.full_name AS teacher_name, u.full_name AS recorded_by_name
+       FROM class_library_visits v
+       LEFT JOIN users t ON t.id = v.teacher_id
+       LEFT JOIN users u ON u.id = v.recorded_by
+       WHERE LOWER(TRIM(v.grade_class)) = LOWER(?)
+       ORDER BY v.visit_date DESC, v.id DESC
+       LIMIT 30`,
+      rawClass
+    );
+    const allTeachersList = await db.all(
+      `SELECT id, full_name, username, grade_class
+       FROM users
+       WHERE role = 'teacher'
+       ORDER BY full_name ASC`
+    );
+
     return res.json({
       grade_class: canonicalName,
       is_elementary: isElementary,
       teachers,
+      all_teachers: allTeachersList,
       carts: carts.map((c) => ({ ...c, book_count: Number(c.book_count) || 0 })),
       sessions,
+      library_visits: libraryVisits,
       students,
       recent_logs: recentLogs,
     });
+  });
+
+  router.post('/classes/:gradeClass/library-visit', async (req, res) => {
+    const gradeClass = decodeURIComponent(req.params.gradeClass || '').trim();
+    if (!gradeClass) {
+      return res.status(400).json({ error: 'Class name is required.' });
+    }
+    const body = req.body || {};
+    const students = await db.all(
+      `SELECT id, full_name, grade_class
+       FROM users
+       WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)
+       ORDER BY full_name ASC`,
+      gradeClass
+    );
+    let teacher = null;
+    if (body.teacher_id) {
+      const tid = Number.parseInt(body.teacher_id, 10);
+      if (Number.isFinite(tid)) {
+        teacher = await db.get(
+          `SELECT id, full_name, grade_class FROM users WHERE id = ? AND role = 'teacher'`,
+          tid
+        );
+      }
+    } else {
+      teacher = await db.get(
+        `SELECT id, full_name, grade_class FROM users
+         WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?)
+         ORDER BY id ASC LIMIT 1`,
+        gradeClass
+      );
+    }
+
+    if (students.length === 0 && !teacher) {
+      return res.status(404).json({ error: 'Class has no registered students or homeroom teacher.' });
+    }
+
+    const visitDate =
+      body.visit_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.visit_date).trim())
+        ? String(body.visit_date).trim()
+        : todayISO();
+    const cleanNotes = String(body.notes || '').trim().slice(0, 600);
+    let activityPhoto = '';
+    if (body.activity_photo) {
+      const photoCheck = validateImageDataUrl(body.activity_photo);
+      if (photoCheck.error) {
+        return res.status(400).json({ error: photoCheck.error });
+      }
+      activityPhoto = photoCheck.provided ? photoCheck.value : '';
+    }
+
+    const created = await db.run(
+      `INSERT INTO class_library_visits
+       (grade_class, visit_date, recorded_by, teacher_id, notes, activity_photo, student_count, points_per_participant)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 15)`,
+      gradeClass,
+      visitDate,
+      req.user.id,
+      teacher ? teacher.id : null,
+      cleanNotes,
+      activityPhoto,
+      students.length
+    );
+    const visitId = created.lastInsertRowid;
+
+    for (const st of students) {
+      await db.run(
+        `INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points)
+         VALUES (?, ?, 'student', 15)`,
+        visitId,
+        st.id
+      );
+    }
+    if (teacher && teacher.id) {
+      await db.run(
+        `INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points)
+         VALUES (?, ?, 'teacher', 15)`,
+        visitId,
+        teacher.id
+      );
+    }
+
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'class_library_visit',
+      targetTitle: gradeClass,
+      messageId: `Kelas ${gradeClass}${teacher ? ` bersama ${teacher.full_name}` : ''} baru saja melakukan kegiatan Berkunjung ke Perpustakaan (+15 poin)`,
+      messageEn: `Class ${gradeClass}${teacher ? ` with ${teacher.full_name}` : ''} just completed a Class Library Visit (+15 pts)`,
+    });
+
+    const row = await db.get(
+      `SELECT v.*, t.full_name AS teacher_name, u.full_name AS recorded_by_name
+       FROM class_library_visits v
+       LEFT JOIN users t ON t.id = v.teacher_id
+       LEFT JOIN users u ON u.id = v.recorded_by
+       WHERE v.id = ?`,
+      visitId
+    );
+    return res.status(201).json({ visit: row, attendees_recorded: students.length + (teacher ? 1 : 0) });
+  });
+
+  router.delete('/library-visits/:visitId', async (req, res) => {
+    const visitId = Number.parseInt(req.params.visitId, 10);
+    const existing = await db.get('SELECT id FROM class_library_visits WHERE id = ?', visitId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Library visit record not found.' });
+    }
+    await db.run('DELETE FROM class_library_visit_attendees WHERE visit_id = ?', visitId);
+    await db.run('DELETE FROM class_library_visits WHERE id = ?', visitId);
+    return res.json({ ok: true });
   });
 
   return router;

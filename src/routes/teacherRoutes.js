@@ -1,9 +1,9 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, todayISO, recordActivity } = require('../db');
+const { AVATAR_COLORS, todayISO, validateImageDataUrl, recordActivity } = require('../db');
 const { computeStudentStats, getUserMedalsMap } = require('../stats');
-const { getElementaryClassLeaderboard } = require('../gamification');
+const { getElementaryClassLeaderboard, getTeacherLeaderboards } = require('../gamification');
 const { attachPersonalReadingRoutes } = require('./personalRoutes');
 
 const ALLOWED_SESSION_TYPES = new Set(['storytelling', 'read_together']);
@@ -257,7 +257,10 @@ function createTeacherRoutes(db, authMiddleware) {
         total_pages_logged: s.stats.total_pages_logged,
       }));
 
-    const elemBoard = await getElementaryClassLeaderboard(db, period);
+    const [elemBoard, teacherBoard] = await Promise.all([
+      getElementaryClassLeaderboard(db, period),
+      getTeacherLeaderboards(db, period),
+    ]);
     const myClassRank = elemBoard.classes.find(
       (c) => c.grade_class.toLowerCase() === gradeClass.trim().toLowerCase()
     );
@@ -288,6 +291,7 @@ function createTeacherRoutes(db, authMiddleware) {
         top_readers: topReaders,
       },
       elementary_rankings: elemBoard,
+      teacher_rankings: teacherBoard,
       my_stats: myStats,
       my_books: myBooks,
       my_logs: myLogs,
@@ -478,6 +482,110 @@ function createTeacherRoutes(db, authMiddleware) {
   });
 
   // Record a student's independent reading ("Baca Buku Bersama") — supports camera cover photo, pages read, student-chosen mood, and multiple books per day
+  router.patch('/sessions/:id', async (req, res) => {
+    const sessionId = Number.parseInt(req.params.id, 10);
+    const existing = await db.get(
+      'SELECT * FROM classroom_sessions WHERE id = ? AND teacher_id = ?',
+      sessionId,
+      req.user.id
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Literacy session not found.' });
+    }
+
+    const body = req.body || {};
+    const nextTitle =
+      body.book_title !== undefined ? String(body.book_title || '').trim() : existing.book_title;
+    if (!nextTitle) {
+      return res.status(400).json({ error: 'Book or story title is required.' });
+    }
+    const nextAuthor =
+      body.book_author !== undefined
+        ? String(body.book_author || '').trim().slice(0, 120)
+        : existing.book_author || '';
+    const nextDate =
+      body.session_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.session_date).trim())
+        ? String(body.session_date).trim()
+        : existing.session_date;
+    const nextType =
+      body.activity_type === 'storytelling' || body.activity_type === 'read_together'
+        ? body.activity_type
+        : existing.activity_type;
+    const parsedPresent = Number.parseInt(body.present_count, 10);
+    const nextPresent =
+      body.present_count !== undefined && Number.isFinite(parsedPresent)
+        ? Math.max(0, parsedPresent)
+        : existing.present_count;
+    const nextNotes =
+      body.notes !== undefined
+        ? String(body.notes || '').trim().slice(0, 600)
+        : existing.notes || '';
+    const nextColor =
+      body.cover_color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.cover_color).trim())
+        ? String(body.cover_color).trim()
+        : existing.cover_color || '#1F4D3A';
+
+    let nextCoverImage = existing.cover_image || '';
+    if (body.cover_image !== undefined) {
+      if (body.cover_image === '' || body.cover_image === null) {
+        nextCoverImage = '';
+      } else {
+        const covCheck = validateImageDataUrl(body.cover_image);
+        if (covCheck.error) {
+          return res.status(400).json({ error: covCheck.error });
+        }
+        nextCoverImage = covCheck.provided ? covCheck.value : existing.cover_image || '';
+      }
+    }
+
+    let nextActivityPhoto = existing.activity_photo || '';
+    if (body.activity_photo !== undefined) {
+      if (body.activity_photo === '' || body.activity_photo === null) {
+        nextActivityPhoto = '';
+      } else {
+        const actCheck = validateImageDataUrl(body.activity_photo);
+        if (actCheck.error) {
+          return res.status(400).json({ error: actCheck.error });
+        }
+        nextActivityPhoto = actCheck.provided ? actCheck.value : existing.activity_photo || '';
+      }
+    }
+
+    await db.run(
+      `UPDATE classroom_sessions
+       SET session_date = ?, activity_type = ?, book_title = ?, book_author = ?,
+           present_count = ?, notes = ?, cover_color = ?, cover_image = ?, activity_photo = ?
+       WHERE id = ?`,
+      nextDate,
+      nextType,
+      nextTitle,
+      nextAuthor,
+      nextPresent,
+      nextNotes,
+      nextColor,
+      nextCoverImage,
+      nextActivityPhoto,
+      sessionId
+    );
+
+    const updated = await db.get('SELECT * FROM classroom_sessions WHERE id = ?', sessionId);
+    res.json({ session: updated });
+  });
+
+  router.delete('/sessions/:id', async (req, res) => {
+    const sessionId = Number.parseInt(req.params.id, 10);
+    const existing = await db.get(
+      'SELECT id FROM classroom_sessions WHERE id = ? AND teacher_id = ?',
+      sessionId,
+      req.user.id
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Literacy session not found.' });
+    }
+    await db.run('DELETE FROM classroom_sessions WHERE id = ?', sessionId);
+    res.json({ ok: true });
+  });
+
   router.post('/checkin', async (req, res) => {
     const {
       student_id,

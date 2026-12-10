@@ -2276,8 +2276,13 @@ window.RabbitUI = (() => {
                         : ''
                     }
                   </div>
+                  ${
+                    metricKey === 'points'
+                      ? `<div class="clan-sub-line" style="margin-top:2px;"><span>${escapeHtml(t('rank_unit_books', { count: r.books_finished || 0 }))}</span><span>·</span><span>${escapeHtml(t('rank_unit_pages', { count: r.pages_read || 0 }))}</span>${(r.library_visits_count || r.class_visits_count) ? `<span>·</span><span>${escapeHtml(t('lib_visit_stat', { count: r.library_visits_count || r.class_visits_count }))}</span>` : ''}</div>`
+                      : ''
+                  }
                 </div>
-                <span class="badge ${metricKey === 'books_finished' ? 'badge-green' : 'badge-orange'} rank-score-pill">
+                <span class="badge ${metricKey === 'points' || metricKey === 'books_finished' ? 'badge-green' : 'badge-orange'} rank-score-pill">
                   ${escapeHtml(t(unitKey, { count: r[metricKey] || 0 }))}
                 </span>
               </div>
@@ -2288,17 +2293,19 @@ window.RabbitUI = (() => {
     `;
   }
 
-  function renderDualStudentLeaderboards({ topByBooks = [], topByPages = [], currentUserId = null }) {
+  function renderDualStudentLeaderboards({ topByBooks = [], topByPages = [], topByPoints = [], currentUserId = null }) {
     const { t } = window.RabbitI18n;
+    const usePoints = Boolean((topByPoints && topByPoints.length) || (topByPages && topByPages[0] && topByPages[0].points !== undefined));
+    const pointRows = topByPoints && topByPoints.length ? topByPoints : topByPages;
     return `
       <div class="ranking-dual-grid">
         <div class="card card-pad">
-          <h3 class="rank-card-title section-heading-row">${svgIcon('book', 18)} <span>${escapeHtml(t('rank_board_books'))}</span></h3>
-          ${renderLeaderboardRows(topByBooks, 'books_finished', 'rank_unit_books', currentUserId)}
+          <h3 class="rank-card-title section-heading-row">${svgIcon('award', 18)} <span>${escapeHtml(t(usePoints ? 'rank_by_points' : 'rank_board_pages'))}</span></h3>
+          ${renderLeaderboardRows(pointRows, usePoints ? 'points' : 'pages_read', usePoints ? 'rank_unit_points' : 'rank_unit_pages', currentUserId)}
         </div>
         <div class="card card-pad">
-          <h3 class="rank-card-title section-heading-row">${svgIcon('bookOpen', 18)} <span>${escapeHtml(t('rank_board_pages'))}</span></h3>
-          ${renderLeaderboardRows(topByPages, 'pages_read', 'rank_unit_pages', currentUserId)}
+          <h3 class="rank-card-title section-heading-row">${svgIcon('book', 18)} <span>${escapeHtml(t('rank_board_books'))}</span></h3>
+          ${renderLeaderboardRows(topByBooks, 'books_finished', 'rank_unit_books', currentUserId)}
         </div>
       </div>
     `;
@@ -2337,8 +2344,9 @@ window.RabbitUI = (() => {
                   </div>
                   ${c.description ? `<p class="clan-desc">${escapeHtml(c.description)}</p>` : ''}
                   <div class="clan-metrics-row">
+                    <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: c.total_points || 0 }))}</span>
                     <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
-                    <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
+                    <span class="badge badge-neutral">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
                     <span class="badge badge-neutral">${escapeHtml(t('clan_avg_stat', { avg: c.avg_pages_per_member }))}</span>
                   </div>
                 </div>
@@ -2379,9 +2387,48 @@ window.RabbitUI = (() => {
                   </div>
                 </div>
                 <div class="sd-rank-badges">
+                  <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: c.total_points || 0 }))}</span>
                   <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
-                  <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.books_finished }))}</span>
+                  <span class="badge badge-neutral">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.books_finished }))}</span>
                 </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  function renderTeacherLeaderboardList({ teachers = [], currentUserId = null } = {}) {
+    const { t } = window.RabbitI18n;
+    if (!teachers || teachers.length === 0) {
+      return `<p style="color:var(--text-muted);font-size:0.88rem;padding:8px 0;">${escapeHtml(t('rank_lib_teachers_empty'))}</p>`;
+    }
+    return `
+      <div class="rank-list">
+        ${teachers
+          .map((tc) => {
+            const isMe = currentUserId && Number(tc.id) === Number(currentUserId);
+            return `
+              <div class="rank-row ${isMe ? 'me' : ''}">
+                <span class="wall-rank">${medalForRank(tc.rank)}</span>
+                ${renderAvatarDot(tc.full_name, tc.avatar_color, tc.avatar_image)}
+                <div style="flex:1;min-width:0;">
+                  <div class="rank-name-row">
+                    <strong>${escapeHtml(tc.full_name)}</strong>
+                    ${renderMedalBadge(tc.medal, 'sm')}
+                    <span class="badge badge-neutral">${escapeHtml(tc.grade_class ? t('role_teacher_prefix', { cls: tc.grade_class }) : t('role_teacher_short'))}</span>
+                  </div>
+                  <div class="clan-sub-line" style="margin-top:2px;">
+                    <span>${escapeHtml(t('rank_unit_books', { count: tc.books_finished || 0 }))}</span>
+                    <span>·</span>
+                    <span>${escapeHtml(t('rank_unit_pages', { count: tc.pages_read || 0 }))}</span>
+                    ${(tc.library_visits_count || tc.class_visits_count) ? `<span>·</span><span>${escapeHtml(t('lib_visit_stat', { count: tc.library_visits_count || tc.class_visits_count }))}</span>` : ''}
+                  </div>
+                </div>
+                <span class="badge badge-green rank-score-pill">
+                  ${escapeHtml(t('rank_unit_points', { count: tc.points || 0 }))}
+                </span>
               </div>
             `;
           })
@@ -2415,6 +2462,7 @@ window.RabbitUI = (() => {
     renderDualStudentLeaderboards,
     renderClanLeaderboardCards,
     renderElementaryLeaderboardList,
+    renderTeacherLeaderboardList,
     apiFetch,
     startLoading,
     stopLoading,

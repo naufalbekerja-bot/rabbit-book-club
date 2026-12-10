@@ -113,7 +113,7 @@ function createPostgresAdapter(connectionString) {
     async run(sql, ...params) {
       let pgSql = toPgParams(sql).trim();
       const isInsertWithId =
-        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests)\b/i.test(pgSql) &&
+        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests|class_library_visits|class_library_visit_attendees)\b/i.test(pgSql) &&
         !/\bRETURNING\b/i.test(pgSql);
       if (isInsertWithId) {
         pgSql = `${pgSql.replace(/;$/, '')} RETURNING id`;
@@ -286,6 +286,27 @@ async function initSqliteSchema(db) {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS class_library_visits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      grade_class TEXT NOT NULL,
+      visit_date TEXT NOT NULL,
+      recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      activity_photo TEXT NOT NULL DEFAULT '',
+      student_count INTEGER NOT NULL DEFAULT 0,
+      points_per_participant INTEGER NOT NULL DEFAULT 15,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS class_library_visit_attendees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      visit_id INTEGER NOT NULL REFERENCES class_library_visits(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      attendee_role TEXT NOT NULL DEFAULT 'student',
+      points INTEGER NOT NULL DEFAULT 15
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -295,6 +316,8 @@ async function initSqliteSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
   `);
 
   const userTableDef = await db.get(
@@ -551,6 +574,27 @@ async function initPostgresSchema(db) {
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
+    CREATE TABLE IF NOT EXISTS class_library_visits (
+      id SERIAL PRIMARY KEY,
+      grade_class TEXT NOT NULL,
+      visit_date TEXT NOT NULL,
+      recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      activity_photo TEXT NOT NULL DEFAULT '',
+      student_count INTEGER NOT NULL DEFAULT 0,
+      points_per_participant INTEGER NOT NULL DEFAULT 15,
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS class_library_visit_attendees (
+      id SERIAL PRIMARY KEY,
+      visit_id INTEGER NOT NULL REFERENCES class_library_visits(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      attendee_role TEXT NOT NULL DEFAULT 'student',
+      points INTEGER NOT NULL DEFAULT 15
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -560,6 +604,8 @@ async function initPostgresSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
   `);
 
   await db.exec(`
@@ -764,6 +810,53 @@ async function seedIfEmpty(db) {
         await db.run(
     "UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0"
   );
+
+  // Seed initial demo class library visits ("Berkunjung ke Perpustakaan")
+  const existingVisitsCnt = await db.get('SELECT COUNT(*) AS cnt FROM class_library_visits');
+  if (!existingVisitsCnt || Number(existingVisitsCnt.cnt) === 0) {
+    const libRow = await db.get("SELECT id FROM users WHERE role = 'librarian' ORDER BY id ASC LIMIT 1");
+    const guru1Row = await db.get("SELECT id, grade_class FROM users WHERE username = 'guru.1bintang' LIMIT 1");
+    const pakBudiUser = await db.get("SELECT id, grade_class FROM users WHERE username = 'pak.budi' LIMIT 1");
+    const seedClasses = [];
+    if (guru1Row) {
+      seedClasses.push({ cls: '1 Bintang', teacherId: guru1Row.id, date: daysAgoISO(1), note: 'Kunjungan literasi mingguan bersama kelas 1 Bintang.' });
+    }
+    if (pakBudiUser) {
+      seedClasses.push({ cls: '8A', teacherId: pakBudiUser.id, date: daysAgoISO(2), note: 'Sesi membaca senyap & eksplorasi koleksi perpustakaan SMP.' });
+    }
+    for (const sc of seedClasses) {
+      const clsStudents = await db.all(
+        "SELECT id FROM users WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)",
+        sc.cls
+      );
+      const vRes = await db.run(
+        `INSERT INTO class_library_visits (grade_class, visit_date, recorded_by, teacher_id, notes, student_count, points_per_participant)
+         VALUES (?, ?, ?, ?, ?, ?, 15)`,
+        sc.cls,
+        sc.date,
+        libRow ? libRow.id : null,
+        sc.teacherId,
+        sc.note,
+        clsStudents.length
+      );
+      const vId = vRes.lastInsertRowid;
+      for (const st of clsStudents) {
+        await db.run(
+          "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'student', 15)",
+          vId,
+          st.id
+        );
+      }
+      if (sc.teacherId) {
+        await db.run(
+          "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'teacher', 15)",
+          vId,
+          sc.teacherId
+        );
+      }
+    }
+  }
+
   await setSetting(db, 'gamification_showcase_v3', '1');
       }
     }
@@ -1611,6 +1704,53 @@ async function ensureGamificationShowcaseData(db) {
   await db.run(
     "UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0"
   );
+
+  // Seed initial demo class library visits ("Berkunjung ke Perpustakaan")
+  const existingVisitsCnt = await db.get('SELECT COUNT(*) AS cnt FROM class_library_visits');
+  if (!existingVisitsCnt || Number(existingVisitsCnt.cnt) === 0) {
+    const libRow = await db.get("SELECT id FROM users WHERE role = 'librarian' ORDER BY id ASC LIMIT 1");
+    const guru1Row = await db.get("SELECT id, grade_class FROM users WHERE username = 'guru.1bintang' LIMIT 1");
+    const pakBudiUser = await db.get("SELECT id, grade_class FROM users WHERE username = 'pak.budi' LIMIT 1");
+    const seedClasses = [];
+    if (guru1Row) {
+      seedClasses.push({ cls: '1 Bintang', teacherId: guru1Row.id, date: daysAgoISO(1), note: 'Kunjungan literasi mingguan bersama kelas 1 Bintang.' });
+    }
+    if (pakBudiUser) {
+      seedClasses.push({ cls: '8A', teacherId: pakBudiUser.id, date: daysAgoISO(2), note: 'Sesi membaca senyap & eksplorasi koleksi perpustakaan SMP.' });
+    }
+    for (const sc of seedClasses) {
+      const clsStudents = await db.all(
+        "SELECT id FROM users WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)",
+        sc.cls
+      );
+      const vRes = await db.run(
+        `INSERT INTO class_library_visits (grade_class, visit_date, recorded_by, teacher_id, notes, student_count, points_per_participant)
+         VALUES (?, ?, ?, ?, ?, ?, 15)`,
+        sc.cls,
+        sc.date,
+        libRow ? libRow.id : null,
+        sc.teacherId,
+        sc.note,
+        clsStudents.length
+      );
+      const vId = vRes.lastInsertRowid;
+      for (const st of clsStudents) {
+        await db.run(
+          "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'student', 15)",
+          vId,
+          st.id
+        );
+      }
+      if (sc.teacherId) {
+        await db.run(
+          "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'teacher', 15)",
+          vId,
+          sc.teacherId
+        );
+      }
+    }
+  }
+
   await setSetting(db, 'gamification_showcase_v3', '1');
 }
 

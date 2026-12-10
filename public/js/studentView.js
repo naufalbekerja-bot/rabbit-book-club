@@ -1253,6 +1253,7 @@ window.RabbitStudentView = (() => {
                             ${renderPeriodFilterPills(rankPeriod, 'data-rank-period')}
                           </div>
                           ${renderDualStudentLeaderboards({
+                            topByPoints: clanRank.by_points || clanRank.by_pages || [],
                             topByBooks: clanRank.by_books,
                             topByPages: clanRank.by_pages,
                             currentUserId: user.id,
@@ -1291,6 +1292,7 @@ window.RabbitStudentView = (() => {
                                   highlightClass: user.grade_class,
                                 })
                               : renderDualStudentLeaderboards({
+                                  topByPoints: rk.school_top_points || rk.school_top_pages || [],
                                   topByBooks: rk.school_top_books || [],
                                   topByPages: rk.school_top_pages || [],
                                   currentUserId: user.id,

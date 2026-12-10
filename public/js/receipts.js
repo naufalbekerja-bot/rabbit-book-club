@@ -535,7 +535,9 @@
     const line1 =
       spec.type === 'selasa'
         ? `Selasa Literasi · ${spec.session?.grade_class || spec.user?.grade_class || '-'}`
-        : `read by ${ownerName}`;
+        : spec.type === 'library_visit'
+          ? `${isId ? 'Kunjungan Perpustakaan' : 'Library Visit'} · ${spec.visit?.grade_class || '-'}`
+          : `read by ${ownerName}`;
 
     bctx.textAlign = 'center';
     bctx.fillStyle = theme.muted;
@@ -1043,6 +1045,162 @@
         nLines.forEach((nl, idx) => bctx.fillText(nl, leftX, y + idx * 28));
         y += nLines.length * 28;
       }
+    } else if (spec.type === 'library_visit') {
+      const v = spec.visit || {};
+
+      bctx.textAlign = 'center';
+      bctx.fillStyle = theme.ink;
+      bctx.font = '800 30px "Courier New", monospace';
+      bctx.fillText(
+        isId ? 'BERKUNJUNG KE PERPUSTAKAAN' : 'CLASS LIBRARY VISIT',
+        midX,
+        y
+      );
+      y += 34;
+
+      bctx.fillStyle = theme.muted;
+      bctx.font = '500 20px "Courier New", monospace';
+      bctx.fillText(
+        `KP-${v.id || 1}-${String(v.visit_date || '').replace(/-/g, '')} · ${formatReceiptDate(v.visit_date)}`,
+        midX,
+        y
+      );
+      y += 30;
+
+      drawDashedRule(bctx, leftX, rightX, y, theme.ink, true);
+      y += 34;
+
+      const actImg = await loadImg(v.activity_photo || '');
+      const isPortraitPhoto = Boolean(
+        actImg && actImg.naturalHeight > actImg.naturalWidth * 1.04
+      );
+      const teacherLabel = v.teacher_name || (isId ? 'Didampingi Pustakawan' : 'Library Staff');
+      const countLabel = `${Number(v.student_count) || 0} ${isId ? 'siswa' : 'students'}`;
+
+      if (actImg && isPortraitPhoto) {
+        const pW = 300;
+        const pH = 400;
+        drawCoverOrFrame(bctx, actImg, leftX, y, pW, pH, v.grade_class || 'Perpus', '#1F4D3A', theme);
+        bctx.save();
+        bctx.fillStyle = theme.paper;
+        bctx.fillRect(leftX + 12, y + 12, 184, 30);
+        bctx.strokeStyle = theme.ink;
+        bctx.lineWidth = 2;
+        bctx.strokeRect(leftX + 12, y + 12, 184, 30);
+        bctx.fillStyle = theme.ink;
+        bctx.textAlign = 'center';
+        bctx.font = '700 15px "Courier New", monospace';
+        bctx.fillText(isId ? 'FOTO KUNJUNGAN' : 'VISIT PHOTO', leftX + 104, y + 32);
+        bctx.restore();
+
+        const rx = leftX + pW + 28;
+        const rw = rightX - rx;
+        let ry = y + 18;
+
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 18px "Courier New", monospace';
+        bctx.fillText(isId ? 'KEGIATAN LITERASI' : 'LIBRARY ACTIVITY', rx, ry);
+        ry += 30;
+
+        bctx.fillStyle = theme.ink;
+        bctx.font = '700 26px "Courier New", monospace';
+        const tLines = wrapLines(bctx, isId ? 'Berkunjung ke Perpustakaan' : 'Class Library Visit', rw, 2);
+        for (const ln of tLines) {
+          bctx.fillText(ln, rx, ry);
+          ry += 32;
+        }
+        ry += 6;
+        drawDashedRule(bctx, rx, rightX, ry, theme.line, false);
+        ry += 32;
+
+        const rightRows = [
+          [isId ? 'KELAS' : 'CLASS', v.grade_class || '-'],
+          [isId ? 'GURU PENDAMPING' : 'TEACHER', teacherLabel],
+          [isId ? 'PESERTA HADIR' : 'PARTICIPANTS', countLabel],
+          [isId ? 'APRESIASI POIN' : 'REWARD', isId ? '+15 poin / peserta' : '+15 pts / participant'],
+          [isId ? 'TANGGAL' : 'DATE', formatReceiptDate(v.visit_date, true)],
+        ];
+        rightRows.forEach(([lbl, val]) => {
+          bctx.font = '600 17px "Courier New", monospace';
+          bctx.fillStyle = theme.muted;
+          bctx.textAlign = 'left';
+          bctx.fillText(lbl, rx, ry);
+          ry += 22;
+          bctx.font = '700 20px "Courier New", monospace';
+          bctx.fillStyle = theme.ink;
+          bctx.fillText(wrapLines(bctx, String(val), rw, 1)[0] || String(val), rx, ry);
+          ry += 30;
+        });
+
+        y = Math.max(y + pH, ry) + 26;
+      } else {
+        if (actImg) {
+          const ratio = actImg.naturalHeight / Math.max(1, actImg.naturalWidth);
+          const photoW = contentW;
+          const photoH = Math.round(contentW * Math.min(0.62, Math.max(0.46, ratio)));
+          drawCoverOrFrame(bctx, actImg, leftX, y, photoW, photoH, v.grade_class || 'Perpus', '#1F4D3A', theme);
+          bctx.save();
+          bctx.fillStyle = theme.paper;
+          bctx.fillRect(leftX + 14, y + 14, 200, 34);
+          bctx.strokeStyle = theme.ink;
+          bctx.lineWidth = 2;
+          bctx.strokeRect(leftX + 14, y + 14, 200, 34);
+          bctx.fillStyle = theme.ink;
+          bctx.textAlign = 'center';
+          bctx.font = '700 17px "Courier New", monospace';
+          bctx.fillText(isId ? 'FOTO KUNJUNGAN' : 'VISIT PHOTO', leftX + 114, y + 37);
+          bctx.restore();
+          y += photoH + 34;
+        }
+
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 19px "Courier New", monospace';
+        bctx.fillText(isId ? 'PROGRAM LITERASI SEKOLAH' : 'SCHOOL LITERACY ACTIVITY', leftX, y);
+        y += 34;
+        bctx.fillStyle = theme.ink;
+        bctx.font = '700 31px "Courier New", monospace';
+        bctx.fillText(isId ? 'Berkunjung ke Perpustakaan' : 'Class Library Visit', leftX, y);
+        y += 28;
+
+        drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+        y += 40;
+
+        drawKV(bctx, leftX, rightX, y, isId ? 'KELAS' : 'CLASS', v.grade_class || '-', theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'GURU PENDAMPING' : 'TEACHER', teacherLabel, theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'PESERTA HADIR' : 'PARTICIPANTS', countLabel, theme);
+        y += 42;
+        drawKV(
+          bctx,
+          leftX,
+          rightX,
+          y,
+          isId ? 'APRESIASI POIN' : 'POINTS AWARDED',
+          isId ? '+15 poin per peserta' : '+15 pts per participant',
+          theme
+        );
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'TANGGAL' : 'DATE', formatReceiptDate(v.visit_date), theme);
+        y += 30;
+      }
+
+      if (v.notes) {
+        drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+        y += 34;
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 19px "Courier New", monospace';
+        bctx.fillText(isId ? 'CATATAN KUNJUNGAN' : 'VISIT NOTES', leftX, y);
+        y += 30;
+        bctx.fillStyle = theme.ink;
+        bctx.font = 'italic 21px "Courier New", monospace';
+        const nLines = wrapLines(bctx, v.notes, contentW - 12, 3);
+        nLines.forEach((nl, idx) => bctx.fillText(nl, leftX, y + idx * 28));
+        y += nLines.length * 28;
+      }
     }
 
     // Dynamic receipt paper sizing: hugs actual content tightly & centers vertically on 9:16 story canvas
@@ -1065,7 +1223,7 @@
 
     const footY = py + topPad + y + bodyGap;
     drawDashedRule(ctx, leftX, rightX, footY, theme.ink, true);
-    const barcodeSeed = `${spec.type}-${spec.book?.id || spec.session?.id || spec.month || '0'}-${spec.user?.id || 1}`;
+    const barcodeSeed = `${spec.type}-${spec.book?.id || spec.session?.id || spec.visit?.id || spec.month || '0'}-${spec.user?.id || 1}`;
 
     if (appQr) {
       const qrSize = 114;
@@ -1198,9 +1356,13 @@
           ? isId
             ? 'Struk Selasa Literasi (Siap Story)'
             : 'Selasa Literasi Receipt'
-          : isId
-            ? 'Struk Membaca Buku (Siap Story)'
-            : 'Reading Receipt';
+          : spec.type === 'library_visit'
+            ? isId
+              ? 'Struk Berkunjung ke Perpustakaan'
+              : 'Class Library Visit Receipt'
+            : isId
+              ? 'Struk Membaca Buku (Siap Story)'
+              : 'Reading Receipt';
 
     openModal({
       title,
@@ -1270,7 +1432,9 @@
               ? `monthly-${spec.month}`
               : spec.type === 'selasa'
                 ? `selasa-${spec.session?.session_date || 'session'}`
-                : `book-${spec.book?.id || 'read'}`;
+                : spec.type === 'library_visit'
+                  ? `visit-${String(spec.visit?.grade_class || 'class').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${spec.visit?.visit_date || 'date'}`
+                  : `book-${spec.book?.id || 'read'}`;
           return `rabbit-receipt-${suffix}.png`;
         };
 

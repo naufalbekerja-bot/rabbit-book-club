@@ -19,6 +19,7 @@ window.RabbitTeacherView = (() => {
     initLazyReflections,
     renderPeriodFilterPills,
     renderElementaryLeaderboardList,
+    renderTeacherLeaderboardList,
     showToast,
     openModal,
     renderRightProfileCard,
@@ -50,6 +51,7 @@ window.RabbitTeacherView = (() => {
     let studentSearchQuery = '';
     let checkinSearchQuery = '';
     let checkinListOpen = true;
+    let myLogFilter = 'all';
 
     async function load() {
       data = await apiFetch(`/api/teacher/dashboard?period=${encodeURIComponent(wallPeriod)}`);
@@ -229,6 +231,100 @@ window.RabbitTeacherView = (() => {
                 },
               });
               showToast(t('t_toast_session_saved', { count: res.logged_students }));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
+    function openEditSessionModal(sess) {
+      let covCtrl = null;
+      let actCtrl = null;
+      openModal({
+        title: t('t_modal_edit_session'),
+        wide: true,
+        onClose: () => {
+          if (covCtrl) covCtrl.stopStream();
+          if (actCtrl) actCtrl.stopStream();
+        },
+        bodyHtml: `
+          <form id="teacher-edit-session-form" class="form-grid">
+            <div id="tse-err" class="form-error" style="display:none"></div>
+            <p class="field-hint">${escapeHtml(t('t_hint_session_followup_photo'))}</p>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tse-title">${escapeHtml(t('lbl_book_story_title'))}</label>
+                <input id="tse-title" class="input" type="text" required value="${escapeHtml(sess.book_title || '')}" />
+              </div>
+              <div class="field">
+                <label for="tse-date">${escapeHtml(t('lbl_date'))}</label>
+                <input id="tse-date" class="input" type="date" required value="${escapeHtml(sess.session_date || todayISO())}" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tse-author">${escapeHtml(t('lbl_author'))}</label>
+                <input id="tse-author" class="input" type="text" value="${escapeHtml(sess.book_author || '')}" />
+              </div>
+              <div class="field">
+                <label for="tse-present">${escapeHtml(t('t_lbl_student_count'))}</label>
+                <input id="tse-present" class="input" type="number" min="0" value="${Number(sess.present_count) || 0}" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              ${renderPhotoCaptureMarkup({
+                prefix: 'tse-cov',
+                label: t('lbl_cover_photo'),
+                initialImage: sess.cover_image || '',
+              })}
+              ${renderPhotoCaptureMarkup({
+                prefix: 'tse-act',
+                label: t('t_lbl_activity_photo'),
+                hint: t('t_hint_activity_photo'),
+                initialImage: sess.activity_photo || '',
+              })}
+            </div>
+            <div class="field">
+              <label for="tse-notes">${escapeHtml(t('t_lbl_class_note'))}</label>
+              <textarea id="tse-notes" class="textarea" maxlength="600">${escapeHtml(sess.notes || '')}</textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('t_btn_update_session'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          covCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'tse-cov',
+            initialImage: sess.cover_image || '',
+          });
+          actCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'tse-act',
+            initialImage: sess.activity_photo || '',
+          });
+          const errBox = body.querySelector('#tse-err');
+          body.querySelector('#teacher-edit-session-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch(`/api/teacher/sessions/${sess.id}`, {
+                method: 'PATCH',
+                body: {
+                  book_title: body.querySelector('#tse-title').value,
+                  session_date: body.querySelector('#tse-date').value,
+                  book_author: body.querySelector('#tse-author').value,
+                  present_count: Number.parseInt(body.querySelector('#tse-present').value || '0', 10),
+                  notes: body.querySelector('#tse-notes').value,
+                  cover_image: covCtrl ? covCtrl.getPhoto() : sess.cover_image || '',
+                  activity_photo: actCtrl ? actCtrl.getPhoto() : sess.activity_photo || '',
+                },
+              });
+              showToast(t('t_toast_session_updated'));
               close();
               await load();
             } catch (err) {
@@ -1129,9 +1225,17 @@ window.RabbitTeacherView = (() => {
                                 ${sess.activity_photo ? `<span class="badge badge-neutral">${escapeHtml(t('t_badge_has_activity_photo'))}</span>` : ''}
                               </div>
                             </div>
-                            <button type="button" class="btn btn-secondary btn-sm" data-t-session-receipt="${sess.id}">
-                              ${svgIcon('file', 14)} <span>${escapeHtml(t('btn_selasa_receipt'))}</span>
-                            </button>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;">
+                              <button type="button" class="btn btn-secondary btn-sm" data-t-edit-session="${sess.id}">
+                                ${svgIcon('camera', 13)} <span>${escapeHtml(t('t_btn_edit_session'))}</span>
+                              </button>
+                              <button type="button" class="btn btn-secondary btn-sm" data-t-session-receipt="${sess.id}">
+                                ${svgIcon('file', 14)} <span>${escapeHtml(t('btn_selasa_receipt'))}</span>
+                              </button>
+                              <button type="button" class="btn btn-ghost btn-sm" data-t-del-session="${sess.id}" style="color:var(--danger);">
+                                ${escapeHtml(t('t_btn_del_session'))}
+                              </button>
+                            </div>
                           </div>
                           ${sess.notes ? `<p class="journal-reflection">${escapeHtml(sess.notes)}</p>` : ''}
                           ${
@@ -1256,15 +1360,36 @@ window.RabbitTeacherView = (() => {
                 </section>
 
                 <section>
-                  <div class="section-header">
-                    <h2 class="section-title">${escapeHtml(t('journal_title', { count: myLogs.length }))}</h2>
+                  ${(() => {
+                    const libAppCount =
+                      myLogs.filter((l) => l.librarian_note || l.librarian_reaction).length +
+                      sessions.filter((s) => s.librarian_note || s.librarian_reaction).length;
+                    const peerReplyCount = myLogs.filter((l) => l.peer_comment).length;
+                    const visibleMyLogs =
+                      myLogFilter === 'appreciated'
+                        ? myLogs.filter((l) => l.librarian_note || l.librarian_reaction || l.peer_comment)
+                        : myLogs;
+                    return `
+                  <div class="section-header" style="gap:10px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <h2 class="section-title">${escapeHtml(t('journal_title', { count: visibleMyLogs.length }))}</h2>
+                      ${
+                        libAppCount > 0 || peerReplyCount > 0
+                          ? `<span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('t_appreciation_banner', { libCount: libAppCount, peerCount: peerReplyCount }))}</span>`
+                          : ''
+                      }
+                    </div>
+                    <select id="t-mylog-filter" class="select" style="width:auto;min-width:190px;">
+                      <option value="all" ${myLogFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('t_filter_logs_all'))}</option>
+                      <option value="appreciated" ${myLogFilter === 'appreciated' ? 'selected' : ''}>${escapeHtml(t('t_filter_logs_appreciated'))}</option>
+                    </select>
                   </div>
                   ${
-                    myLogs.length === 0
+                    visibleMyLogs.length === 0
                       ? `<div class="card empty-state"><h4>${escapeHtml(t('empty_journal_title'))}</h4><p>${escapeHtml(t('empty_journal_desc'))}</p></div>`
                       : `
                     <div class="journal-list">
-                      ${myLogs
+                      ${visibleMyLogs
                         .map(
                           (l) => `
                         <article class="card journal-card">
@@ -1279,6 +1404,8 @@ window.RabbitTeacherView = (() => {
                                     <span>·</span>
                                     <span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
                                     <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>
+                                    ${l.librarian_note || l.librarian_reaction ? `<span class="badge badge-orange">${escapeHtml(t('t_badge_librarian_appreciated'))}</span>` : ''}
+                                    ${l.peer_comment ? `<span class="badge badge-neutral">${escapeHtml(t('t_badge_peer_replied'))}</span>` : ''}
                                   </div>
                                 </div>
                                 <div style="display:flex;gap:6px;flex-shrink:0;">
@@ -1287,6 +1414,16 @@ window.RabbitTeacherView = (() => {
                                 </div>
                               </div>
                               <p class="journal-reflection">${escapeHtml(l.reflection || t('no_written_note'))}</p>
+                              ${
+                                l.librarian_note || l.librarian_reaction
+                                  ? `
+                                <div class="librarian-reply">
+                                  <div class="librarian-reply-label">${escapeHtml(l.librarian_reaction || '') || svgIcon('book', 14)} ${escapeHtml(t('librarian_note_label'))}</div>
+                                  <div>${escapeHtml(l.librarian_note)}</div>
+                                </div>
+                              `
+                                  : ''
+                              }
                               ${renderPeerCommentBox(l, userWithMedal, l.peer_comment_by === user.id)}
                             </div>
                           </div>
@@ -1297,13 +1434,29 @@ window.RabbitTeacherView = (() => {
                     </div>
                   `
                   }
+                    `;
+                  })()}
                 </section>
               </div>
             </section>
           `
               : activeTab === 'teacher-feed'
                 ? `
-            <section>
+            <section style="display:grid;gap:18px;">
+              <div class="card card-pad">
+                <div class="section-header" style="margin-bottom:10px;gap:10px;flex-wrap:wrap;">
+                  <div>
+                    <h2 class="section-title section-heading-row">${svgIcon('award', 19)} <span>${escapeHtml(t('rank_lib_teachers_title'))}</span></h2>
+                    <p style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(t('rank_points_formula'))}</p>
+                  </div>
+                  ${renderPeriodFilterPills(wallPeriod, 'data-wall-period')}
+                </div>
+                ${renderTeacherLeaderboardList({
+                  teachers: (data.teacher_rankings && data.teacher_rankings.teachers) || [],
+                  currentUserId: user.id,
+                })}
+              </div>
+
               <div class="section-header">
                 <div>
                   <h2 class="section-title section-heading-row">${svgIcon('message', 19)} <span>${escapeHtml(t('t_teacher_feed_title'))}</span></h2>
@@ -1361,6 +1514,16 @@ window.RabbitTeacherView = (() => {
                                 </div>
                               </div>
                               <p class="journal-reflection">${escapeHtml(p.reflection || t('logged_no_note'))}</p>
+                              ${
+                                p.librarian_note || p.librarian_reaction
+                                  ? `
+                                <div class="librarian-reply">
+                                  <div class="librarian-reply-label">${escapeHtml(p.librarian_reaction || '') || svgIcon('book', 14)} ${escapeHtml(t('librarian_note_label'))}</div>
+                                  <div>${escapeHtml(p.librarian_note)}</div>
+                                </div>
+                              `
+                                  : ''
+                              }
                               ${renderPeerCommentBox(p, userWithMedal, isMyComment)}
                             </div>
                           </div>
@@ -1642,6 +1805,26 @@ window.RabbitTeacherView = (() => {
             if (st) openCheckinModal(st);
           });
         });
+        root.querySelectorAll('[data-t-edit-session]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sess = sessions.find((s) => s.id === Number(btn.dataset.tEditSession));
+            if (sess) openEditSessionModal(sess);
+          });
+        });
+        root.querySelectorAll('[data-t-del-session]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.dataset.tDelSession);
+            const sess = sessions.find((s) => s.id === id);
+            if (!confirm(t('t_confirm_delete_session', { title: sess?.book_title || '' }))) return;
+            try {
+              await apiFetch(`/api/teacher/sessions/${id}`, { method: 'DELETE' });
+              showToast(t('t_toast_session_deleted'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
         root.querySelectorAll('[data-t-session-receipt]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const sess = sessions.find((s) => s.id === Number(btn.dataset.tSessionReceipt));
@@ -1663,6 +1846,10 @@ window.RabbitTeacherView = (() => {
 
       if (activeTab === 'my-reading') {
         root.querySelector('#btn-t-log-personal')?.addEventListener('click', () => openPersonalLogModal());
+        root.querySelector('#t-mylog-filter')?.addEventListener('change', (e) => {
+          myLogFilter = e.target.value;
+          draw();
+        });
         root.querySelector('#btn-t-add-personal')?.addEventListener('click', () => openPersonalBookModal());
         root.querySelector('#btn-t-monthly-receipt')?.addEventListener('click', () => {
           window.RabbitReceipts.openReceiptModal({
@@ -1737,6 +1924,12 @@ window.RabbitTeacherView = (() => {
       }
 
       if (activeTab === 'teacher-feed') {
+        root.querySelectorAll('[data-wall-period]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            wallPeriod = btn.dataset.wallPeriod;
+            await load();
+          });
+        });
         root.querySelectorAll('[data-t-peer-comment]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const post = (data.teacher_feed || []).find((p) => p.id === Number(btn.dataset.tPeerComment));

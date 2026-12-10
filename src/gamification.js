@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { todayISO } = require('./db');
-const { shiftDateISO, evaluateTieredBadges, getUserMedalsMap } = require('./stats');
+const { POINT_RULES, shiftDateISO, evaluateTieredBadges, getUserMedalsMap } = require('./stats');
 
 const CLAN_BADGE_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
 
@@ -93,11 +93,13 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
   );
 
   const logQuery = startDate
-    ? `SELECT user_id, COALESCE(SUM(pages_read), 0) AS pages_read, COUNT(*) AS logs_count
+    ? `SELECT user_id, COALESCE(SUM(pages_read), 0) AS pages_read, COUNT(*) AS logs_count,
+              COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS reflections_count
        FROM reading_logs
        WHERE log_date >= ?
        GROUP BY user_id`
-    : `SELECT user_id, COALESCE(SUM(pages_read), 0) AS pages_read, COUNT(*) AS logs_count
+    : `SELECT user_id, COALESCE(SUM(pages_read), 0) AS pages_read, COUNT(*) AS logs_count,
+              COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS reflections_count
        FROM reading_logs
        GROUP BY user_id`;
 
@@ -111,9 +113,20 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
        WHERE status = 'finished'
        GROUP BY user_id`;
 
-  const [logRows, bookRows, clanRows, medalsMap] = await Promise.all([
+  const visitQuery = startDate
+    ? `SELECT a.user_id, COUNT(*) AS visits_count, COALESCE(SUM(a.points), 0) AS visit_points
+       FROM class_library_visit_attendees a
+       JOIN class_library_visits v ON v.id = a.visit_id
+       WHERE v.visit_date >= ?
+       GROUP BY a.user_id`
+    : `SELECT user_id, COUNT(*) AS visits_count, COALESCE(SUM(points), 0) AS visit_points
+       FROM class_library_visit_attendees
+       GROUP BY user_id`;
+
+  const [logRows, bookRows, visitRows, clanRows, medalsMap] = await Promise.all([
     startDate ? db.all(logQuery, startDate) : db.all(logQuery),
     startDate ? db.all(bookQuery, startDate) : db.all(bookQuery),
+    startDate ? db.all(visitQuery, startDate) : db.all(visitQuery),
     db.all(
       `SELECT cm.user_id, cm.clan_id, cm.role AS clan_role, c.name AS clan_name, c.badge_color AS clan_badge_color, c.avatar_image AS clan_avatar_image
        FROM clan_members cm
@@ -124,19 +137,35 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
 
   const logsByUser = new Map(logRows.map((r) => [Number(r.user_id), r]));
   const booksByUser = new Map(bookRows.map((r) => [Number(r.user_id), r]));
+  const visitsByUser = new Map(visitRows.map((r) => [Number(r.user_id), r]));
   const clanByUser = new Map(clanRows.map((r) => [Number(r.user_id), r]));
 
   const rows = students.map((s) => {
     const l = logsByUser.get(Number(s.id));
     const b = booksByUser.get(Number(s.id));
+    const v = visitsByUser.get(Number(s.id));
     const c = clanByUser.get(Number(s.id));
+    const pagesRead = l ? Number(l.pages_read) || 0 : 0;
+    const logsCount = l ? Number(l.logs_count) || 0 : 0;
+    const reflectionsCount = l ? Number(l.reflections_count) || 0 : 0;
+    const booksFinished = b ? Number(b.books_finished) || 0 : 0;
+    const visitsCount = v ? Number(v.visits_count) || 0 : 0;
+    const visitPoints = v ? Number(v.visit_points) || 0 : 0;
+    const points =
+      pagesRead * POINT_RULES.page +
+      booksFinished * POINT_RULES.book_finished +
+      reflectionsCount * POINT_RULES.reflection +
+      visitPoints;
     return {
       ...s,
       is_elementary: isElementaryClass(s.grade_class, teacherClassSet),
       medal: medalsMap.get(Number(s.id)) || null,
-      pages_read: l ? Number(l.pages_read) || 0 : 0,
-      logs_count: l ? Number(l.logs_count) || 0 : 0,
-      books_finished: b ? Number(b.books_finished) || 0 : 0,
+      pages_read: pagesRead,
+      logs_count: logsCount,
+      reflections_count: reflectionsCount,
+      books_finished: booksFinished,
+      library_visits_count: visitsCount,
+      points,
       clan_id: c ? Number(c.clan_id) : null,
       clan_name: c ? c.clan_name : null,
       clan_badge_color: c ? c.badge_badge_color || c.clan_badge_color : null,
@@ -147,11 +176,25 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
   return { period, startDate, teacherClassSet, rows };
 }
 
+function rankStudentsByPoints(list, limit = 10) {
+  return [...list]
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.pages_read - a.pages_read ||
+        b.books_finished - a.books_finished ||
+        a.full_name.localeCompare(b.full_name)
+    )
+    .slice(0, limit)
+    .map((s, idx) => ({ ...s, rank: idx + 1 }));
+}
+
 function rankStudentsByBooks(list, limit = 10) {
   return [...list]
     .sort(
       (a, b) =>
         b.books_finished - a.books_finished ||
+        b.points - a.points ||
         b.pages_read - a.pages_read ||
         a.full_name.localeCompare(b.full_name)
     )
@@ -163,6 +206,7 @@ function rankStudentsByPages(list, limit = 10) {
   return [...list]
     .sort(
       (a, b) =>
+        b.points - a.points ||
         b.pages_read - a.pages_read ||
         b.books_finished - a.books_finished ||
         a.full_name.localeCompare(b.full_name)
@@ -178,6 +222,7 @@ async function getSchoolLeaderboards(db, { period = 'month', limit = 10 } = {}) 
   return {
     period: metrics.period,
     start_date: metrics.startDate,
+    top_by_points: rankStudentsByPoints(secondaryStudents, limit),
     top_by_books: rankStudentsByBooks(secondaryStudents, limit),
     top_by_pages: rankStudentsByPages(secondaryStudents, limit),
   };
@@ -188,6 +233,7 @@ async function getClanMemberLeaderboards(db, clanId, period = 'month') {
   const members = metrics.rows.filter((s) => s.clan_id === Number(clanId));
   return {
     period: metrics.period,
+    by_points: rankStudentsByPoints(members, members.length || 50),
     by_books: rankStudentsByBooks(members, members.length || 50),
     by_pages: rankStudentsByPages(members, members.length || 50),
   };
@@ -227,6 +273,7 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
     .map((c) => {
       const ids = memberIdsByClan.get(Number(c.id)) || [];
       let totalPages = 0;
+      let totalPoints = 0;
       let totalBooks = 0;
       let totalLogs = 0;
       let activeMembers = 0;
@@ -239,9 +286,10 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
         const st = studentMap.get(uid);
         if (st) {
           totalPages += st.pages_read;
+          totalPoints += st.points || 0;
           totalBooks += st.books_finished;
           totalLogs += st.logs_count;
-          if (st.logs_count > 0 || st.books_finished > 0) activeMembers++;
+          if (st.logs_count > 0 || st.books_finished > 0 || (st.library_visits_count || 0) > 0) activeMembers++;
         }
         const stAll = allStudentMap.get(uid);
         if (stAll) {
@@ -276,9 +324,11 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
         member_count: memberCount,
         active_members: activeMembers,
         total_pages: totalPages,
+        total_points: totalPoints,
         total_books_finished: totalBooks,
         total_logs: totalLogs,
         avg_pages_per_member: avgPages,
+        avg_points_per_member: memberCount > 0 ? Math.round(totalPoints / memberCount) : 0,
         medal: clanMedalEval.highest_medal,
         medal_summary: clanMedalEval,
         badges: clanMedalEval.badges,
@@ -286,6 +336,7 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
     })
     .sort(
       (a, b) =>
+        b.total_points - a.total_points ||
         b.total_pages - a.total_pages ||
         b.total_books_finished - a.total_books_finished ||
         b.active_members - a.active_members ||
@@ -333,6 +384,7 @@ async function getElementaryClassLeaderboard(db, rawPeriod = 'month') {
         total_students: 0,
         active_students: 0,
         total_pages: 0,
+        total_points: 0,
         books_finished: 0,
         total_logs: 0,
         storytelling_sessions: 0,
@@ -353,8 +405,9 @@ async function getElementaryClassLeaderboard(db, rawPeriod = 'month') {
     if (!st.is_elementary) continue;
     const bucket = ensureBucket(st.grade_class);
     bucket.total_students += 1;
-    if (st.logs_count > 0 || st.books_finished > 0) bucket.active_students += 1;
+    if (st.logs_count > 0 || st.books_finished > 0 || (st.library_visits_count || 0) > 0) bucket.active_students += 1;
     bucket.total_pages += st.pages_read;
+    bucket.total_points += st.points || 0;
     bucket.books_finished += st.books_finished;
     bucket.total_logs += st.logs_count;
   }
@@ -374,9 +427,12 @@ async function getElementaryClassLeaderboard(db, rawPeriod = 'month') {
       teacher_names: b.teachers.join(', ') || '-',
       avg_pages_per_student:
         b.total_students > 0 ? Math.round(b.total_pages / b.total_students) : 0,
+      avg_points_per_student:
+        b.total_students > 0 ? Math.round(b.total_points / b.total_students) : 0,
     }))
     .sort(
       (a, b) =>
+        b.total_points - a.total_points ||
         b.total_pages - a.total_pages ||
         b.books_finished - a.books_finished ||
         b.total_logs - a.total_logs ||
@@ -463,6 +519,7 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
       const rankedStudents = [...cls.students]
         .sort(
           (a, b) =>
+            b.points - a.points ||
             b.pages_read - a.pages_read ||
             b.books_finished - a.books_finished ||
             b.logs_count - a.logs_count ||
@@ -478,15 +535,18 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
           avatar_image: st.avatar_image || '',
           medal: st.medal || null,
           pages_read: st.pages_read,
+          points: st.points || 0,
           books_finished: st.books_finished,
           logs_count: st.logs_count,
+          library_visits_count: st.library_visits_count || 0,
           clan_name: st.clan_name,
           clan_badge_color: st.clan_badge_color,
         }));
 
       const totalPages = rankedStudents.reduce((acc, s) => acc + s.pages_read, 0);
+      const totalPoints = rankedStudents.reduce((acc, s) => acc + (s.points || 0), 0);
       const booksFinished = rankedStudents.reduce((acc, s) => acc + s.books_finished, 0);
-      const activeStudents = rankedStudents.filter((s) => s.logs_count > 0 || s.books_finished > 0).length;
+      const activeStudents = rankedStudents.filter((s) => s.logs_count > 0 || s.books_finished > 0 || s.library_visits_count > 0).length;
 
       return {
         grade_class: cls.grade_class,
@@ -495,6 +555,7 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
         total_students: rankedStudents.length,
         active_students: activeStudents,
         total_pages: totalPages,
+        total_points: totalPoints,
         books_finished: booksFinished,
         avg_pages_per_student:
           rankedStudents.length > 0 ? Math.round(totalPages / rankedStudents.length) : 0,
@@ -503,10 +564,115 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
     })
     .sort((a, b) => {
       if (a.is_elementary !== b.is_elementary) return a.is_elementary ? -1 : 1;
-      return b.total_pages - a.total_pages || a.grade_class.localeCompare(b.grade_class);
+      return b.total_points - a.total_points || b.total_pages - a.total_pages || a.grade_class.localeCompare(b.grade_class);
     });
 
   return { period: metrics.period, classes };
+}
+
+/**
+ * Rank all teachers by reading & library participation points.
+ */
+async function getTeacherLeaderboards(db, rawPeriod = 'month') {
+  const { period, startDate } = getPeriodBounds(rawPeriod);
+  const teachers = await db.all(
+    `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, created_at
+     FROM users
+     WHERE role = 'teacher'
+     ORDER BY LOWER(full_name) ASC`
+  );
+
+  const logQuery = startDate
+    ? `SELECT l.user_id, COALESCE(SUM(l.pages_read), 0) AS pages_read, COUNT(*) AS logs_count,
+              COALESCE(SUM(CASE WHEN LENGTH(TRIM(l.reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS reflections_count
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       WHERE u.role = 'teacher' AND l.log_date >= ?
+       GROUP BY l.user_id`
+    : `SELECT l.user_id, COALESCE(SUM(l.pages_read), 0) AS pages_read, COUNT(*) AS logs_count,
+              COALESCE(SUM(CASE WHEN LENGTH(TRIM(l.reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS reflections_count
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       WHERE u.role = 'teacher'
+       GROUP BY l.user_id`;
+
+  const bookQuery = startDate
+    ? `SELECT b.user_id, COUNT(*) AS books_finished
+       FROM books b
+       JOIN users u ON u.id = b.user_id
+       WHERE u.role = 'teacher' AND b.status = 'finished' AND COALESCE(NULLIF(b.finished_at, ''), SUBSTR(b.updated_at, 1, 10)) >= ?
+       GROUP BY b.user_id`
+    : `SELECT b.user_id, COUNT(*) AS books_finished
+       FROM books b
+       JOIN users u ON u.id = b.user_id
+       WHERE u.role = 'teacher' AND b.status = 'finished'
+       GROUP BY b.user_id`;
+
+  const visitQuery = startDate
+    ? `SELECT a.user_id, COUNT(*) AS visits_count, COALESCE(SUM(a.points), 0) AS visit_points
+       FROM class_library_visit_attendees a
+       JOIN class_library_visits v ON v.id = a.visit_id
+       WHERE a.attendee_role = 'teacher' AND v.visit_date >= ?
+       GROUP BY a.user_id`
+    : `SELECT user_id, COUNT(*) AS visits_count, COALESCE(SUM(points), 0) AS visit_points
+       FROM class_library_visit_attendees
+       WHERE attendee_role = 'teacher'
+       GROUP BY user_id`;
+
+  const [logRows, bookRows, visitRows, medalsMap] = await Promise.all([
+    startDate ? db.all(logQuery, startDate) : db.all(logQuery),
+    startDate ? db.all(bookQuery, startDate) : db.all(bookQuery),
+    startDate ? db.all(visitQuery, startDate) : db.all(visitQuery),
+    getUserMedalsMap(db),
+  ]);
+
+  const logsByUser = new Map(logRows.map((r) => [Number(r.user_id), r]));
+  const booksByUser = new Map(bookRows.map((r) => [Number(r.user_id), r]));
+  const visitsByUser = new Map(visitRows.map((r) => [Number(r.user_id), r]));
+
+  const ranked = teachers
+    .map((tc) => {
+      const l = logsByUser.get(Number(tc.id));
+      const b = booksByUser.get(Number(tc.id));
+      const v = visitsByUser.get(Number(tc.id));
+      const pagesRead = l ? Number(l.pages_read) || 0 : 0;
+      const logsCount = l ? Number(l.logs_count) || 0 : 0;
+      const reflectionsCount = l ? Number(l.reflections_count) || 0 : 0;
+      const booksFinished = b ? Number(b.books_finished) || 0 : 0;
+      const visitsCount = v ? Number(v.visits_count) || 0 : 0;
+      const visitPoints = v ? Number(v.visit_points) || 0 : 0;
+      const points =
+        pagesRead * POINT_RULES.page +
+        booksFinished * POINT_RULES.book_finished +
+        reflectionsCount * POINT_RULES.reflection +
+        visitPoints;
+
+      return {
+        id: Number(tc.id),
+        username: tc.username,
+        full_name: tc.full_name,
+        grade_class: tc.grade_class,
+        avatar_color: tc.avatar_color,
+        avatar_image: tc.avatar_image || '',
+        medal: medalsMap.get(Number(tc.id)) || null,
+        pages_read: pagesRead,
+        books_finished: booksFinished,
+        logs_count: logsCount,
+        reflections_count: reflectionsCount,
+        library_visits_count: visitsCount,
+        points,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.pages_read - a.pages_read ||
+        b.books_finished - a.books_finished ||
+        a.full_name.localeCompare(b.full_name)
+    )
+    .map((tRow, idx) => ({ ...tRow, rank: idx + 1 }));
+
+  return { period, teachers: ranked };
 }
 
 module.exports = {
@@ -524,5 +690,6 @@ module.exports = {
   getClanMemberLeaderboards,
   getElementaryClassLeaderboard,
   getAllClassesStudentRankings,
+  getTeacherLeaderboards,
   removeMemberFromClan,
 };

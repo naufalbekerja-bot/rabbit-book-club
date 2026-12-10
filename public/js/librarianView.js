@@ -21,6 +21,7 @@ window.RabbitLibrarianView = (() => {
     renderPeriodFilterPills,
     renderDualStudentLeaderboards,
     renderElementaryLeaderboardList,
+    renderTeacherLeaderboardList,
     showToast,
     openModal,
     renderRightProfileCard,
@@ -157,6 +158,7 @@ window.RabbitLibrarianView = (() => {
     let overview = null;
     let settings = null;
     let classDirectory = [];
+    let classDirTeachers = [];
     let classSearchQuery = '';
     let classLevelFilter = 'all';
     let selectedClassName = '';
@@ -168,6 +170,7 @@ window.RabbitLibrarianView = (() => {
     let feedSearchQuery = '';
     let feedClassFilter = 'all';
     let feedStatusFilter = 'all';
+    let feedRoleFilter = 'all';
     let rankPeriod = 'month';
     let selectedRankClass = '';
     const openRankSections = {
@@ -175,6 +178,7 @@ window.RabbitLibrarianView = (() => {
       inclass: false,
       school: false,
       clans: false,
+      teachers: false,
     };
 
     function renderRankAccordion({ id, icon, title, subtitle, countBadge = '', bodyHtml = '' }) {
@@ -222,6 +226,7 @@ window.RabbitLibrarianView = (() => {
       overview = ov;
       settings = st;
       classDirectory = clsRes.classes || [];
+      classDirTeachers = clsRes.teachers_list || [];
       if (selectedClassName) {
         try {
           selectedClassDetail = await apiFetch(`/api/librarian/classes/${encodeURIComponent(selectedClassName)}`);
@@ -1262,6 +1267,119 @@ window.RabbitLibrarianView = (() => {
       });
     }
 
+    function openClassLibraryVisitModal(gradeClass) {
+      const clsEntry = (classDirectory || []).find(
+        (c) => String(c.grade_class || '').toLowerCase() === String(gradeClass || '').toLowerCase()
+      );
+      const clsStudentsCount =
+        selectedClassDetail &&
+        String(selectedClassDetail.grade_class || '').toLowerCase() === String(gradeClass || '').toLowerCase()
+          ? (selectedClassDetail.students || []).length
+          : clsEntry
+            ? clsEntry.student_count || 0
+            : 0;
+      const teacherPool =
+        (selectedClassDetail && selectedClassDetail.all_teachers) ||
+        classDirTeachers ||
+        (settings && settings.teachers) ||
+        [];
+      const homeroomMatch = teacherPool.find(
+        (tc) => String(tc.grade_class || '').toLowerCase() === String(gradeClass || '').toLowerCase()
+      );
+      let photoCtrl = null;
+      const isId = window.RabbitI18n.getLang() === 'id';
+
+      openModal({
+        title: t('lib_visit_modal_title', { cls: gradeClass }),
+        wide: true,
+        onClose: () => {
+          if (photoCtrl) photoCtrl.stopStream();
+        },
+        bodyHtml: `
+          <form id="lib-class-visit-form" class="form-grid">
+            <div id="lv-err" class="form-error" style="display:none"></div>
+            <div class="callout-info" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;font-size:0.86rem;color:#14532d;">
+              ${escapeHtml(t('lib_visit_hint', { count: clsStudentsCount }))}
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="lv-teacher">${escapeHtml(t('lib_visit_lbl_teacher'))}</label>
+                <select id="lv-teacher" class="select">
+                  <option value="">${escapeHtml(t('lib_visit_no_teacher'))}</option>
+                  ${teacherPool
+                    .map(
+                      (tc) => `<option value="${tc.id}" ${homeroomMatch && Number(homeroomMatch.id) === Number(tc.id) ? 'selected' : ''}>${escapeHtml(tc.full_name)}${tc.grade_class ? ` (${escapeHtml(tc.grade_class)})` : ''}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="lv-date">${escapeHtml(t('lib_visit_lbl_date'))}</label>
+                <input id="lv-date" class="input" type="date" required value="${new Date().toISOString().slice(0, 10)}" />
+              </div>
+            </div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'lv-photo',
+              label: t('lib_visit_lbl_photo'),
+            })}
+            <div class="field">
+              <label for="lv-notes">${escapeHtml(t('lib_visit_lbl_notes'))}</label>
+              <textarea id="lv-notes" class="textarea" maxlength="600" placeholder="${escapeHtml(t('lib_visit_ph_notes'))}"></textarea>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" id="lv-open-receipt" checked />
+              <span>${escapeHtml(isId ? 'Buka Struk Kunjungan (siap bagikan) setelah disimpan' : 'Open Visit Receipt after saving')}</span>
+            </label>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('lib_visit_btn_save'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          photoCtrl = bindPhotoCaptureControls(body, { prefix: 'lv-photo' });
+          const errBox = body.querySelector('#lv-err');
+          body.querySelector('#lib-class-visit-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            const shouldOpenReceipt = Boolean(body.querySelector('#lv-open-receipt')?.checked);
+            try {
+              const teacherVal = body.querySelector('#lv-teacher').value;
+              const res = await apiFetch(
+                `/api/librarian/classes/${encodeURIComponent(gradeClass)}/library-visit`,
+                {
+                  method: 'POST',
+                  body: {
+                    teacher_id: teacherVal ? Number(teacherVal) : null,
+                    visit_date: body.querySelector('#lv-date').value,
+                    notes: body.querySelector('#lv-notes').value,
+                    activity_photo: photoCtrl ? photoCtrl.getPhoto() : '',
+                  },
+                }
+              );
+              showToast(t('lib_visit_toast_saved', { cls: gradeClass, count: res.attendees_recorded || 0 }));
+              close();
+              if (selectedClassName && selectedClassName.toLowerCase() === gradeClass.toLowerCase()) {
+                selectedClassDetail = await apiFetch(
+                  `/api/librarian/classes/${encodeURIComponent(selectedClassName)}`
+                );
+              }
+              await load();
+              if (shouldOpenReceipt && res.visit && window.RabbitReceipts) {
+                window.RabbitReceipts.openReceiptModal({
+                  type: 'library_visit',
+                  visit: res.visit,
+                  user,
+                });
+              }
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
     function filteredStudents() {
       if (!overview) return [];
       const q = searchQuery.trim().toLowerCase();
@@ -1510,11 +1628,67 @@ window.RabbitLibrarianView = (() => {
                                       : ''
                                 }
                               </div>
-                              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                                 <span class="badge badge-neutral">${escapeHtml(t('lib_classes_students_title', { count: (d.students || []).length }))}</span>
                                 ${(d.carts || []).map((ct) => `<span class="badge badge-library">${escapeHtml(ct.name)} (${ct.book_count})</span>`).join('')}
+                                <button type="button" class="btn btn-primary btn-sm" id="btn-class-library-visit">
+                                  ${svgIcon('award', 14)} <span>${escapeHtml(t('lib_visit_btn'))}</span>
+                                </button>
                               </div>
                             </div>
+                          </div>
+
+                          <div class="card card-pad">
+                            <div class="section-header" style="margin-bottom:12px;">
+                              <h3 class="section-title section-heading-row">${svgIcon('award', 18)} <span>${escapeHtml(t('lib_visit_section_title'))}</span></h3>
+                              <span class="badge badge-green">${escapeHtml(t('lib_visit_stat', { count: (d.library_visits || []).length }))}</span>
+                            </div>
+                            ${
+                              (d.library_visits || []).length === 0
+                                ? `<p style="color:var(--text-muted);font-size:0.9rem;">${escapeHtml(t('lib_visit_empty'))}</p>`
+                                : `
+                              <div class="journal-list">
+                                ${d.library_visits
+                                  .map(
+                                    (v) => `
+                                  <article class="card journal-card">
+                                    <div class="book-card-row">
+                                      ${
+                                        v.activity_photo
+                                          ? `<img src="${escapeHtml(v.activity_photo)}" alt="Foto kunjungan" style="width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;" />`
+                                          : `<div style="width:56px;height:56px;border-radius:12px;background:#ecfdf5;color:#1F4D3A;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${svgIcon('school', 24)}</div>`
+                                      }
+                                      <div style="flex:1;min-width:0;">
+                                        <div class="journal-head" style="gap:8px;flex-wrap:wrap;">
+                                          <div>
+                                            <div class="journal-book">${escapeHtml(t('lib_visit_btn'))} · ${escapeHtml(t('role_class_prefix', { cls: v.grade_class }))}</div>
+                                            <div class="journal-meta">
+                                              <span>${escapeHtml(formatDate(v.visit_date))}</span>
+                                              <span>·</span>
+                                              <span>${escapeHtml(v.teacher_name ? `${t('lib_visit_lbl_teacher').split('(')[0].trim()}: ${v.teacher_name}` : t('lib_visit_no_teacher'))}</span>
+                                              <span class="badge badge-green">${escapeHtml(t('lib_visit_participants', { count: v.student_count || 0 }))}</span>
+                                              <span class="badge badge-orange">+15 pts</span>
+                                            </div>
+                                          </div>
+                                          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                            <button type="button" class="btn btn-secondary btn-sm" data-class-visit-receipt="${v.id}">
+                                              ${svgIcon('file', 13)} <span>${escapeHtml(t('lib_visit_receipt_btn'))}</span>
+                                            </button>
+                                            <button type="button" class="btn btn-ghost btn-sm" data-class-visit-del="${v.id}" style="color:var(--danger);">
+                                              ${escapeHtml(t('t_btn_del_session'))}
+                                            </button>
+                                          </div>
+                                        </div>
+                                        ${v.notes ? `<p class="journal-reflection">${escapeHtml(v.notes)}</p>` : ''}
+                                      </div>
+                                    </div>
+                                  </article>
+                                `
+                                  )
+                                  .join('')}
+                              </div>
+                            `
+                            }
                           </div>
 
                           ${
@@ -1591,7 +1765,6 @@ window.RabbitLibrarianView = (() => {
                                           <div class="rank-name-row">
                                             <strong>${escapeHtml(st.full_name)}</strong>
                                             ${renderMedalBadge(st.medal, 'sm')}
-                                            ${renderMedalBadge(st.medal, 'sm')}
                                             <span style="font-size:0.78rem;color:var(--text-muted);">@${escapeHtml(st.username)}</span>
                                             ${
                                               !d.is_elementary
@@ -1661,7 +1834,7 @@ window.RabbitLibrarianView = (() => {
                             ${visibleClasses
                               .map(
                                 (c) => `
-                              <button type="button" class="card class-dir-card ${c.is_active ? 'is-active' : 'is-inactive'}" data-open-class="${escapeHtml(c.grade_class)}">
+                              <div class="card class-dir-card ${c.is_active ? 'is-active' : 'is-inactive'}" data-open-class="${escapeHtml(c.grade_class)}" role="button" tabindex="0" style="cursor:pointer;">
                                 <div class="class-dir-top">
                                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                                     <strong class="class-dir-name">${escapeHtml(t('role_class_prefix', { cls: c.grade_class }))}</strong>
@@ -1681,12 +1854,18 @@ window.RabbitLibrarianView = (() => {
                                   <span>·</span>
                                   <span>${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.pages_week }))}</span>
                                   ${c.is_elementary ? `<span>·</span><span>${escapeHtml(t('lib_classes_sessions_stat', { count: c.sessions_total }))}</span>` : ''}
+                                  ${c.visits_total ? `<span>·</span><span>${escapeHtml(t('lib_visit_stat', { count: c.visits_total }))}</span>` : ''}
                                 </div>
-                                <div class="class-dir-foot">
+                                <div class="class-dir-foot" style="gap:8px;flex-wrap:wrap;">
                                   <span>${escapeHtml(t('lib_classes_last_activity'))} ${c.last_activity_date ? escapeHtml(formatDate(c.last_activity_date)) : escapeHtml(t('never'))}</span>
-                                  <span class="class-dir-open">${escapeHtml(t('btn_view_journal'))} →</span>
+                                  <div style="display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;">
+                                    <button type="button" class="btn btn-secondary btn-sm" data-quick-visit="${escapeHtml(c.grade_class)}">
+                                      ${svgIcon('award', 13)} <span>${escapeHtml(t('lib_visit_btn'))}</span>
+                                    </button>
+                                    <span class="class-dir-open">${escapeHtml(t('btn_view_journal'))} →</span>
+                                  </div>
                                 </div>
-                              </button>
+                              </div>
                             `
                               )
                               .join('')}
@@ -1700,6 +1879,9 @@ window.RabbitLibrarianView = (() => {
                 ? (() => {
                     const qFeed = feedSearchQuery.trim().toLowerCase();
                     const visibleFeedLogs = recent_logs.filter((l) => {
+                      const isTeacherEntry = l.feed_type === 'teacher_session' || l.student_role === 'teacher';
+                      if (feedRoleFilter === 'student' && isTeacherEntry) return false;
+                      if (feedRoleFilter === 'teacher' && !isTeacherEntry) return false;
                       if (feedClassFilter !== 'all' && l.student_class !== feedClassFilter) return false;
                       const hasFeedback = Boolean(l.librarian_note || l.librarian_reaction);
                       if (feedStatusFilter === 'unreviewed' && hasFeedback) return false;
@@ -1715,6 +1897,11 @@ window.RabbitLibrarianView = (() => {
                     return `
             <div class="filter-bar">
               <input id="lib-feed-search" class="input" type="search" placeholder="${escapeHtml(t('feed_filter_search_ph'))}" value="${escapeHtml(feedSearchQuery)}" />
+              <select id="lib-feed-role" class="select">
+                <option value="all" ${feedRoleFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('feed_filter_all_roles'))}</option>
+                <option value="student" ${feedRoleFilter === 'student' ? 'selected' : ''}>${escapeHtml(t('feed_filter_role_student'))}</option>
+                <option value="teacher" ${feedRoleFilter === 'teacher' ? 'selected' : ''}>${escapeHtml(t('feed_filter_role_teacher'))}</option>
+              </select>
               <select id="lib-feed-class" class="select">
                 <option value="all">${escapeHtml(t('feed_filter_all_classes'))}</option>
                 ${classes
@@ -1835,8 +2022,9 @@ window.RabbitLibrarianView = (() => {
 
                             <div class="clan-metrics-row" style="margin-bottom:14px;">
                               <span class="badge badge-neutral">${escapeHtml(t('rank_sd_active_unit', { active: activeClsObj.active_students, total: activeClsObj.total_students }))}</span>
+                              <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: activeClsObj.total_points || 0 }))}</span>
                               <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: activeClsObj.total_pages }))}</span>
-                              <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: activeClsObj.books_finished }))}</span>
+                              <span class="badge badge-neutral">${escapeHtml(t('rank_unit_books', { count: activeClsObj.books_finished }))}</span>
                               <span class="badge badge-neutral">${escapeHtml(t('rank_sd_avg_unit', { avg: activeClsObj.avg_pages_per_student }))}</span>
                               ${activeClsObj.teacher_names ? `<span class="badge badge-green">${escapeHtml(activeClsObj.teacher_names)}</span>` : ''}
                             </div>
@@ -1878,8 +2066,9 @@ window.RabbitLibrarianView = (() => {
                                         </div>
                                       </div>
                                       <div class="sd-rank-badges">
+                                        <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: st.points || 0 }))}</span>
                                         <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: st.pages_read }))}</span>
-                                        <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: st.books_finished }))}</span>
+                                        <span class="badge badge-neutral">${escapeHtml(t('rank_unit_books', { count: st.books_finished }))}</span>
                                         <button type="button" class="btn btn-secondary btn-sm" data-rank-view-student="${st.id}">${escapeHtml(t('btn_view_journal'))}</button>
                                       </div>
                                     </div>
@@ -1890,6 +2079,7 @@ window.RabbitLibrarianView = (() => {
                           `;
 
                       const schoolBodyHtml = renderDualStudentLeaderboards({
+                        topByPoints: rk.school_top_points || rk.school_top_pages || [],
                         topByBooks: rk.school_top_books || [],
                         topByPages: rk.school_top_pages || [],
                       });
@@ -1926,8 +2116,9 @@ window.RabbitLibrarianView = (() => {
                                     </div>
                                     ${c.description ? `<p class="clan-desc">${escapeHtml(c.description)}</p>` : ''}
                                     <div class="clan-metrics-row" style="margin-bottom:10px;">
+                                      <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: c.total_points || 0 }))}</span>
                                       <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.total_pages }))}</span>
-                                      <span class="badge badge-green">${svgIcon('book', 13)} ${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
+                                      <span class="badge badge-neutral">${escapeHtml(t('rank_unit_books', { count: c.total_books_finished }))}</span>
                                       <span class="badge badge-neutral">${escapeHtml(t('clan_avg_stat', { avg: c.avg_pages_per_member }))}</span>
                                     </div>
                                     ${
@@ -1999,6 +2190,17 @@ window.RabbitLibrarianView = (() => {
                             subtitle: t('lib_clan_mod_sub'),
                             countBadge: `${clans.length}`,
                             bodyHtml: clansBodyHtml,
+                          })}
+
+                          ${renderRankAccordion({
+                            id: 'teachers',
+                            icon: 'award',
+                            title: t('rank_lib_teachers_title'),
+                            subtitle: t('rank_lib_teachers_desc'),
+                            countBadge: `${(rk.teacher_rankings || []).length}`,
+                            bodyHtml: renderTeacherLeaderboardList({
+                              teachers: rk.teacher_rankings || [],
+                            }),
                           })}
                         </section>
                       `;
@@ -2249,6 +2451,7 @@ window.RabbitLibrarianView = (() => {
             openStudentDetail(Number(notif.actor_user_id));
           } else {
             activeTab = 'feed';
+            feedRoleFilter = 'all';
             feedClassFilter = 'all';
             feedStatusFilter = 'all';
             feedSearchQuery = '';
@@ -2320,8 +2523,51 @@ window.RabbitLibrarianView = (() => {
           draw();
         });
 
+        root.querySelectorAll('[data-quick-visit]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openClassLibraryVisitModal(btn.dataset.quickVisit);
+          });
+        });
+
         root.querySelectorAll('[data-open-class]').forEach((btn) => {
           btn.addEventListener('click', () => openClassDetail(btn.dataset.openClass));
+        });
+
+        root.querySelector('#btn-class-library-visit')?.addEventListener('click', () => {
+          if (selectedClassName) openClassLibraryVisitModal(selectedClassName);
+        });
+
+        root.querySelectorAll('[data-class-visit-receipt]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const vId = Number(btn.dataset.classVisitReceipt);
+            const visit = (selectedClassDetail?.library_visits || []).find((v) => Number(v.id) === vId);
+            if (visit && window.RabbitReceipts) {
+              window.RabbitReceipts.openReceiptModal({
+                type: 'library_visit',
+                visit,
+                user,
+              });
+            }
+          });
+        });
+
+        root.querySelectorAll('[data-class-visit-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!confirm(t('lib_visit_confirm_delete'))) return;
+            try {
+              await apiFetch(`/api/librarian/library-visits/${btn.dataset.classVisitDel}`, {
+                method: 'DELETE',
+              });
+              showToast(t('lib_visit_toast_deleted'));
+              selectedClassDetail = await apiFetch(
+                `/api/librarian/classes/${encodeURIComponent(selectedClassName)}`
+              );
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
         });
 
         root.querySelectorAll('[data-class-view-student]').forEach((btn) => {
@@ -2351,6 +2597,11 @@ window.RabbitLibrarianView = (() => {
             nextEl.focus();
             if (pos !== null) nextEl.setSelectionRange(pos, pos);
           }
+        });
+        root.querySelector('#lib-feed-role')?.addEventListener('change', (e) => {
+          feedRoleFilter = e.target.value;
+          resetLazyCount('librarian_feed');
+          draw();
         });
         root.querySelector('#lib-feed-class')?.addEventListener('change', (e) => {
           feedClassFilter = e.target.value;

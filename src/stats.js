@@ -15,6 +15,12 @@ function dayShortLabel(isoDate) {
 }
 
 const TIER_ORDER = ['bronze', 'silver', 'gold'];
+const POINT_RULES = {
+  page: 1,
+  book_finished: 20,
+  reflection: 5,
+  class_library_visit: 15,
+};
 
 const READER_BADGE_SPECS = [
   { id: 'finisher', key: 'books_finished', targets: { bronze: 1, silver: 5, gold: 12 } },
@@ -156,10 +162,25 @@ async function computeStudentStats(db, userId) {
     });
   }
 
+  const visitSummary =
+    (await db.get(
+      `SELECT COUNT(*) AS visits_count, COALESCE(SUM(points), 0) AS visit_points
+       FROM class_library_visit_attendees
+       WHERE user_id = ?`,
+      userId
+    )) || {};
+
   const totalPagesLogged = Number(logSummary.total_pages_logged) || 0;
   const totalLogs = Number(logSummary.total_logs) || 0;
   const pagesThisMonth = Number(logSummary.pages_this_month) || 0;
   const reviewCount = Number(logSummary.review_count) || 0;
+  const classVisitsCount = Number(visitSummary.visits_count) || 0;
+  const classVisitPoints = Number(visitSummary.visit_points) || 0;
+  const totalPoints =
+    totalPagesLogged * POINT_RULES.page +
+    booksFinished * POINT_RULES.book_finished +
+    reviewCount * POINT_RULES.reflection +
+    classVisitPoints;
 
   const medalEval = evaluateTieredBadges(READER_BADGE_SPECS, {
     books_finished: booksFinished,
@@ -181,6 +202,8 @@ async function computeStudentStats(db, userId) {
     logs_this_week: Number(logSummary.logs_this_week) || 0,
     pages_this_month: pagesThisMonth,
     review_count: reviewCount,
+    class_visits_count: classVisitsCount,
+    points: totalPoints,
     last_log_date: logSummary.last_log_date || null,
     streak_days: streakDays,
     weekly_activity: weeklyActivity,
@@ -243,6 +266,7 @@ async function getUserMedalsMap(db) {
 
 module.exports = {
   TIER_ORDER,
+  POINT_RULES,
   READER_BADGE_SPECS,
   evaluateTieredBadges,
   shiftDateISO,
