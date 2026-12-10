@@ -629,7 +629,6 @@ window.RabbitTeacherView = (() => {
                   <h2 class="section-title">${escapeHtml(t('t_checkin_heading'))}</h2>
                   <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('t_checkin_sub'))}</p>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" id="btn-t-session-inline">${escapeHtml(t('t_btn_storytelling_session'))}</button>
               </div>
 
               <div class="student-tap-grid">
@@ -950,7 +949,6 @@ window.RabbitTeacherView = (() => {
       root.querySelector('#btn-t-add-student').addEventListener('click', openAddStudentModal);
 
       if (activeTab === 'selasa') {
-        root.querySelector('#btn-t-session-inline').addEventListener('click', openSessionModal);
         root.querySelectorAll('[data-checkin-student]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const st = students.find((s) => s.id === Number(btn.dataset.checkinStudent));

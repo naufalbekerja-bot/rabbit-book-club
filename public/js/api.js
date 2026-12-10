@@ -1425,8 +1425,12 @@ window.RabbitUI = (() => {
       })
       .join('<span class="live-ticker-sep" aria-hidden="true">•</span>');
 
-    // Duplicate items cleanly in track so marquee scrolls seamlessly in a continuous loop
-    const durationSec = Math.max(20, Math.round(liveState.tickerItems.length * 7.5));
+    // Duplicate items cleanly in track so marquee scrolls gently and stays comfortable to read
+    const totalChars = liveState.tickerItems.reduce((sum, ev) => {
+      const msg = lang === 'id' ? ev.message_id : ev.message_en;
+      return sum + String(msg || '').length + 8;
+    }, 0);
+    const durationSec = Math.max(55, Math.round(totalChars * 0.22));
     track.style.animationDuration = `${durationSec}s`;
     track.innerHTML = `<div class="live-ticker-group">${chunkHtml}<span class="live-ticker-sep" aria-hidden="true">•</span></div><div class="live-ticker-group" aria-hidden="true">${chunkHtml}<span class="live-ticker-sep">•</span></div>`;
   }
