@@ -692,11 +692,12 @@ function createClubRoutes(db, authMiddleware) {
     const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 12));
 
     let events;
+    const excludeTeacherPersonal = "NOT (actor_role = 'teacher' AND event_type IN ('add_book', 'reading_log', 'book_review'))";
     if (sinceId > 0) {
       events = await db.all(
         `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
          FROM activity_events
-         WHERE id > ?
+         WHERE id > ? AND ${excludeTeacherPersonal}
          ORDER BY id ASC
          LIMIT ?`,
         sinceId,
@@ -706,6 +707,7 @@ function createClubRoutes(db, authMiddleware) {
       const recentDesc = await db.all(
         `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
          FROM activity_events
+         WHERE ${excludeTeacherPersonal}
          ORDER BY id DESC
          LIMIT ?`,
         limit

@@ -1091,10 +1091,6 @@ window.RabbitLibrarianView = (() => {
               <form id="lib-add-cart-book" class="form-grid" style="background:var(--bg);padding:14px;border-radius:12px;border:1px solid var(--border);">
                 <div id="lcb-err" class="form-error" style="display:none"></div>
                 <strong style="font-size:0.95rem;">${escapeHtml(t('t_btn_add_cart_book'))}</strong>
-                <div class="isbn-row">
-                  <input id="lcb-isbn" class="input" type="text" placeholder="${escapeHtml(t('ph_isbn'))}" />
-                  <button type="button" class="btn btn-primary btn-sm" id="lcb-isbn-find">${escapeHtml(t('btn_find_isbn'))}</button>
-                </div>
                 <div class="form-row-2">
                   <div class="field">
                     <label for="lcb-title">${escapeHtml(t('lbl_book_title'))}</label>
@@ -1156,29 +1152,6 @@ window.RabbitLibrarianView = (() => {
               facingMode: 'environment',
             });
 
-            const findBtn = body.querySelector('#lcb-isbn-find');
-            findBtn.addEventListener('click', async () => {
-              const code = body.querySelector('#lcb-isbn').value.trim();
-              if (!code) return;
-              errBox.style.display = 'none';
-              findBtn.disabled = true;
-              try {
-                const r = await apiFetch(`/api/books/isbn/${encodeURIComponent(code)}`);
-                if (r.book) {
-                  if (r.book.title) body.querySelector('#lcb-title').value = r.book.title;
-                  if (r.book.author) body.querySelector('#lcb-author').value = r.book.author;
-                  if (r.book.total_pages) body.querySelector('#lcb-pages').value = r.book.total_pages;
-                  if (r.book.cover_image && !photoCtrl.getPhoto()) photoCtrl.setPhoto(r.book.cover_image);
-                  showToast(t('toast_isbn_found'));
-                }
-              } catch (err) {
-                errBox.textContent = err.message;
-                errBox.style.display = 'block';
-              } finally {
-                findBtn.disabled = false;
-              }
-            });
-
             body.querySelector('#lib-add-cart-book').addEventListener('submit', async (e) => {
               e.preventDefault();
               errBox.style.display = 'none';
@@ -1186,7 +1159,7 @@ window.RabbitLibrarianView = (() => {
                 await apiFetch(`/api/librarian/carts/${cartId}/books`, {
                   method: 'POST',
                   body: {
-                    isbn: body.querySelector('#lcb-isbn').value,
+                    isbn: '',
                     title: body.querySelector('#lcb-title').value,
                     author: body.querySelector('#lcb-author').value,
                     total_pages: Number.parseInt(body.querySelector('#lcb-pages').value, 10) || 32,
@@ -1218,13 +1191,6 @@ window.RabbitLibrarianView = (() => {
                   showToast(err.message, true);
                 }
               });
-            });
-
-            initLazyReflections(body, {
-              listSelector: '.journal-list',
-              itemSelector: '.journal-card',
-              scrollRoot: body.closest('.modal-panel'),
-              stateKey: `lib_student_${studentId}`,
             });
           },
         });
@@ -1782,7 +1748,11 @@ window.RabbitLibrarianView = (() => {
                               <div>
                                 <strong>${escapeHtml(l.student_name)}</strong>
                                 ${renderMedalBadge(l.student_medal, 'sm')}
-                                <span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t('role_class_prefix', { cls: l.student_class }))}</span>
+                                ${
+                                  l.feed_type === 'teacher_session' || l.student_role === 'teacher'
+                                    ? `<span class="badge badge-orange" style="margin-left:4px;">${escapeHtml(t('role_teacher_prefix', { cls: l.student_class }))}</span>`
+                                    : `<span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t('role_class_prefix', { cls: l.student_class }))}</span>`
+                                }
                                 <span style="color:var(--text-muted);"> · ${escapeHtml(l.book_title)}</span>
                                 ${renderSourceBadge(l.book_source)}
                               </div>
@@ -2279,8 +2249,17 @@ window.RabbitLibrarianView = (() => {
             openStudentDetail(Number(notif.actor_user_id));
           } else {
             activeTab = 'feed';
+            feedClassFilter = 'all';
+            feedStatusFilter = 'all';
+            feedSearchQuery = '';
             sessionStorage.setItem('rabbit_librarian_tab', activeTab);
             draw();
+            if (notif.target_id && (notif.event_type === 'book_review' || notif.event_type === 'reading_log')) {
+              const logObj = recent_logs.find(
+                (l) => l.feed_type !== 'teacher_session' && Number(l.id) === Number(notif.target_id)
+              );
+              if (logObj) openFeedbackModal(logObj, load);
+            }
           }
         },
       });

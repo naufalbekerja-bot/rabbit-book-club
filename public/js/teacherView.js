@@ -48,6 +48,8 @@ window.RabbitTeacherView = (() => {
     let activeTab = sessionStorage.getItem('rabbit_teacher_tab') || 'selasa'; // 'selasa' | 'cart' | 'students' | 'wall'
     let wallPeriod = 'month';
     let studentSearchQuery = '';
+    let checkinSearchQuery = '';
+    let checkinListOpen = true;
 
     async function load() {
       data = await apiFetch(`/api/teacher/dashboard?period=${encodeURIComponent(wallPeriod)}`);
@@ -608,6 +610,17 @@ window.RabbitTeacherView = (() => {
             initialImage: existingBook?.cover_image || '',
             facingMode: 'environment',
           });
+          const statusSel = body.querySelector('#tpb-status');
+          const totalIn = body.querySelector('#tpb-total');
+          const curIn = body.querySelector('#tpb-current');
+          const syncTeacherFinishedPages = () => {
+            if (statusSel.value === 'finished') {
+              const tot = Number.parseInt(totalIn.value, 10);
+              if (Number.isInteger(tot) && tot > 0) curIn.value = tot;
+            }
+          };
+          statusSel.addEventListener('change', syncTeacherFinishedPages);
+          totalIn.addEventListener('change', syncTeacherFinishedPages);
           const errBox = body.querySelector('#tpb-err');
           body.querySelector('#t-pbook-form').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -742,6 +755,61 @@ window.RabbitTeacherView = (() => {
               } else {
                 showToast(t('toast_log_saved'));
               }
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
+    function openPersonalEditLogModal(log) {
+      openModal({
+        title: t('modal_edit_log', { title: log.book_title }),
+        bodyHtml: `
+          <form id="t-pedit-log-form" class="form-grid">
+            <div id="tpel-err" class="form-error" style="display:none"></div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tpel-date">${escapeHtml(t('lbl_date'))}</label>
+                <input id="tpel-date" class="input" type="date" required value="${escapeHtml(log.log_date)}" />
+              </div>
+              <div class="field">
+                <label for="tpel-tag">${escapeHtml(t('lbl_entry_tag'))}</label>
+                <select id="tpel-tag" class="select">
+                  ${TAG_OPTIONS.map(
+                    (tag) => `<option value="${escapeHtml(tag)}" ${tag === log.tag ? 'selected' : ''}>${escapeHtml(translateTag(tag))}</option>`
+                  ).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="tpel-reflection">${escapeHtml(t('lbl_reflection'))}</label>
+              <textarea id="tpel-reflection" class="textarea">${escapeHtml(log.reflection || '')}</textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:10px;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const errBox = body.querySelector('#tpel-err');
+          body.querySelector('#t-pedit-log-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch(`/api/teacher/personal/logs/${log.id}`, {
+                method: 'PATCH',
+                body: {
+                  log_date: body.querySelector('#tpel-date').value,
+                  tag: body.querySelector('#tpel-tag').value,
+                  reflection: body.querySelector('#tpel-reflection').value,
+                },
+              });
+              showToast(t('toast_log_updated'));
               close();
               await load();
             } catch (err) {
@@ -898,8 +966,17 @@ window.RabbitTeacherView = (() => {
               }
             </div>
             <div class="hero-cta">
-              <button type="button" class="btn btn-accent" id="btn-t-session">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span></button>
-              <button type="button" class="btn btn-secondary" id="btn-t-add-student">${escapeHtml(t('t_btn_add_student'))}</button>
+              ${
+                activeTab === 'my-reading' || activeTab === 'teacher-feed'
+                  ? `
+                <button type="button" class="btn btn-accent" id="btn-t-hero-log-personal">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_reading'))}</span></button>
+                <button type="button" class="btn btn-secondary" id="btn-t-hero-add-personal">${escapeHtml(t('btn_add_book'))}</button>
+              `
+                  : `
+                <button type="button" class="btn btn-accent" id="btn-t-session">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span></button>
+                <button type="button" class="btn btn-secondary" id="btn-t-add-student">${escapeHtml(t('t_btn_add_student'))}</button>
+              `
+              }
             </div>
           </section>
 
@@ -929,18 +1006,39 @@ window.RabbitTeacherView = (() => {
           ${
             activeTab === 'selasa'
               ? `
+            ${(() => {
+              const qCheck = checkinSearchQuery.trim().toLowerCase();
+              const filteredCheckinStudents = qCheck
+                ? students.filter((s) => s.full_name.toLowerCase().includes(qCheck))
+                : students;
+              return `
             <section style="margin-bottom:26px;">
-              <div class="section-header">
+              <div class="section-header" style="gap:10px;">
                 <div>
                   <h2 class="section-title">${escapeHtml(t('t_checkin_heading'))}</h2>
                   <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('t_checkin_sub'))}</p>
                 </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-t-toggle-checkin">
+                  ${escapeHtml(checkinListOpen ? t('t_checkin_toggle_hide') : t('t_checkin_toggle_show', { count: students.length }))}
+                </button>
               </div>
 
-              <div class="student-tap-grid">
-                ${students
-                  .map(
-                    (s) => `
+              ${
+                checkinListOpen
+                  ? `
+                ${
+                  students.length > 8
+                    ? `
+                  <div style="margin-bottom:12px;max-width:340px;">
+                    <input id="t-checkin-search" class="input" type="search" value="${escapeHtml(checkinSearchQuery)}" placeholder="${escapeHtml(t('t_checkin_search_ph'))}" />
+                  </div>
+                `
+                    : ''
+                }
+                <div class="student-tap-grid">
+                  ${filteredCheckinStudents
+                    .map(
+                      (s) => `
                   <button type="button" class="card student-tap-btn ${s.logged_today ? 'done' : ''}" data-checkin-student="${s.id}">
                     <div style="display:flex;align-items:center;gap:10px;width:100%;">
                       ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
@@ -968,10 +1066,14 @@ window.RabbitTeacherView = (() => {
                     </div>
                   </button>
                 `
-                  )
-                  .join('')}
-              </div>
-            </section>
+                    )
+                    .join('')}
+                </div>
+              `
+                  : ''
+              }
+            </section>`;
+            })()}
 
             <section>
               <div class="section-header">
@@ -1149,7 +1251,10 @@ window.RabbitTeacherView = (() => {
                                     <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>
                                   </div>
                                 </div>
-                                <button type="button" class="btn btn-ghost btn-sm" data-tp-del-log="${l.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                                <div style="display:flex;gap:6px;flex-shrink:0;">
+                                  <button type="button" class="btn btn-ghost btn-sm" data-tp-edit-log="${l.id}">${escapeHtml(t('btn_edit'))}</button>
+                                  <button type="button" class="btn btn-ghost btn-sm" data-tp-del-log="${l.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                                </div>
                               </div>
                               <p class="journal-reflection">${escapeHtml(l.reflection || t('no_written_note'))}</p>
                               ${renderPeerCommentBox(l, userWithMedal, l.peer_comment_by === user.id)}
@@ -1470,11 +1575,28 @@ window.RabbitTeacherView = (() => {
         },
       });
 
-      root.querySelector('#btn-t-session').addEventListener('click', openSessionModal);
-      root.querySelector('#btn-t-add-student').addEventListener('click', openAddStudentModal);
+      root.querySelector('#btn-t-session')?.addEventListener('click', openSessionModal);
+      root.querySelector('#btn-t-add-student')?.addEventListener('click', openAddStudentModal);
+      root.querySelector('#btn-t-hero-log-personal')?.addEventListener('click', () => openPersonalLogModal());
+      root.querySelector('#btn-t-hero-add-personal')?.addEventListener('click', () => openPersonalBookModal());
       root.querySelector('#btn-t-edit-goal')?.addEventListener('click', openPersonalGoalModal);
 
       if (activeTab === 'selasa') {
+        root.querySelector('#btn-t-toggle-checkin')?.addEventListener('click', () => {
+          checkinListOpen = !checkinListOpen;
+          draw();
+        });
+        const checkinSearchEl = root.querySelector('#t-checkin-search');
+        checkinSearchEl?.addEventListener('input', (e) => {
+          checkinSearchQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          draw();
+          const nextEl = root.querySelector('#t-checkin-search');
+          if (nextEl) {
+            nextEl.focus();
+            if (pos !== null) nextEl.setSelectionRange(pos, pos);
+          }
+        });
         root.querySelectorAll('[data-checkin-student]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const st = students.find((s) => s.id === Number(btn.dataset.checkinStudent));
@@ -1513,6 +1635,12 @@ window.RabbitTeacherView = (() => {
             } catch (err) {
               showToast(err.message, true);
             }
+          });
+        });
+        root.querySelectorAll('[data-tp-edit-log]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const log = (data.my_logs || []).find((l) => l.id === Number(btn.dataset.tpEditLog));
+            if (log) openPersonalEditLogModal(log);
           });
         });
         root.querySelectorAll('[data-tp-del-log]').forEach((btn) => {

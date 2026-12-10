@@ -777,6 +777,42 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.ok(rafaClans.json.my_clan);
   assert.equal(rafaClans.json.my_clan.badges.length, 6);
   assert.ok(['bronze', 'silver', 'gold'].includes(rafaClans.json.my_clan.medal));
+
+  // Verify UX flow fixes: teacher personal log edit, filtered student activity-stream, and teacher log in librarian feed
+  const tEditLogRes = await request(`/api/teacher/personal/logs/${tAddLog.json.log.id}`, {
+    method: 'PATCH',
+    cookie: teacherCookie,
+    body: {
+      reflection: 'Refleksi yang diperbarui: sangat menginspirasi untuk pembelajaran kelas.',
+      tag: 'Favorite Quote',
+    },
+  });
+  assert.equal(tEditLogRes.status, 200);
+  assert.equal(tEditLogRes.json.log.tag, 'Favorite Quote');
+
+  const stuStream = await request('/api/club/activity-stream?limit=30', { cookie: rafaCookie });
+  assert.equal(stuStream.status, 200);
+  assert.ok(
+    !stuStream.json.events.some(
+      (ev) => ev.actor_role === 'teacher' && ['add_book', 'reading_log', 'book_review'].includes(ev.event_type)
+    )
+  );
+
+  const libOverviewAfterTeacher = await request('/api/librarian/overview', { cookie: libCookie });
+  assert.equal(libOverviewAfterTeacher.status, 200);
+  const teacherLogInFeed = libOverviewAfterTeacher.json.recent_logs.find(
+    (l) => l.feed_type !== 'teacher_session' && l.id === tAddLog.json.log.id
+  );
+  assert.ok(teacherLogInFeed);
+  assert.equal(teacherLogInFeed.student_role, 'teacher');
+
+  const libFeedbackOnTeacher = await request(`/api/librarian/logs/${tAddLog.json.log.id}/feedback`, {
+    method: 'POST',
+    cookie: libCookie,
+    body: { reaction: '⭐', note: 'Teladan literasi yang luar biasa, Bu Rina!' },
+  });
+  assert.equal(libFeedbackOnTeacher.status, 200);
+  assert.equal(libFeedbackOnTeacher.json.log.librarian_reaction, '⭐');
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

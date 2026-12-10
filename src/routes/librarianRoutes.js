@@ -94,6 +94,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     const studentLogs = await db.all(
       `SELECT l.*,
               'student_log' AS feed_type,
+              u.role AS student_role,
               u.full_name AS student_name, u.username AS student_username, u.grade_class AS student_class, u.avatar_color AS student_color, u.avatar_image AS student_avatar_image,
               b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_color AS book_cover_color, b.cover_image AS book_cover_image, b.book_source AS book_source,
               p.full_name AS peer_comment_author, p.grade_class AS peer_comment_class
@@ -101,9 +102,9 @@ function createLibrarianRoutes(db, authMiddleware) {
        JOIN users u ON u.id = l.user_id
        JOIN books b ON b.id = l.book_id
        LEFT JOIN users p ON p.id = l.peer_comment_by
-       WHERE u.role = 'student' AND l.activity_mode != 'storytelling'
+       WHERE u.role IN ('student', 'teacher') AND l.activity_mode != 'storytelling'
        ORDER BY l.log_date DESC, l.id DESC
-       LIMIT 50`
+       LIMIT 60`
     );
 
     const teacherSessions = await db.all(

@@ -237,28 +237,10 @@ window.RabbitStudentView = (() => {
       let selectedColor = existingBook ? existingBook.cover_color : SPINE_COLORS[0];
       const initialCover = existingBook ? existingBook.cover_image || '' : '';
       let photoCtrl = null;
-      let scanStream = null;
-      let scanTimer = null;
-
-      function stopBarcodeScan() {
-        if (scanTimer) {
-          clearInterval(scanTimer);
-          scanTimer = null;
-        }
-        if (scanStream) {
-          scanStream.getTracks().forEach((tr) => tr.stop());
-          scanStream = null;
-        }
-      }
 
       function stopAllMedia() {
         if (photoCtrl) photoCtrl.stopStream();
-        stopBarcodeScan();
       }
-
-      const supportsLiveCam = Boolean(
-        navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
-      );
 
       openModal({
         title: isEdit ? t('modal_edit_book') : t('modal_add_book'),
@@ -266,23 +248,6 @@ window.RabbitStudentView = (() => {
         bodyHtml: `
           <form id="book-form" class="form-grid">
             <div id="book-err" class="form-error" style="display:none"></div>
-
-            <div class="isbn-box">
-              <label for="b-isbn" style="font-size:0.84rem;font-weight:700;color:var(--primary);">${escapeHtml(t('lbl_isbn_lookup'))}</label>
-              <div class="isbn-row">
-                <input id="b-isbn" class="input" type="text" maxlength="20" value="${escapeHtml(existingBook?.isbn || '')}" placeholder="${escapeHtml(t('ph_isbn'))}" />
-                <button type="button" class="btn btn-primary btn-sm" id="b-isbn-find">${escapeHtml(t('btn_find_isbn'))}</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="b-scan-btn">${svgIcon('camera', 15)} <span>${escapeHtml(t('btn_scan_barcode'))}</span></button>
-              </div>
-              <div id="b-scan-stage" class="camera-stage" style="display:none;">
-                <div style="color:#fff;font-size:0.82rem;">${escapeHtml(t('lbl_scan_pointing'))}</div>
-                <video id="b-scan-video" class="camera-video" autoplay playsinline muted></video>
-                <div style="display:flex;justify-content:flex-end;">
-                  <button type="button" class="btn btn-secondary btn-sm" id="b-scan-stop">${escapeHtml(t('btn_stop_scan'))}</button>
-                </div>
-              </div>
-              <span class="field-hint">${escapeHtml(t('hint_isbn'))}</span>
-            </div>
 
             <div class="field">
               <label for="b-title">${escapeHtml(t('lbl_book_title'))}</label>
@@ -351,101 +316,25 @@ window.RabbitStudentView = (() => {
         `,
         onMount: (body, close) => {
           const errBox = body.querySelector('#book-err');
-          const isbnInput = body.querySelector('#b-isbn');
-          const isbnFindBtn = body.querySelector('#b-isbn-find');
-          const scanBtn = body.querySelector('#b-scan-btn');
-          const scanStage = body.querySelector('#b-scan-stage');
-          const scanVideo = body.querySelector('#b-scan-video');
-          const scanStopBtn = body.querySelector('#b-scan-stop');
+          const statusSelect = body.querySelector('#b-status');
+          const totalInput = body.querySelector('#b-total');
+          const currentInput = body.querySelector('#b-current');
+
+          const syncFinishedPages = () => {
+            if (statusSelect.value === 'finished') {
+              const tot = Number.parseInt(totalInput.value, 10);
+              if (Number.isInteger(tot) && tot > 0) {
+                currentInput.value = tot;
+              }
+            }
+          };
+          statusSelect.addEventListener('change', syncFinishedPages);
+          totalInput.addEventListener('change', syncFinishedPages);
 
           photoCtrl = bindPhotoCaptureControls(body, {
             prefix: 'b',
             initialImage: initialCover,
             facingMode: 'environment',
-          });
-
-          async function lookupByIsbn(rawCode) {
-            const clean = String(rawCode || '').trim();
-            if (!clean) return;
-            errBox.style.display = 'none';
-            isbnFindBtn.disabled = true;
-            isbnFindBtn.textContent = t('btn_finding_isbn');
-            try {
-              const data = await apiFetch(`/api/books/isbn/${encodeURIComponent(clean)}`);
-              const info = data.book;
-              if (info) {
-                isbnInput.value = info.isbn || clean;
-                if (info.title) body.querySelector('#b-title').value = info.title;
-                if (info.author) body.querySelector('#b-author').value = info.author;
-                if (info.genre) body.querySelector('#b-genre').value = info.genre;
-                if (info.total_pages) body.querySelector('#b-total').value = info.total_pages;
-                if (!photoCtrl.getPhoto() && info.cover_image) {
-                  photoCtrl.setPhoto(info.cover_image);
-                }
-                showToast(t('toast_isbn_found'));
-              }
-            } catch (err) {
-              errBox.textContent = err.message;
-              errBox.style.display = 'block';
-            } finally {
-              isbnFindBtn.disabled = false;
-              isbnFindBtn.textContent = t('btn_find_isbn');
-            }
-          }
-
-          isbnFindBtn.addEventListener('click', () => lookupByIsbn(isbnInput.value));
-          isbnInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              lookupByIsbn(isbnInput.value);
-            }
-          });
-
-          scanStopBtn.addEventListener('click', () => {
-            stopBarcodeScan();
-            scanStage.style.display = 'none';
-          });
-
-          scanBtn.addEventListener('click', async () => {
-            errBox.style.display = 'none';
-            if (!supportsLiveCam || !('BarcodeDetector' in window)) {
-              errBox.textContent = t('err_barcode_unsupported');
-              errBox.style.display = 'block';
-              return;
-            }
-            try {
-              stopAllMedia();
-              const detector = new window.BarcodeDetector({
-                formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'],
-              });
-              scanStream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: { ideal: 'environment' } },
-                audio: false,
-              });
-              scanVideo.srcObject = scanStream;
-              scanStage.style.display = 'grid';
-
-              scanTimer = setInterval(async () => {
-                if (scanVideo.readyState < 2) return;
-                try {
-                  const codes = await detector.detect(scanVideo);
-                  if (codes && codes.length > 0 && codes[0].rawValue) {
-                    const detected = codes[0].rawValue;
-                    stopBarcodeScan();
-                    scanStage.style.display = 'none';
-                    isbnInput.value = detected;
-                    await lookupByIsbn(detected);
-                  }
-                } catch {
-                  // ignore frame decode miss
-                }
-              }, 350);
-            } catch {
-              stopBarcodeScan();
-              scanStage.style.display = 'none';
-              errBox.textContent = t('err_barcode_unsupported');
-              errBox.style.display = 'block';
-            }
           });
 
           body.querySelectorAll('.swatch-btn').forEach((btn) => {
@@ -468,7 +357,7 @@ window.RabbitStudentView = (() => {
               current_page: Number.parseInt(body.querySelector('#b-current').value || '0', 10),
               status: body.querySelector('#b-status').value,
               book_source: body.querySelector('#b-source').value,
-              isbn: isbnInput.value,
+              isbn: existingBook?.isbn || '',
               cover_color: selectedColor,
               cover_image: photoCtrl.getPhoto(),
             };
@@ -800,6 +689,9 @@ window.RabbitStudentView = (() => {
           icon: 'shield',
           label: state.clansData?.my_clan ? state.clansData.my_clan.name : t('student_tab_clan'),
         });
+      } else if (studentTab === 'clan') {
+        studentTab = 'journal';
+        sessionStorage.setItem('rabbit_student_tab', studentTab);
       }
       navItems.push({ id: 'rankings', icon: 'trophy', label: t('student_tab_rankings') });
 

@@ -527,7 +527,9 @@ window.RabbitUI = (() => {
     const takeBtn = body.querySelector(`#${prefix}-take-photo-btn`);
     if (takeBtn) {
       takeBtn.addEventListener('click', async () => {
-        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        const isMobile =
+          /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+          (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
         const supportsLiveCam = Boolean(
           navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
         );
@@ -768,8 +770,8 @@ window.RabbitUI = (() => {
     const {
       listSelector = '.feed-grid, .journal-list',
       itemSelector = '.journal-card',
-      initialCount = 1,
-      stepCount = 1,
+      initialCount = 3,
+      stepCount = 3,
       stateKey = '',
       scrollRoot = null,
     } = options;
@@ -813,13 +815,14 @@ window.RabbitUI = (() => {
         return;
       }
       sentinel.classList.remove('done');
+      const nextChunk = Math.min(stepCount, items.length - shown);
       sentinel.innerHTML = `
         <div class="lazy-sentinel-meta">${escapeHtml(
           t('lazy_showing_status', { shown, total: items.length })
         )}</div>
         <button type="button" class="btn btn-secondary btn-sm lazy-next-btn">
           <span>↓</span>
-          <span>${escapeHtml(t('lazy_btn_next'))}</span>
+          <span>${escapeHtml(t('lazy_btn_next', { step: nextChunk }))}</span>
         </button>
       `;
       const btn = sentinel.querySelector('.lazy-next-btn');
@@ -1171,7 +1174,8 @@ window.RabbitUI = (() => {
             <div class="form-row-2">
               <div class="field">
                 <label for="prof-class">${escapeHtml(t('lbl_grade_class'))}</label>
-                <input id="prof-class" class="input" type="text" required maxlength="24" value="${escapeHtml(user.grade_class || '')}" />
+                <input id="prof-class" class="input" type="text" disabled value="${escapeHtml(user.grade_class || '')}" />
+                <span class="field-hint">${escapeHtml(t('hint_class_locked'))}</span>
               </div>
               <div class="field">
                 <label for="prof-email">${escapeHtml(t('lbl_email_opt'))}</label>
@@ -1228,7 +1232,7 @@ window.RabbitUI = (() => {
               avatar_image: photoCtrl.getPhoto(),
             };
             const clsEl = body.querySelector('#prof-class');
-            if (clsEl) payload.grade_class = clsEl.value;
+            if (clsEl && !clsEl.disabled) payload.grade_class = clsEl.value;
 
             const res = await apiFetch('/api/auth/profile', {
               method: 'PATCH',
@@ -1299,6 +1303,10 @@ window.RabbitUI = (() => {
     if (outBtn) {
       outBtn.addEventListener('click', async () => {
         stopLiveActivityMonitors();
+        lazyCounts.clear();
+        sessionStorage.removeItem('rabbit_student_tab');
+        sessionStorage.removeItem('rabbit_teacher_tab');
+        sessionStorage.removeItem('rabbit_librarian_tab');
         await apiFetch('/api/auth/logout', { method: 'POST' });
         onLogout();
       });
@@ -2131,6 +2139,7 @@ window.RabbitUI = (() => {
     container.querySelectorAll('[data-shell-nav]').forEach((btn) => {
       btn.addEventListener('click', () => {
         closeDrawer();
+        window.scrollTo({ top: 0, behavior: 'auto' });
         if (onNav) onNav(btn.dataset.shellNav);
       });
     });
