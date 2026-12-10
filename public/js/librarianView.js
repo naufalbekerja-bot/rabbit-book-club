@@ -1676,8 +1676,11 @@ window.RabbitLibrarianView = (() => {
         { id: 'rankings', icon: 'trophy', label: t('lib_tab_rankings') },
         { id: 'settings', icon: 'settings', label: t('tab_settings') },
       ];
+      const isRosterTab = activeTab === 'roster';
       const featureItems = [
-        { id: 'class-library-visit', icon: 'school', label: t('lib_visit_btn'), accent: true },
+        isRosterTab
+          ? { id: 'log-library-reading', icon: 'bookOpen', label: t('lib_roster_log_clean_btn'), accent: true }
+          : { id: 'class-library-visit', icon: 'school', label: t('lib_visit_btn'), accent: true },
         { id: 'export-xlsx', icon: 'download', label: t('btn_export_excel') },
         { id: 'export-csv', icon: 'file', label: t('btn_export_csv') },
       ];
@@ -1735,7 +1738,11 @@ window.RabbitLibrarianView = (() => {
               <p>${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</p>
             </div>
             <div class="hero-cta">
-              <button type="button" class="btn btn-accent" id="btn-hero-library-visit">${svgIcon('school', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span></button>
+              ${
+                isRosterTab
+                  ? `<button type="button" class="btn btn-accent" id="btn-hero-log-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('lib_roster_log_clean_btn'))}</span></button>`
+                  : `<button type="button" class="btn btn-accent" id="btn-hero-library-visit">${svgIcon('school', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span></button>`
+              }
               <button type="button" class="btn btn-secondary" id="btn-open-export-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></button>
               <button type="button" class="btn btn-secondary" id="btn-open-export-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></button>
             </div>
@@ -1767,14 +1774,11 @@ window.RabbitLibrarianView = (() => {
           ${
             activeTab === 'roster'
               ? `
-            <div class="section-header" style="margin-bottom:10px;gap:12px;flex-wrap:wrap;">
+            <div class="section-header" style="margin-bottom:10px;">
               <div>
                 <h2 class="section-title section-heading-row">${svgIcon('users', 20)} <span>${escapeHtml(t('lib_roster_title'))}</span></h2>
                 <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('lib_roster_sub'))}</p>
               </div>
-              <button type="button" class="btn btn-accent" id="btn-roster-log-reading">
-                ${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('lib_roster_log_btn'))}</span>
-              </button>
             </div>
 
             <div class="filter-bar">
@@ -2684,6 +2688,7 @@ window.RabbitLibrarianView = (() => {
           draw();
         },
         onAction: (actionId) => {
+          if (actionId === 'log-library-reading') openLibraryReadingModal();
           if (actionId === 'class-library-visit') openClassLibraryVisitModal(selectedClassName || '');
           if (actionId === 'export-xlsx') openExportModal('xlsx');
           if (actionId === 'export-csv') openExportModal('csv');
@@ -2743,15 +2748,15 @@ window.RabbitLibrarianView = (() => {
       });
 
       root
+        .querySelector('#btn-hero-log-reading')
+        ?.addEventListener('click', () => openLibraryReadingModal());
+      root
         .querySelector('#btn-hero-library-visit')
         ?.addEventListener('click', () => openClassLibraryVisitModal(selectedClassName || ''));
       root.querySelector('#btn-open-export-xlsx')?.addEventListener('click', () => openExportModal('xlsx'));
       root.querySelector('#btn-open-export-csv')?.addEventListener('click', () => openExportModal('csv'));
 
       if (activeTab === 'roster') {
-        root
-          .querySelector('#btn-roster-log-reading')
-          ?.addEventListener('click', () => openLibraryReadingModal());
         root.querySelectorAll('[data-roster-log-student]').forEach((btn) => {
           btn.addEventListener('click', () => openLibraryReadingModal(Number(btn.dataset.rosterLogStudent)));
         });

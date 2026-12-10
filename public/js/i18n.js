@@ -739,6 +739,7 @@ window.RabbitI18n = (() => {
       lib_roster_title: 'Student Roster & Individual Library Logs',
       lib_roster_sub: 'Record individual books read by a student in the library or open their reading journal.',
       lib_roster_log_btn: '+ Log Student Book Reading',
+      lib_roster_log_clean_btn: 'Log Student Reading',
       lib_roster_row_log_btn: '+ Log Book',
     },
 
@@ -1477,6 +1478,7 @@ window.RabbitI18n = (() => {
       lib_roster_title: 'Daftar Siswa & Catatan Bacaan Individu',
       lib_roster_sub: 'Catat buku yang dibaca tiap siswa secara individu di perpustakaan atau buka jurnal membacanya.',
       lib_roster_log_btn: '+ Catat Bacaan Siswa',
+      lib_roster_log_clean_btn: 'Catat Bacaan Siswa',
       lib_roster_row_log_btn: '+ Catat Buku',
     },
   };
