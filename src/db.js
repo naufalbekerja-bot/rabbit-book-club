@@ -269,6 +269,19 @@ async function initSqliteSchema(db) {
       resolved_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS activity_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      actor_role TEXT NOT NULL DEFAULT 'student',
+      actor_class TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL,
+      target_title TEXT NOT NULL DEFAULT '',
+      message_id TEXT NOT NULL,
+      message_en TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -277,6 +290,7 @@ async function initSqliteSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clan_members_clan ON clan_members(clan_id);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id DESC);
   `);
 
   const userTableDef = await db.get(
@@ -501,6 +515,19 @@ async function initPostgresSchema(db) {
       resolved_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS activity_events (
+      id SERIAL PRIMARY KEY,
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      actor_role TEXT NOT NULL DEFAULT 'student',
+      actor_class TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL,
+      target_title TEXT NOT NULL DEFAULT '',
+      message_id TEXT NOT NULL,
+      message_en TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -509,6 +536,7 @@ async function initPostgresSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clan_members_clan ON clan_members(clan_id);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id DESC);
   `);
 
   await db.exec(`
@@ -548,9 +576,98 @@ async function initDatabase(options = {}) {
   await ensureDefaultSettings(db);
   if (seedDemo) {
     await seedIfEmpty(db);
+    await ensureInitialActivityEvents(db);
   }
 
   return db;
+}
+
+async function recordActivity(
+  db,
+  { user = null, eventType = 'reading_log', targetTitle = '', messageId = '', messageEn = '' }
+) {
+  try {
+    const actorName = (user && user.full_name) || 'Rabbit Reader';
+    const actorRole = (user && user.role) || 'student';
+    const actorClass = (user && user.grade_class) || '';
+    const actorId = user && user.id ? Number(user.id) : null;
+    await db.run(
+      `INSERT INTO activity_events (actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      actorId,
+      String(actorName).slice(0, 100),
+      String(actorRole).slice(0, 30),
+      String(actorClass).slice(0, 40),
+      String(eventType).slice(0, 40),
+      String(targetTitle || '').slice(0, 160),
+      String(messageId || '').slice(0, 280),
+      String(messageEn || '').slice(0, 280)
+    );
+  } catch (err) {
+    console.error('Failed to record activity event:', err.message);
+  }
+}
+
+async function ensureInitialActivityEvents(db) {
+  const existing = await db.get('SELECT COUNT(*) AS count FROM activity_events');
+  if (existing && Number(existing.count) > 0) return;
+
+  const recentLogs = await db.all(
+    `SELECT l.id, l.pages_read, l.reflection, b.title AS book_title,
+            u.id AS user_id, u.full_name, u.role, u.grade_class
+     FROM reading_logs l
+     JOIN users u ON u.id = l.user_id
+     JOIN books b ON b.id = l.book_id
+     WHERE u.role = 'student'
+     ORDER BY l.id DESC
+     LIMIT 4`
+  );
+
+  const recentSessions = await db.all(
+    `SELECT s.id, s.book_title, s.grade_class,
+            u.id AS user_id, u.full_name, u.role
+     FROM classroom_sessions s
+     LEFT JOIN users u ON u.id = s.teacher_id
+     ORDER BY s.id DESC
+     LIMIT 2`
+  );
+
+  for (const row of recentLogs.reverse()) {
+    const hasReview = Boolean(String(row.reflection || '').trim());
+    await recordActivity(db, {
+      user: {
+        id: row.user_id,
+        full_name: row.full_name,
+        role: row.role,
+        grade_class: row.grade_class,
+      },
+      eventType: hasReview ? 'book_review' : 'reading_log',
+      targetTitle: row.book_title,
+      messageId: hasReview
+        ? `${row.full_name} baru saja mengirimkan review buku "${row.book_title}"`
+        : `${row.full_name} baru saja membaca ${row.pages_read} halaman "${row.book_title}"`,
+      messageEn: hasReview
+        ? `${row.full_name} just posted a book review for "${row.book_title}"`
+        : `${row.full_name} just read ${row.pages_read} pages of "${row.book_title}"`,
+    });
+  }
+
+  for (const sess of recentSessions.reverse()) {
+    const tName = sess.full_name || 'Guru';
+    const cls = sess.grade_class || '1 Bintang';
+    await recordActivity(db, {
+      user: {
+        id: sess.user_id || null,
+        full_name: tName,
+        role: 'teacher',
+        grade_class: cls,
+      },
+      eventType: 'selasa_literasi',
+      targetTitle: sess.book_title,
+      messageId: `${tName} kelas ${cls} baru saja melakukan Selasa Literasi — "${sess.book_title}"`,
+      messageEn: `${tName} (Class ${cls}) just ran Selasa Literasi — "${sess.book_title}"`,
+    });
+  }
 }
 
 async function getSetting(db, key, fallback = '') {
@@ -1165,4 +1282,5 @@ module.exports = {
   ensureDemoDataset,
   todayISO,
   validateImageDataUrl,
+  recordActivity,
 };

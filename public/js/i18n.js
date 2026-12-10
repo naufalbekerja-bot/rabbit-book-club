@@ -559,6 +559,14 @@ window.RabbitI18n = (() => {
       acc_open_hint: 'Show',
       acc_close_hint: 'Hide',
       menu_toggle_label: 'Open menu',
+      notif_title: 'Library Notifications',
+      notif_mark_read: 'Mark all read',
+      notif_empty: 'No recent activity yet.',
+      notif_bell_label: 'Notifications',
+      live_ticker_badge: 'Live Activity',
+      time_just_now: 'Just now',
+      time_mins_ago: '{m}m ago',
+      time_hours_ago: '{h}h ago',
     },
 
     id: {
@@ -1116,6 +1124,14 @@ window.RabbitI18n = (() => {
       acc_open_hint: 'Buka',
       acc_close_hint: 'Tutup',
       menu_toggle_label: 'Buka menu',
+      notif_title: 'Notifikasi Aktivitas',
+      notif_mark_read: 'Tandai dibaca',
+      notif_empty: 'Belum ada aktivitas terbaru.',
+      notif_bell_label: 'Notifikasi',
+      live_ticker_badge: 'Aktivitas Terkini',
+      time_just_now: 'Baru saja',
+      time_mins_ago: '{m} mnt lalu',
+      time_hours_ago: '{h} jam lalu',
     },
   };
 

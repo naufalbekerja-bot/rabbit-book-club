@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, todayISO } = require('../db');
+const { AVATAR_COLORS, todayISO, recordActivity } = require('../db');
 const { computeStudentStats } = require('../stats');
 const { getElementaryClassLeaderboard } = require('../gamification');
 
@@ -382,6 +382,18 @@ function createTeacherRoutes(db, authMiddleware) {
       'SELECT * FROM classroom_sessions WHERE id = ?',
       sessRes.lastInsertRowid
     );
+    await recordActivity(db, {
+      user: {
+        id: req.user.id,
+        full_name: req.user.full_name,
+        role: 'teacher',
+        grade_class: gradeClass,
+      },
+      eventType: 'selasa_literasi',
+      targetTitle: cleanTitle,
+      messageId: `${req.user.full_name} kelas ${gradeClass} baru saja melakukan Selasa Literasi — "${cleanTitle}"`,
+      messageEn: `${req.user.full_name} (Class ${gradeClass}) just ran Selasa Literasi — "${cleanTitle}"`,
+    });
     return res.status(201).json({ session, logged_students: selectedIds.length });
   });
 
@@ -510,6 +522,18 @@ function createTeacherRoutes(db, authMiddleware) {
     );
 
     const log = await db.get('SELECT * FROM reading_logs WHERE id = ?', logRes.lastInsertRowid);
+    await recordActivity(db, {
+      user: {
+        id: req.user.id,
+        full_name: req.user.full_name,
+        role: 'teacher',
+        grade_class: req.user.grade_class || student.grade_class,
+      },
+      eventType: 'teacher_checkin',
+      targetTitle: book.title,
+      messageId: `${req.user.full_name} kelas ${req.user.grade_class || student.grade_class} mencatat bacaan ${student.full_name} ("${book.title}")`,
+      messageEn: `${req.user.full_name} (Class ${req.user.grade_class || student.grade_class}) logged reading for ${student.full_name} ("${book.title}")`,
+    });
     return res.status(201).json({ log });
   });
 

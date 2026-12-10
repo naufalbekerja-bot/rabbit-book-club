@@ -1,6 +1,6 @@
 const express = require('express');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO } = require('../db');
+const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, recordActivity } = require('../db');
 const { computeStudentStats, shiftDateISO } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
@@ -404,6 +404,13 @@ function createLibrarianRoutes(db, authMiddleware) {
     );
 
     const log = await db.get('SELECT * FROM reading_logs WHERE id = ?', logRes.lastInsertRowid);
+    await recordActivity(db, {
+      user: student,
+      eventType: 'library_reading',
+      targetTitle: book.title,
+      messageId: `${student.full_name} baru saja membaca "${book.title}" di perpustakaan`,
+      messageEn: `${student.full_name} just read "${book.title}" in the library`,
+    });
     return res.status(201).json({ log });
   });
 
@@ -859,6 +866,41 @@ function createLibrarianRoutes(db, authMiddleware) {
     }
     const outcome = await removeMemberFromClan(db, clanId, targetUserId);
     return res.json({ ok: true, ...outcome });
+  });
+
+  // Librarian notifications feed + unread dot tracking
+  router.get('/notifications', async (req, res) => {
+    const seenKey = `librarian_notif_seen_${req.user.id}`;
+    const seenId = Number.parseInt(await getSetting(db, seenKey, '0'), 10) || 0;
+    const rows = await db.all(
+      `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
+       FROM activity_events
+       ORDER BY id DESC
+       LIMIT 30`
+    );
+    const latestId = rows.length ? Number(rows[0].id) : seenId;
+    const notifications = rows.map((r) => ({
+      ...r,
+      is_unread: Number(r.id) > seenId,
+    }));
+    const unread_count = notifications.filter((n) => n.is_unread).length;
+
+    return res.json({
+      notifications,
+      unread_count,
+      seen_id: seenId,
+      latest_id: latestId,
+    });
+  });
+
+  router.post('/notifications/read', async (req, res) => {
+    const seenKey = `librarian_notif_seen_${req.user.id}`;
+    const maxRow = await db.get('SELECT MAX(id) AS latest_id FROM activity_events');
+    const latestId = Number(maxRow && maxRow.latest_id) || 0;
+    const requestedId = Number.parseInt((req.body && req.body.last_id) || '0', 10) || latestId;
+    const nextSeen = Math.min(latestId, Math.max(0, requestedId));
+    await setSetting(db, seenKey, String(nextSeen));
+    return res.json({ ok: true, seen_id: nextSeen, unread_count: 0 });
   });
 
   return router;

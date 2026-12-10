@@ -586,6 +586,51 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(libVisit.json.log.pages_read, 18);
   assert.equal(libVisit.json.log.activity_mode, 'library_visit');
   assert.equal(libVisit.json.log.mood_reaction, '🤩');
+
+  // 12. Librarian notifications + unread red dot + Student/Teacher live activity stream
+  const notifsRes = await request('/api/librarian/notifications', { cookie: libCookie });
+  assert.equal(notifsRes.status, 200);
+  assert.ok(notifsRes.json.notifications.length >= 3);
+  assert.ok(notifsRes.json.unread_count >= 3);
+
+  const readNotifs = await request('/api/librarian/notifications/read', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { last_id: notifsRes.json.latest_id },
+  });
+  assert.equal(readNotifs.status, 200);
+  assert.equal(readNotifs.json.unread_count, 0);
+
+  const afterReadNotifs = await request('/api/librarian/notifications', { cookie: libCookie });
+  assert.equal(afterReadNotifs.json.unread_count, 0);
+
+  const streamBefore = await request('/api/club/activity-stream?limit=5', { cookie: studentCookie });
+  assert.equal(streamBefore.status, 200);
+  assert.ok(streamBefore.json.events.length >= 1);
+  const prevLatestId = streamBefore.json.latest_id;
+
+  // Trigger another teacher activity -> both stream (sinceId) and librarian unread count increment
+  const checkin3 = await request('/api/teacher/checkin', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      student_id: zakiId,
+      book_title: 'Cerita Nusantara',
+      pages_read: 12,
+      mood_reaction: '😍 5★',
+    },
+  });
+  assert.equal(checkin3.status, 201);
+
+  const streamAfter = await request(`/api/club/activity-stream?sinceId=${prevLatestId}`, {
+    cookie: teacherCookie,
+  });
+  assert.equal(streamAfter.status, 200);
+  assert.equal(streamAfter.json.events.length, 1);
+  assert.equal(streamAfter.json.events[0].event_type, 'teacher_checkin');
+
+  const notifsAfterNewAct = await request('/api/librarian/notifications', { cookie: libCookie });
+  assert.equal(notifsAfterNewAct.json.unread_count, 1);
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

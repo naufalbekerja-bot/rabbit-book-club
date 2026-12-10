@@ -67,6 +67,7 @@ window.RabbitUI = (() => {
     graduation: '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
     tv: '<rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>',
     mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+    bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   };
 
   function svgIcon(name, size = 18) {
@@ -815,7 +816,7 @@ window.RabbitUI = (() => {
       body: options.body ? JSON.stringify(options.body) : undefined,
     };
 
-    startLoading(options.loadingText);
+    if (!options.quiet) startLoading(options.loadingText);
     try {
       const res = await fetch(url, config);
       const contentType = res.headers.get('content-type') || '';
@@ -827,9 +828,14 @@ window.RabbitUI = (() => {
         err.status = res.status;
         throw err;
       }
+      if (config.method !== 'GET' && !url.includes('/notifications/read') && !url.includes('/auth/logout')) {
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('rabbit-activity-pulse'));
+        }, 120);
+      }
       return data;
     } finally {
-      stopLoading();
+      if (!options.quiet) stopLoading();
     }
   }
 
@@ -990,6 +996,41 @@ window.RabbitUI = (() => {
       role_en: 'Author',
       id: 'Jika kamu tidak suka membaca, artinya kamu hanya belum menemukan buku yang tepat.',
       en: 'If you do not like to read, you just have not found the right book yet.',
+    },
+    {
+      author: 'Najwa Shihab',
+      role_id: 'Duta Baca Indonesia',
+      role_en: 'Reading Ambassador',
+      id: 'Cuma perlu satu buku untuk jatuh cinta pada membaca. Cari buku itu, mari jatuh cinta.',
+      en: 'You only need one book to fall in love with reading. Find that book and fall in love.',
+    },
+    {
+      author: 'Roald Dahl',
+      role_id: 'Penulis Cerita Anak',
+      role_en: 'Children’s Author',
+      id: 'Jika kamu ingin melangkah jauh dan bermimpi besar, perbanyaklah membaca buku.',
+      en: 'If you are going to get anywhere in life you have to read a lot of books.',
+    },
+    {
+      author: 'Ki Hajar Dewantara',
+      role_id: 'Bapak Pendidikan RI',
+      role_en: 'Indonesian Educator',
+      id: 'Setiap orang menjadi guru, setiap rumah menjadi sekolah.',
+      en: 'Every person is a teacher, and every home is a school.',
+    },
+    {
+      author: 'Albert Einstein',
+      role_id: 'Ilmuwan Fisika',
+      role_en: 'Theoretical Physicist',
+      id: 'Satu-satunya hal yang benar-benar wajib kamu ketahui adalah di mana letak perpustakaan.',
+      en: 'The only thing that you absolutely have to know, is the location of the library.',
+    },
+    {
+      author: 'Barack Obama',
+      role_id: 'Tokoh Sejarah',
+      role_en: 'Historical Leader',
+      id: 'Membaca itu sangat penting. Jika kamu gemar membaca, seluruh dunia akan terbuka di hadapanmu.',
+      en: 'Reading is important. If you know how to read, then the whole world opens up to you.',
     },
   ];
   let activeQuoteIdx = new Date().getDate() % READING_QUOTES.length;
@@ -1163,9 +1204,330 @@ window.RabbitUI = (() => {
     if (pwBtn) pwBtn.addEventListener('click', openChangePasswordModal);
     if (outBtn) {
       outBtn.addEventListener('click', async () => {
+        stopLiveActivityMonitors();
         await apiFetch('/api/auth/logout', { method: 'POST' });
         onLogout();
       });
+    }
+  }
+
+  function iconForActivityType(eventType) {
+    if (eventType === 'book_review' || eventType === 'library_reading') return 'bookOpen';
+    if (eventType === 'reading_log' || eventType === 'teacher_checkin') return 'book';
+    if (eventType === 'add_book') return 'plus';
+    if (eventType === 'peer_comment') return 'message';
+    if (eventType === 'clan_create' || eventType === 'clan_join' || eventType === 'clan_request') return 'shield';
+    if (eventType === 'selasa_literasi') return 'megaphone';
+    return 'sparkles';
+  }
+
+  function formatRelativeActivityTime(isoStr) {
+    const { t } = window.RabbitI18n;
+    if (!isoStr) return t('time_just_now');
+    const normalized = String(isoStr).includes('T') ? isoStr : `${String(isoStr).replace(' ', 'T')}Z`;
+    const ts = Date.parse(normalized);
+    if (Number.isNaN(ts)) return t('time_just_now');
+    const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    if (diffMin < 1) return t('time_just_now');
+    if (diffMin < 60) return t('time_mins_ago', { m: diffMin });
+    const diffHrs = Math.floor(diffMin / 60);
+    if (diffHrs < 24) return t('time_hours_ago', { h: diffHrs });
+    return formatDate(isoStr);
+  }
+
+  // Persistent real-time polling state for Librarian notifications & Student/Teacher ticker
+  const liveState = {
+    role: null,
+    userId: null,
+    notifTimer: null,
+    notifItems: [],
+    notifUnread: 0,
+    notifLatestId: 0,
+    notifDocCleanup: null,
+    tickerTimer: null,
+    tickerItems: [],
+    tickerLatestId: 0,
+    popupQueue: [],
+    popupShowing: false,
+    popupTimer: null,
+    pulseBound: false,
+    lastTickerSig: '',
+    quoteTimer: null,
+  };
+
+  function advanceReadingQuote() {
+    activeQuoteIdx = (activeQuoteIdx + 1) % READING_QUOTES.length;
+    const q = getActiveReadingQuote();
+    const textEl = document.getElementById('sidebar-quote-text');
+    const authEl = document.getElementById('sidebar-quote-author');
+    if (textEl) textEl.textContent = `“${q.text}”`;
+    if (authEl) {
+      authEl.innerHTML = `— ${escapeHtml(q.author)} · <span>${escapeHtml(q.role)}</span>`;
+    }
+  }
+
+  function resetQuoteAutoRefresh() {
+    if (liveState.quoteTimer) {
+      clearInterval(liveState.quoteTimer);
+    }
+    liveState.quoteTimer = setInterval(advanceReadingQuote, 30000);
+  }
+
+  function stopLiveActivityMonitors() {
+    if (liveState.notifTimer) {
+      clearInterval(liveState.notifTimer);
+      liveState.notifTimer = null;
+    }
+    if (liveState.notifDocCleanup) {
+      liveState.notifDocCleanup();
+      liveState.notifDocCleanup = null;
+    }
+    if (liveState.tickerTimer) {
+      clearInterval(liveState.tickerTimer);
+      liveState.tickerTimer = null;
+    }
+    if (liveState.popupTimer) {
+      clearTimeout(liveState.popupTimer);
+      liveState.popupTimer = null;
+    }
+    if (liveState.quoteTimer) {
+      clearInterval(liveState.quoteTimer);
+      liveState.quoteTimer = null;
+    }
+    liveState.role = null;
+    liveState.userId = null;
+    liveState.notifItems = [];
+    liveState.notifUnread = 0;
+    liveState.notifLatestId = 0;
+    liveState.tickerItems = [];
+    liveState.tickerLatestId = 0;
+    liveState.popupQueue = [];
+    liveState.popupShowing = false;
+    liveState.lastTickerSig = '';
+
+    document.body.classList.remove('has-live-ticker');
+    const host = document.getElementById('live-activity-root');
+    if (host) host.innerHTML = '';
+  }
+
+  function renderLibrarianNotifMarkup(container = document) {
+    const { t, getLang } = window.RabbitI18n;
+    const lang = getLang() === 'id' ? 'id' : 'en';
+    const dot = container.querySelector('#lib-notif-dot');
+    const listEl = container.querySelector('#lib-notif-list');
+    if (dot) {
+      dot.style.display = liveState.notifUnread > 0 ? 'block' : 'none';
+    }
+    if (!listEl) return;
+    if (!liveState.notifItems.length) {
+      listEl.innerHTML = `<div class="notif-empty">${escapeHtml(t('notif_empty'))}</div>`;
+      return;
+    }
+    listEl.innerHTML = liveState.notifItems
+      .map((n) => {
+        const msg = lang === 'id' ? n.message_id : n.message_en;
+        return `
+          <div class="notif-item${n.is_unread ? ' is-unread' : ''}">
+            <span class="notif-item-icon">${svgIcon(iconForActivityType(n.event_type), 15)}</span>
+            <div class="notif-item-body">
+              <div class="notif-item-msg">${escapeHtml(msg)}</div>
+              <div class="notif-item-time">${escapeHtml(formatRelativeActivityTime(n.created_at))}</div>
+            </div>
+            ${n.is_unread ? '<span class="notif-unread-pip" aria-hidden="true"></span>' : ''}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  async function syncLibrarianNotifications() {
+    if (liveState.role !== 'librarian') return;
+    try {
+      const res = await apiFetch('/api/librarian/notifications', { quiet: true });
+      liveState.notifItems = res.notifications || [];
+      liveState.notifUnread = Number(res.unread_count) || 0;
+      liveState.notifLatestId = Number(res.latest_id) || 0;
+      renderLibrarianNotifMarkup(document);
+    } catch {
+      // keep silent during background polling
+    }
+  }
+
+  async function markLibrarianNotificationsRead(clearRowHighlight = false) {
+    if (liveState.role !== 'librarian') return;
+    try {
+      await apiFetch('/api/librarian/notifications/read', {
+        method: 'POST',
+        quiet: true,
+        body: { last_id: liveState.notifLatestId },
+      });
+      liveState.notifUnread = 0;
+      if (clearRowHighlight) {
+        liveState.notifItems = liveState.notifItems.map((n) => ({ ...n, is_unread: false }));
+      }
+      renderLibrarianNotifMarkup(document);
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  function renderDesktopTickerMarkup() {
+    const host = document.getElementById('live-activity-root');
+    if (!host) return;
+
+    let bar = host.querySelector('#live-ticker-bar');
+    if (!bar) {
+      host.innerHTML = `
+        <div class="live-ticker-bar" id="live-ticker-bar" role="region" aria-label="Live Reading Activity">
+          <div class="live-ticker-badge">
+            <span class="live-pulse-dot" aria-hidden="true"></span>
+            ${svgIcon('megaphone', 14)}
+            <span>${escapeHtml(window.RabbitI18n.t('live_ticker_badge'))}</span>
+          </div>
+          <div class="live-ticker-viewport">
+            <div class="live-ticker-track" id="live-ticker-track"></div>
+          </div>
+        </div>
+        <div class="mobile-activity-popup" id="mobile-activity-popup" role="status" aria-live="polite"></div>
+      `;
+      bar = host.querySelector('#live-ticker-bar');
+    }
+
+    const track = host.querySelector('#live-ticker-track');
+    if (!track) return;
+
+    const lang = window.RabbitI18n.getLang() === 'id' ? 'id' : 'en';
+    if (!liveState.tickerItems.length) {
+      bar.style.display = 'none';
+      document.body.classList.remove('has-live-ticker');
+      liveState.lastTickerSig = '';
+      return;
+    }
+
+    bar.style.display = '';
+    document.body.classList.add('has-live-ticker');
+
+    const sig = `${lang}:${liveState.tickerItems.map((ev) => ev.id).join(',')}`;
+    if (liveState.lastTickerSig === sig && track.children.length > 0) {
+      return;
+    }
+    liveState.lastTickerSig = sig;
+
+    const chunkHtml = liveState.tickerItems
+      .map((ev) => {
+        const msg = lang === 'id' ? ev.message_id : ev.message_en;
+        return `
+          <span class="live-ticker-item">
+            ${svgIcon(iconForActivityType(ev.event_type), 14)}
+            <span>${escapeHtml(msg)}</span>
+          </span>
+        `;
+      })
+      .join('<span class="live-ticker-sep" aria-hidden="true">•</span>');
+
+    // Duplicate items cleanly in track so marquee scrolls seamlessly in a continuous loop
+    const durationSec = Math.max(20, Math.round(liveState.tickerItems.length * 7.5));
+    track.style.animationDuration = `${durationSec}s`;
+    track.innerHTML = `<div class="live-ticker-group">${chunkHtml}<span class="live-ticker-sep" aria-hidden="true">•</span></div><div class="live-ticker-group" aria-hidden="true">${chunkHtml}<span class="live-ticker-sep">•</span></div>`;
+  }
+
+  function showNextMobileChatPopup() {
+    if (liveState.popupShowing || !liveState.popupQueue.length) return;
+    const popupEl = document.getElementById('mobile-activity-popup');
+    if (!popupEl) {
+      liveState.popupQueue = [];
+      return;
+    }
+
+    const ev = liveState.popupQueue.shift();
+    const lang = window.RabbitI18n.getLang() === 'id' ? 'id' : 'en';
+    const msg = lang === 'id' ? ev.message_id : ev.message_en;
+
+    liveState.popupShowing = true;
+    popupEl.innerHTML = `
+      <span class="mobile-chat-icon">${svgIcon(iconForActivityType(ev.event_type), 14)}</span>
+      <span class="mobile-chat-text">${escapeHtml(msg)}</span>
+    `;
+    popupEl.classList.add('visible');
+
+    liveState.popupTimer = setTimeout(() => {
+      popupEl.classList.remove('visible');
+      liveState.popupTimer = setTimeout(() => {
+        liveState.popupShowing = false;
+        showNextMobileChatPopup();
+      }, 320);
+    }, 5000);
+  }
+
+  async function syncActivityStream() {
+    if (liveState.role !== 'student' && liveState.role !== 'teacher') return;
+    try {
+      const isInitial = liveState.tickerLatestId === 0;
+      const res = await apiFetch(
+        `/api/club/activity-stream?sinceId=${encodeURIComponent(liveState.tickerLatestId)}&limit=10`,
+        { quiet: true }
+      );
+      const incoming = res.events || [];
+      if (res.latest_id && res.latest_id > liveState.tickerLatestId) {
+        liveState.tickerLatestId = Number(res.latest_id);
+      }
+
+      if (incoming.length > 0) {
+        const seenIds = new Set(liveState.tickerItems.map((it) => Number(it.id)));
+        const fresh = incoming.filter((it) => !seenIds.has(Number(it.id)));
+        if (fresh.length > 0) {
+          liveState.tickerItems = [...liveState.tickerItems, ...fresh].slice(-12);
+          renderDesktopTickerMarkup();
+
+          if (isInitial) {
+            liveState.popupQueue.push(fresh[fresh.length - 1]);
+          } else {
+            liveState.popupQueue.push(...fresh);
+          }
+          showNextMobileChatPopup();
+        }
+      } else if (isInitial) {
+        renderDesktopTickerMarkup();
+      }
+    } catch {
+      // silent during polling
+    }
+  }
+
+  function ensureLiveActivityMonitors(user) {
+    if (!user) return;
+    if (liveState.role !== user.role || liveState.userId !== user.id) {
+      stopLiveActivityMonitors();
+      liveState.role = user.role;
+      liveState.userId = user.id;
+    }
+
+    if (!liveState.pulseBound) {
+      liveState.pulseBound = true;
+      window.addEventListener('rabbit-activity-pulse', () => {
+        if (liveState.role === 'librarian') syncLibrarianNotifications();
+        if (liveState.role === 'student' || liveState.role === 'teacher') syncActivityStream();
+      });
+    }
+
+    if (!liveState.quoteTimer) {
+      resetQuoteAutoRefresh();
+    }
+
+    if (user.role === 'librarian') {
+      document.body.classList.remove('has-live-ticker');
+      const host = document.getElementById('live-activity-root');
+      if (host) host.innerHTML = '';
+      if (!liveState.notifTimer) {
+        syncLibrarianNotifications();
+        liveState.notifTimer = setInterval(syncLibrarianNotifications, 12000);
+      }
+    } else {
+      renderDesktopTickerMarkup();
+      if (!liveState.tickerTimer) {
+        syncActivityStream();
+        liveState.tickerTimer = setInterval(syncActivityStream, 10000);
+      }
     }
   }
 
@@ -1385,6 +1747,31 @@ window.RabbitUI = (() => {
               </div>
             </div>
             <div class="shell-header-right">
+              ${
+                user.role === 'librarian'
+                  ? `
+                <div class="notif-wrap" id="lib-notif-wrap">
+                  <button
+                    type="button"
+                    class="notif-bell-btn"
+                    id="btn-lib-notif"
+                    aria-label="${escapeHtml(t('notif_bell_label'))}"
+                    aria-expanded="false"
+                  >
+                    ${svgIcon('bell', 18)}
+                    <span class="notif-red-dot" id="lib-notif-dot" style="display:${liveState.notifUnread > 0 ? 'block' : 'none'};"></span>
+                  </button>
+                  <div class="notif-dropdown" id="lib-notif-panel" role="region" aria-label="${escapeHtml(t('notif_title'))}">
+                    <div class="notif-head">
+                      <strong>${escapeHtml(t('notif_title'))}</strong>
+                      <button type="button" class="btn btn-ghost btn-sm" id="btn-lib-notif-read">${escapeHtml(t('notif_mark_read'))}</button>
+                    </div>
+                    <div class="notif-list" id="lib-notif-list"></div>
+                  </div>
+                </div>
+              `
+                  : ''
+              }
               ${renderLangToggle()}
               <button
                 type="button"
@@ -1478,15 +1865,51 @@ window.RabbitUI = (() => {
     const nextQuoteBtn = container.querySelector('#btn-next-quote');
     if (nextQuoteBtn) {
       nextQuoteBtn.addEventListener('click', () => {
-        activeQuoteIdx = (activeQuoteIdx + 1) % READING_QUOTES.length;
-        const q = getActiveReadingQuote();
-        const textEl = container.querySelector('#sidebar-quote-text');
-        const authEl = container.querySelector('#sidebar-quote-author');
-        if (textEl) textEl.textContent = `“${q.text}”`;
-        if (authEl) {
-          authEl.innerHTML = `— ${escapeHtml(q.author)} · <span>${escapeHtml(q.role)}</span>`;
-        }
+        advanceReadingQuote();
+        resetQuoteAutoRefresh();
       });
+    }
+
+    ensureLiveActivityMonitors(user);
+
+    if (user && user.role === 'librarian') {
+      renderLibrarianNotifMarkup(container);
+      const wrap = container.querySelector('#lib-notif-wrap');
+      const bellBtn = container.querySelector('#btn-lib-notif');
+      const panel = container.querySelector('#lib-notif-panel');
+      const markReadBtn = container.querySelector('#btn-lib-notif-read');
+
+      if (bellBtn && panel) {
+        bellBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const willOpen = !panel.classList.contains('open');
+          panel.classList.toggle('open', willOpen);
+          bellBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+          if (willOpen) {
+            renderLibrarianNotifMarkup(container);
+            if (liveState.notifUnread > 0) {
+              markLibrarianNotificationsRead(false);
+            }
+          }
+        });
+      }
+
+      markReadBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        markLibrarianNotificationsRead(true);
+      });
+
+      if (liveState.notifDocCleanup) {
+        liveState.notifDocCleanup();
+      }
+      const onDocClick = (e) => {
+        if (wrap && !wrap.contains(e.target) && panel) {
+          panel.classList.remove('open');
+          bellBtn?.setAttribute('aria-expanded', 'false');
+        }
+      };
+      document.addEventListener('click', onDocClick);
+      liveState.notifDocCleanup = () => document.removeEventListener('click', onDocClick);
     }
   }
 

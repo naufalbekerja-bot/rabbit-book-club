@@ -1,5 +1,5 @@
 const express = require('express');
-const { todayISO } = require('../db');
+const { todayISO, recordActivity } = require('../db');
 const { computeStudentStats } = require('../stats');
 
 const ALLOWED_STATUSES = new Set(['want_to_read', 'reading', 'finished']);
@@ -149,6 +149,13 @@ function createStudentRoutes(db, authMiddleware) {
     );
 
     const book = await db.get('SELECT * FROM books WHERE id = ?', result.lastInsertRowid);
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'add_book',
+      targetTitle: book.title,
+      messageId: `${req.user.full_name} baru saja menambahkan buku "${book.title}"`,
+      messageEn: `${req.user.full_name} just added "${book.title}" to their shelf`,
+    });
     return res.status(201).json({ book });
   });
 
@@ -358,6 +365,19 @@ function createStudentRoutes(db, authMiddleware) {
        WHERE l.id = ?`,
       insertRes.lastInsertRowid
     );
+
+    const hasReview = Boolean(cleanReflection);
+    await recordActivity(db, {
+      user: req.user,
+      eventType: hasReview ? 'book_review' : 'reading_log',
+      targetTitle: book.title,
+      messageId: hasReview
+        ? `${req.user.full_name} baru saja mengirimkan review buku "${book.title}"`
+        : `${req.user.full_name} baru saja membaca ${pagesRead} halaman "${book.title}"`,
+      messageEn: hasReview
+        ? `${req.user.full_name} just submitted a book review for "${book.title}"`
+        : `${req.user.full_name} just read ${pagesRead} pages of "${book.title}"`,
+    });
 
     return res.status(201).json({ log });
   });

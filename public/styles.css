@@ -3447,3 +3447,321 @@ textarea {
     padding: 14px;
   }
 }
+
+/* ============================================================
+   Librarian Activity Notifications & Red Dot
+   ============================================================ */
+.notif-wrap {
+  position: relative;
+}
+
+.notif-bell-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.notif-bell-btn:hover {
+  background: var(--primary-soft);
+  border-color: #bfe3d1;
+}
+
+.notif-red-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e11d48;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.22);
+}
+
+.notif-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(370px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: 0 18px 42px rgba(17, 38, 28, 0.16);
+  z-index: 70;
+  display: none;
+  overflow: hidden;
+}
+
+.notif-dropdown.open {
+  display: block;
+}
+
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: #f8fbf9;
+}
+
+.notif-head strong {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  color: var(--text);
+}
+
+.notif-list {
+  max-height: 340px;
+  overflow-y: auto;
+  display: grid;
+}
+
+.notif-empty {
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.notif-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+  transition: background-color 0.12s ease;
+}
+
+.notif-item:last-child {
+  border-bottom: none;
+}
+
+.notif-item.is-unread {
+  background: #f0faf5;
+}
+
+.notif-item-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--primary-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.notif-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.notif-item-msg {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.38;
+}
+
+.notif-item-time {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.notif-unread-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e11d48;
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+
+/* ============================================================
+   Student & Teacher Live Running Text (Desktop) + 5s Left Chat Popup (Mobile)
+   ============================================================ */
+body.has-live-ticker .shell-main-wrap {
+  padding-bottom: 84px;
+}
+
+body.has-live-ticker .global-loader {
+  bottom: 52px;
+}
+
+.live-ticker-bar {
+  position: fixed;
+  left: 256px;
+  right: 0;
+  bottom: 0;
+  height: 40px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 16px rgba(17, 38, 28, 0.06);
+  display: flex;
+  align-items: center;
+  z-index: 35;
+  overflow: hidden;
+}
+
+.live-ticker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 14px;
+  background: var(--primary-soft);
+  border-right: 1px solid #cce6d8;
+  color: var(--primary);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.live-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: rabbit-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes rabbit-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.live-ticker-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.live-ticker-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  animation: rabbit-marquee 32s linear infinite;
+}
+
+.live-ticker-bar:hover .live-ticker-track {
+  animation-play-state: paused;
+}
+
+.live-ticker-group {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-right: 16px;
+  white-space: nowrap;
+}
+
+.live-ticker-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.live-ticker-sep {
+  color: #9cb2a6;
+  font-size: 0.9rem;
+}
+
+@keyframes rabbit-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.mobile-activity-popup {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .live-ticker-bar {
+    left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  body.has-live-ticker .shell-main-wrap {
+    padding-bottom: 72px;
+  }
+  .live-ticker-bar {
+    display: none !important;
+  }
+  .notif-dropdown {
+    right: -44px;
+    width: min(330px, calc(100vw - 20px));
+  }
+  .mobile-activity-popup {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    position: fixed;
+    left: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    max-width: min(290px, calc(100vw - 24px));
+    padding: 9px 12px;
+    background: rgba(255, 255, 255, 0.97);
+    border: 1px solid #bfe3d1;
+    border-radius: 16px 16px 16px 4px;
+    box-shadow: 0 10px 26px rgba(17, 38, 28, 0.14);
+    z-index: 48;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-18px) scale(0.95);
+    transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .mobile-activity-popup.visible {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  .mobile-chat-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--primary-soft);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  .mobile-chat-text {
+    font-size: 0.77rem;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.35;
+  }
+}

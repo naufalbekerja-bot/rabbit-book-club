@@ -1,5 +1,5 @@
 const express = require('express');
-const { validateImageDataUrl } = require('../db');
+const { validateImageDataUrl, recordActivity } = require('../db');
 const {
   CLAN_BADGE_COLORS,
   getTeacherClassSet,
@@ -217,12 +217,23 @@ function createClubRoutes(db, authMiddleware) {
     const updated = await db.get(
       `SELECT l.*,
               p.full_name AS peer_comment_author,
-              p.grade_class AS peer_comment_class
+              p.grade_class AS peer_comment_class,
+              b.title AS book_title
        FROM reading_logs l
        LEFT JOIN users p ON p.id = l.peer_comment_by
+       LEFT JOIN books b ON b.id = l.book_id
        WHERE l.id = ?`,
       logId
     );
+
+    const commentedTitle = (updated && updated.book_title) || 'buku teman';
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'peer_comment',
+      targetTitle: commentedTitle,
+      messageId: `${req.user.full_name} baru saja mengomentari review "${commentedTitle}"`,
+      messageEn: `${req.user.full_name} just commented on a review of "${commentedTitle}"`,
+    });
 
     return res.json({ post: updated });
   });
@@ -395,6 +406,13 @@ function createClubRoutes(db, authMiddleware) {
     );
 
     const clan = await getStudentClanMembership(db, req.user.id);
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'clan_create',
+      targetTitle: cleanName,
+      messageId: `${req.user.full_name} baru saja membuat klan "${cleanName}"`,
+      messageEn: `${req.user.full_name} just created Klan "${cleanName}"`,
+    });
     return res.status(201).json({ clan });
   });
 
@@ -434,6 +452,13 @@ function createClubRoutes(db, authMiddleware) {
     );
 
     const clan = await getStudentClanMembership(db, req.user.id);
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'clan_join',
+      targetTitle: target.name,
+      messageId: `${req.user.full_name} baru saja bergabung ke klan "${target.name}"`,
+      messageEn: `${req.user.full_name} just joined Klan "${target.name}"`,
+    });
     return res.json({ clan });
   });
 
@@ -470,6 +495,13 @@ function createClubRoutes(db, authMiddleware) {
       msg
     );
     const requestRow = await db.get('SELECT * FROM clan_join_requests WHERE id = ?', ins.lastInsertRowid);
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'clan_request',
+      targetTitle: clan.name,
+      messageId: `${req.user.full_name} mengajukan bergabung ke klan "${clan.name}"`,
+      messageEn: `${req.user.full_name} requested to join Klan "${clan.name}"`,
+    });
     return res.status(201).json({ request: requestRow });
   });
 
@@ -532,6 +564,20 @@ function createClubRoutes(db, authMiddleware) {
       joinReq.user_id,
       requestId
     );
+
+    const joinedUser = await db.get(
+      'SELECT id, full_name, role, grade_class FROM users WHERE id = ?',
+      joinReq.user_id
+    );
+    if (joinedUser) {
+      await recordActivity(db, {
+        user: joinedUser,
+        eventType: 'clan_join',
+        targetTitle: clan.name,
+        messageId: `${joinedUser.full_name} baru saja bergabung ke klan "${clan.name}"`,
+        messageEn: `${joinedUser.full_name} just joined Klan "${clan.name}"`,
+      });
+    }
 
     return res.json({ ok: true, status: 'approved' });
   });
@@ -605,6 +651,40 @@ function createClubRoutes(db, authMiddleware) {
 
     const updated = await getStudentClanMembership(db, req.user.id);
     return res.json({ clan: updated });
+  });
+
+  // Live activity ticker stream for students & teachers
+  router.get('/activity-stream', async (req, res) => {
+    const sinceId = Math.max(0, Number.parseInt(req.query.sinceId, 10) || 0);
+    const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 12));
+
+    let events;
+    if (sinceId > 0) {
+      events = await db.all(
+        `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
+         FROM activity_events
+         WHERE id > ?
+         ORDER BY id ASC
+         LIMIT ?`,
+        sinceId,
+        limit
+      );
+    } else {
+      const recentDesc = await db.all(
+        `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
+         FROM activity_events
+         ORDER BY id DESC
+         LIMIT ?`,
+        limit
+      );
+      events = recentDesc.reverse();
+    }
+
+    const maxRow = await db.get('SELECT MAX(id) AS latest_id FROM activity_events');
+    return res.json({
+      events,
+      latest_id: Number(maxRow && maxRow.latest_id) || 0,
+    });
   });
 
   return router;
