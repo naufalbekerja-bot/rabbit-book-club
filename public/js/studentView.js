@@ -299,6 +299,8 @@ window.RabbitStudentView = (() => {
               captureMode: 'environment',
             })}
 
+            ${window.RabbitReceipts.renderStarPickerMarkup('b', existingBook?.rating || 0, escapeHtml(t('lbl_book_rating')))}
+
             <div class="field">
               <label>${escapeHtml(t('lbl_spine_color'))}</label>
               <div class="color-swatches" id="swatch-group">
@@ -336,6 +338,7 @@ window.RabbitStudentView = (() => {
             initialImage: initialCover,
             facingMode: 'environment',
           });
+          const bookStarCtrl = window.RabbitReceipts.bindStarPicker(body, 'b', existingBook?.rating || 0);
 
           body.querySelectorAll('.swatch-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -358,6 +361,7 @@ window.RabbitStudentView = (() => {
               status: body.querySelector('#b-status').value,
               book_source: body.querySelector('#b-source').value,
               isbn: existingBook?.isbn || '',
+              rating: bookStarCtrl.getRating(),
               cover_color: selectedColor,
               cover_image: photoCtrl.getPhoto(),
             };
@@ -444,6 +448,7 @@ window.RabbitStudentView = (() => {
               <label for="l-reflection">${escapeHtml(t('lbl_reflection_prompt'))}</label>
               <textarea id="l-reflection" class="textarea" placeholder="${escapeHtml(t('ph_reflection'))}"></textarea>
             </div>
+            ${window.RabbitReceipts.renderStarPickerMarkup('l', defaultBook.rating || 0, escapeHtml(t('lbl_book_rating')))}
             <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
               <button type="submit" class="btn btn-accent">${escapeHtml(t('btn_save_entry'))}</button>
             </div>
@@ -453,6 +458,7 @@ window.RabbitStudentView = (() => {
           const bookSelect = body.querySelector('#l-book');
           const pageInput = body.querySelector('#l-page');
           const hint = body.querySelector('#l-page-hint');
+          const logStarCtrl = window.RabbitReceipts.bindStarPicker(body, 'l', defaultBook.rating || 0);
 
           bookSelect.addEventListener('change', () => {
             const chosen = state.books.find((b) => b.id === Number(bookSelect.value));
@@ -463,6 +469,7 @@ window.RabbitStudentView = (() => {
                 cur: chosen.current_page,
                 total: chosen.total_pages,
               });
+              logStarCtrl.setRating(chosen.rating || 0);
             }
           });
 
@@ -488,6 +495,7 @@ window.RabbitStudentView = (() => {
                   log_date: body.querySelector('#l-date').value,
                   tag: body.querySelector('#l-tag').value,
                   reflection: body.querySelector('#l-reflection').value,
+                  rating: logStarCtrl.getRating(),
                 },
               });
               if (willFinish) {
@@ -700,6 +708,7 @@ window.RabbitStudentView = (() => {
       const featureItems = [
         { id: 'log-reading', icon: 'bookOpen', label: t('btn_log_reading'), accent: true },
         { id: 'add-book', icon: 'plus', label: t('btn_add_book') },
+        { id: 'monthly-receipt', icon: 'file', label: t('btn_monthly_receipt') },
       ];
       if (!isElementaryStudent) {
         featureItems.push({ id: 'qr-card', icon: 'qrCode', label: t('card_btn_open') });
@@ -777,6 +786,7 @@ window.RabbitStudentView = (() => {
           <div class="hero-cta">
             <button type="button" class="btn btn-accent" id="btn-log-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_reading'))}</span></button>
             <button type="button" class="btn btn-secondary" id="btn-add-book">${escapeHtml(t('btn_add_book'))}</button>
+            <button type="button" class="btn btn-secondary" id="btn-monthly-receipt">${svgIcon('file', 16)} <span>${escapeHtml(t('btn_monthly_receipt'))}</span></button>
           </div>
         </section>
 
@@ -883,7 +893,7 @@ window.RabbitStudentView = (() => {
                                 <div style="flex:1;min-width:0;">
                                   <div class="book-top">
                                     <div>
-                                      <div class="book-title">${escapeHtml(b.title)}</div>
+                                      <div class="book-title">${escapeHtml(b.title)} ${b.rating > 0 ? `<span class="book-stars-inline">${window.RabbitReceipts.renderStarString(b.rating)}</span>` : ''}</div>
                                       <div class="book-author">
                                         ${b.author ? `${escapeHtml(b.author)} · ` : ''}${escapeHtml(b.genre)}
                                       </div>
@@ -910,7 +920,8 @@ window.RabbitStudentView = (() => {
                                 <button type="button" class="btn btn-accent btn-sm" data-log-book="${b.id}">
                                   ${escapeHtml(t('btn_log_card'))}
                                 </button>
-                                <div style="display:flex;gap:6px;">
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                  <button type="button" class="btn btn-secondary btn-sm" data-book-receipt="${b.id}">${svgIcon('file', 14)} <span>${escapeHtml(t('btn_book_receipt'))}</span></button>
                                   <button type="button" class="btn btn-ghost btn-sm" data-edit-book="${b.id}">${escapeHtml(t('btn_edit'))}</button>
                                   <button type="button" class="btn btn-ghost btn-sm" data-delete-book="${b.id}" style="color:var(--danger)">${escapeHtml(t('btn_delete'))}</button>
                                 </div>
@@ -1331,12 +1342,30 @@ window.RabbitStudentView = (() => {
         onAction: (actionId) => {
           if (actionId === 'log-reading') openLogModal();
           if (actionId === 'add-book') openBookModal();
+          if (actionId === 'monthly-receipt') {
+            window.RabbitReceipts.openReceiptModal({
+              type: 'monthly',
+              user: userWithMedal,
+              books: state.books,
+              logs: state.logs,
+              stats: state.stats,
+            });
+          }
           if (actionId === 'qr-card') openMemberCardModal();
         },
       });
 
       root.querySelector('#btn-log-reading').addEventListener('click', () => openLogModal());
       root.querySelector('#btn-add-book').addEventListener('click', () => openBookModal());
+      root.querySelector('#btn-monthly-receipt')?.addEventListener('click', () => {
+        window.RabbitReceipts.openReceiptModal({
+          type: 'monthly',
+          user: userWithMedal,
+          books: state.books,
+          logs: state.logs,
+          stats: state.stats,
+        });
+      });
       root.querySelector('#btn-edit-goal')?.addEventListener('click', openMonthlyGoalModal);
       root.querySelector('#rail-open-qr-card')?.addEventListener('click', openMemberCardModal);
       const railClanBtn = root.querySelector('#rail-open-clan');
@@ -1361,6 +1390,21 @@ window.RabbitStudentView = (() => {
 
         root.querySelectorAll('[data-log-book]').forEach((btn) => {
           btn.addEventListener('click', () => openLogModal(Number(btn.dataset.logBook)));
+        });
+
+        root.querySelectorAll('[data-book-receipt]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const book = state.books.find((b) => b.id === Number(btn.dataset.bookReceipt));
+            if (book) {
+              window.RabbitReceipts.openReceiptModal({
+                type: 'book',
+                user: userWithMedal,
+                book,
+                logs: state.logs,
+                stats: state.stats,
+              });
+            }
+          });
         });
 
         root.querySelectorAll('[data-edit-book]').forEach((btn) => {

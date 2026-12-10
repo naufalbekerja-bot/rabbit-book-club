@@ -49,10 +49,13 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       cover_image = '',
       book_source = 'personal',
       isbn = '',
+      rating = 0,
     } = req.body || {};
 
     const cleanSource = ALLOWED_SOURCES.has(book_source) ? book_source : 'personal';
     const cleanIsbn = String(isbn || '').replace(/[^0-9xX]/g, '').toUpperCase().slice(0, 13);
+    const parsedRating = Number.parseInt(rating, 10);
+    const cleanRating = Number.isInteger(parsedRating) ? Math.max(0, Math.min(5, parsedRating)) : 0;
 
     const coverCheck = validateCoverImage(cover_image);
     if (coverCheck.error) {
@@ -92,8 +95,8 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
     const finishedAt = finalStatus === 'finished' ? today : null;
 
     const result = await db.run(
-      `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, started_at, finished_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, rating, started_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       req.user.id,
       cleanTitle,
       cleanAuthor,
@@ -105,6 +108,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       coverCheck.value || '',
       cleanSource,
       cleanIsbn,
+      cleanRating,
       startedAt,
       finishedAt
     );
@@ -133,7 +137,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       return res.status(404).json({ error: 'Book not found.' });
     }
 
-    const { title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn } = req.body || {};
+    const { title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, rating } = req.body || {};
 
     const coverCheck = validateCoverImage(cover_image);
     if (coverCheck.error) {
@@ -187,11 +191,15 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       existing.started_at || (nextStatus !== 'want_to_read' ? today : null);
     const nextFinished =
       nextStatus === 'finished' ? existing.finished_at || today : null;
+    const nextRating =
+      rating !== undefined && rating !== null && rating !== ''
+        ? Math.max(0, Math.min(5, Number.parseInt(rating, 10) || 0))
+        : Number(existing.rating) || 0;
 
     await db.run(
       `UPDATE books
        SET title = ?, author = ?, genre = ?, total_pages = ?, current_page = ?, status = ?,
-           cover_color = ?, cover_image = ?, book_source = ?, isbn = ?, started_at = ?, finished_at = ?, updated_at = CURRENT_TIMESTAMP
+           cover_color = ?, cover_image = ?, book_source = ?, isbn = ?, rating = ?, started_at = ?, finished_at = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = ? AND user_id = ?`,
       nextTitle,
       nextAuthor,
@@ -203,6 +211,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       nextCoverImage,
       nextSource,
       nextIsbn,
+      nextRating,
       nextStarted,
       nextFinished,
       bookId,
@@ -234,6 +243,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       log_date,
       reflection = '',
       tag = 'Reflection',
+      rating,
     } = req.body || {};
 
     const bookId = Number.parseInt(book_id, 10);
@@ -304,16 +314,25 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
         ? 'reading'
         : book.status;
 
+    const parsedLogRating = Number.parseInt(rating, 10);
+    const updatedRating =
+      Number.isInteger(parsedLogRating) && parsedLogRating >= 1 && parsedLogRating <= 5
+        ? parsedLogRating
+        : Number(book.rating) || 0;
+
     await db.run(
       `UPDATE books
        SET current_page = ?,
            status = ?,
-           started_at = COALESCE(started_at, ?),
+           rating = ?,
+           started_at = CASE WHEN started_at IS NULL OR ? < started_at THEN ? ELSE started_at END,
            finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE finished_at END,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       newCurrent,
       newStatus,
+      updatedRating,
+      cleanDate,
       cleanDate,
       newStatus,
       cleanDate,

@@ -1,4 +1,5 @@
 const express = require('express');
+const QRCode = require('qrcode');
 const {
   hashPassword,
   verifyPassword,
@@ -21,6 +22,19 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       app_subtitle: 'Reading Habit Activity',
       school_name,
       club_name,
+    });
+  });
+
+  router.get('/app-qr', (req, res) => {
+    const rawUrl = String((req.query && req.query.url) || '').trim();
+    const fallbackOrigin = `${req.protocol || 'https'}://${req.get('host') || 'rabbit-book-club.vercel.app'}`;
+    const targetUrl =
+      /^https?:\/\/[^\s]{4,200}$/i.test(rawUrl) ? rawUrl : fallbackOrigin;
+    const qr = QRCode.create(targetUrl, { errorCorrectionLevel: 'M' });
+    return res.json({
+      url: targetUrl,
+      size: qr.modules.size,
+      modules: Array.from(qr.modules.data),
     });
   });
 

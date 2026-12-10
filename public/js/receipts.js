@@ -1,0 +1,1333 @@
+(() => {
+  const { openModal, showToast } = window.RabbitUI;
+  let cachedAppQr = null;
+  let cachedRedRabbitStamp = null;
+
+  async function loadRedRabbitStampCanvas() {
+    if (cachedRedRabbitStamp) return cachedRedRabbitStamp;
+    const img = await loadImg('/assets/rabbit-logo.png');
+    if (!img) return null;
+    try {
+      const sx = 18;
+      const sy = 8;
+      const sw = Math.min(536, (img.naturalWidth || 572) - sx);
+      const sh = Math.min(508, (img.naturalHeight || 571) - sy);
+      const c = document.createElement('canvas');
+      c.width = sw;
+      c.height = sh;
+      const tctx = c.getContext('2d');
+      tctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      const imgData = tctx.getImageData(0, 0, sw, sh);
+      const d = imgData.data;
+
+      for (let i = 0; i < d.length; i += 4) {
+        const pyIdx = Math.floor((i / 4) / sw);
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        const a = d[i + 3];
+        if (a < 20) {
+          d[i + 3] = 0;
+          continue;
+        }
+        // Strip pure white / near-white fur & backdrop
+        if (r > 236 && g > 236 && b > 236) {
+          d[i + 3] = 0;
+          continue;
+        }
+        // Strip bright lime halo & bookmark in top illustration (preserve i-dot on "Rabbit" text below y=388)
+        const isLime = g > 170 && r > 145 && b < 130;
+        if (isLime && sy + pyIdx < 388) {
+          d[i + 3] = 0;
+          continue;
+        }
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        // Map darker navy/blue ink cleanly to crisp crimson red stamp ink (#C41E24)
+        const strength = isLime
+          ? 235
+          : Math.min(255, Math.max(70, Math.round((255 - luma) * 1.45)));
+        d[i] = 196;
+        d[i + 1] = 30;
+        d[i + 2] = 36;
+        d[i + 3] = Math.round((a / 255) * strength);
+      }
+
+      tctx.putImageData(imgData, 0, 0);
+      cachedRedRabbitStamp = c;
+      return cachedRedRabbitStamp;
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadAppQrMatrix() {
+    if (cachedAppQr) return cachedAppQr;
+    try {
+      const origin = window.location && window.location.origin ? window.location.origin : 'https://rabbit-book-club.vercel.app';
+      const res = await fetch(`/api/auth/app-qr?url=${encodeURIComponent(origin)}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.size && Array.isArray(data.modules)) {
+        cachedAppQr = data;
+        return cachedAppQr;
+      }
+    } catch {
+      // ignore fallback
+    }
+    return null;
+  }
+
+  const THEMES = {
+    classic: {
+      id: 'classic',
+      backdrop: '#E9E6DD',
+      paper: '#FDFCF8',
+      ink: '#1C1B18',
+      muted: '#6D6B63',
+      line: '#B8B4A8',
+      accent: '#1C1B18',
+      stamp: '#1C1B18',
+      barTrack: '#DEDAD0',
+      barFill: '#1C1B18',
+      frameBg: '#F2EFE7',
+    },
+    rabbit: {
+      id: 'rabbit',
+      backdrop: '#E1EEE6',
+      paper: '#FAFDFB',
+      ink: '#163C2C',
+      muted: '#557566',
+      line: '#B6CFC2',
+      accent: '#D96B27',
+      stamp: '#D96B27',
+      barTrack: '#D8EAE0',
+      barFill: '#147A55',
+      frameBg: '#EEF6F1',
+    },
+  };
+
+  function getLang() {
+    return window.RabbitI18n && window.RabbitI18n.getLang ? window.RabbitI18n.getLang() : 'id';
+  }
+
+  function formatReceiptDate(isoStr, short = false) {
+    if (!isoStr) return '-';
+    const d = new Date(`${String(isoStr).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return isoStr;
+    const locale = getLang() === 'id' ? 'id-ID' : 'en-US';
+    return d.toLocaleDateString(locale, {
+      month: 'short',
+      day: 'numeric',
+      year: short ? undefined : 'numeric',
+    });
+  }
+
+  function formatMonthHeading(ym) {
+    const [y, m] = String(ym || '').split('-').map(Number);
+    if (!y || !m) return String(ym || '').toUpperCase();
+    const d = new Date(y, m - 1, 1);
+    const locale = getLang() === 'id' ? 'id-ID' : 'en-US';
+    return d.toLocaleDateString(locale, { month: 'long', year: 'numeric' }).toUpperCase();
+  }
+
+  function daysBetweenISO(startIso, endIso) {
+    if (!startIso || !endIso) return 1;
+    const a = new Date(`${String(startIso).slice(0, 10)}T00:00:00`).getTime();
+    const b = new Date(`${String(endIso).slice(0, 10)}T00:00:00`).getTime();
+    if (Number.isNaN(a) || Number.isNaN(b)) return 1;
+    return Math.max(1, Math.round((b - a) / 86400000) + 1);
+  }
+
+  function addDaysISO(isoStr, days) {
+    const d = new Date(`${String(isoStr).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return '-';
+    d.setDate(d.getDate() + Math.max(0, Math.round(days)));
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return formatReceiptDate(`${y}-${m}-${day}`, true);
+  }
+
+  function renderStarString(rating) {
+    const r = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+    if (r === 0) return '';
+    return '★'.repeat(r) + '☆'.repeat(5 - r);
+  }
+
+  function loadImg(src) {
+    return new Promise((resolve) => {
+      if (!src) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  function drawSerratedPaper(ctx, x, y, w, h, teethCount, toothH, paperColor) {
+    const step = w / teethCount;
+    ctx.save();
+    ctx.shadowColor = 'rgba(20, 26, 22, 0.14)';
+    ctx.shadowBlur = 32;
+    ctx.shadowOffsetY = 12;
+
+    ctx.fillStyle = paperColor;
+    ctx.beginPath();
+    ctx.moveTo(x, y + toothH);
+    for (let i = 0; i < teethCount; i++) {
+      ctx.lineTo(x + i * step + step / 2, y);
+      ctx.lineTo(x + (i + 1) * step, y + toothH);
+    }
+    ctx.lineTo(x + w, y + h - toothH);
+    for (let i = teethCount - 1; i >= 0; i--) {
+      ctx.lineTo(x + i * step + step / 2, y + h);
+      ctx.lineTo(x + i * step, y + h - toothH);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawDashedRule(ctx, x1, x2, y, color, thick = false) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = thick ? 3.2 : 1.6;
+    ctx.setLineDash(thick ? [14, 10] : [5, 7]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x2, y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function wrapLines(ctx, text, maxWidth, maxLines = 4) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    const words = clean.split(' ');
+    const lines = [];
+    let current = '';
+    for (const w of words) {
+      const candidate = current ? `${current} ${w}` : w;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        current = w;
+        if (lines.length >= maxLines) break;
+      }
+    }
+    if (current && lines.length < maxLines) lines.push(current);
+    if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length + 2) {
+      lines[maxLines - 1] = `${lines[maxLines - 1].slice(0, Math.max(0, lines[maxLines - 1].length - 3))}...`;
+    }
+    return lines;
+  }
+
+  function drawCoverOrFrame(ctx, img, x, y, w, h, title, color, theme) {
+    ctx.save();
+    ctx.fillStyle = theme.frameBg;
+    ctx.fillRect(x, y, w, h);
+    if (img) {
+      const iw = img.naturalWidth || w;
+      const ih = img.naturalHeight || h;
+      const scale = Math.max(w / iw, h / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    } else {
+      ctx.strokeStyle = theme.ink;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+      ctx.fillStyle = color || theme.ink;
+      ctx.fillRect(x, y, 10, h);
+      ctx.fillStyle = theme.ink;
+      ctx.font = '600 18px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      const lines = wrapLines(ctx, title, w - 28, 4);
+      const lineH = 24;
+      const startY = y + (h - lines.length * lineH) / 2 + 16;
+      lines.forEach((ln, idx) => ctx.fillText(ln, x + w / 2 + 4, startY + idx * lineH));
+    }
+    ctx.strokeStyle = theme.ink;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  function drawBarcode(ctx, code, x, y, w, h, inkColor) {
+    const seed = String(code || 'RABBIT-RECEIPT-2026');
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    ctx.save();
+    ctx.fillStyle = inkColor;
+    let cx = x;
+    let i = 0;
+    while (cx < x + w - 4) {
+      hash = Math.imul(hash ^ (i * 2654435761), 16777619);
+      const barW = ((Math.abs(hash) % 4) + 1) * 2.6;
+      const gapW = (((Math.abs(hash >> 4)) % 3) + 1) * 2.4;
+      if (cx + barW <= x + w) {
+        ctx.fillRect(cx, y, barW, h);
+      }
+      cx += barW + gapW;
+      i++;
+    }
+    ctx.restore();
+  }
+
+  function drawQrCode(ctx, qrData, x, y, sizePx, inkColor, paperColor) {
+    if (!qrData || !qrData.size || !Array.isArray(qrData.modules)) return;
+    const count = qrData.size;
+    const quiet = 6;
+    const cell = (sizePx - quiet * 2) / count;
+    ctx.save();
+    ctx.fillStyle = paperColor || '#FFFFFF';
+    ctx.fillRect(x, y, sizePx, sizePx);
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, sizePx, sizePx);
+    ctx.fillStyle = inkColor;
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qrData.modules[r * count + c]) {
+          ctx.fillRect(
+            x + quiet + c * cell,
+            y + quiet + r * cell,
+            Math.ceil(cell),
+            Math.ceil(cell)
+          );
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawRabbitRedStamp(ctx, stampCanvas, cx, cy, r = 62, angleDeg = -11) {
+    const red = '#C41E24';
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((angleDeg * Math.PI) / 180);
+    ctx.globalAlpha = 0.88;
+    ctx.strokeStyle = red;
+
+    // Crisp double circular rubber-stamp seal
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (stampCanvas) {
+      const maxDim = (r - 12) * 1.42;
+      const ratio = stampCanvas.width / Math.max(1, stampCanvas.height);
+      const dw = ratio >= 1 ? maxDim : maxDim * ratio;
+      const dh = ratio >= 1 ? maxDim / ratio : maxDim;
+      ctx.drawImage(stampCanvas, -dw / 2, -dh / 2 - 1, dw, dh);
+    }
+
+    ctx.restore();
+  }
+
+  function drawKV(ctx, leftX, rightX, y, label, value, theme) {
+    ctx.save();
+    ctx.font = '600 23px "Courier New", monospace';
+    ctx.fillStyle = theme.muted;
+    ctx.textAlign = 'left';
+    ctx.fillText(String(label).toUpperCase(), leftX, y);
+    ctx.fillStyle = theme.ink;
+    ctx.font = '700 23px "Courier New", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(value), rightX, y);
+    ctx.restore();
+  }
+
+  function computeBookReceiptMetrics(book, logs, stats) {
+    const bookLogs = (logs || [])
+      .filter((l) => Number(l.book_id) === Number(book.id))
+      .sort((a, b) => String(a.log_date).localeCompare(String(b.log_date)) || a.id - b.id);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const startDate =
+      book.first_log_date ||
+      (bookLogs[0] && bookLogs[0].log_date) ||
+      book.started_at ||
+      (book.created_at ? String(book.created_at).slice(0, 10) : today);
+    const latestDate =
+      book.status === 'finished'
+        ? book.finished_at || book.last_log_date || (bookLogs.length ? bookLogs[bookLogs.length - 1].log_date : today)
+        : book.last_log_date || (bookLogs.length ? bookLogs[bookLogs.length - 1].log_date : today);
+
+    const daysElapsed = daysBetweenISO(startDate, latestDate);
+    const totalPages = Math.max(1, Number(book.total_pages) || 1);
+    const curPages = Math.min(totalPages, Math.max(0, Number(book.current_page) || 0));
+    const pct = Math.min(100, Math.round((curPages / totalPages) * 100));
+    const pace = Math.max(1, Math.round(curPages / Math.max(1, daysElapsed)));
+    const remaining = Math.max(0, totalPages - curPages);
+    const estDaysLeft = pace > 0 ? Math.ceil(remaining / pace) : 0;
+    const estFinish = remaining === 0 ? formatReceiptDate(latestDate, true) : addDaysISO(latestDate, estDaysLeft);
+
+    const latestLog = bookLogs.length ? bookLogs[bookLogs.length - 1] : null;
+    const quoteLog =
+      [...bookLogs].reverse().find((l) => l.tag === 'Favorite Quote' && String(l.reflection || '').trim()) ||
+      [...bookLogs].reverse().find((l) => String(l.reflection || '').trim()) ||
+      null;
+    const tags = Array.from(
+      new Set(
+        bookLogs
+          .flatMap((l) => [l.mood_reaction, l.tag])
+          .filter((v) => v && v !== 'Reflection')
+      )
+    ).slice(0, 3);
+
+    return {
+      bookLogs,
+      startDate,
+      latestDate,
+      daysElapsed,
+      totalPages,
+      curPages,
+      pct,
+      pace,
+      estFinish,
+      lastSessionPages: latestLog ? Number(latestLog.pages_read) || 0 : curPages,
+      streakDays: Number(stats && stats.streak_days) || 0,
+      quoteText: quoteLog ? quoteLog.reflection : '',
+      quotePage: quoteLog ? quoteLog.page_to : null,
+      tags,
+    };
+  }
+
+  function computeMonthlyMetrics(ym, books, logs, stats) {
+    const monthLogs = (logs || []).filter((l) => String(l.log_date || '').startsWith(ym));
+    const perBookMap = new Map();
+    const bookById = new Map((books || []).map((b) => [Number(b.id), b]));
+
+    for (const l of monthLogs) {
+      const bid = Number(l.book_id);
+      const bk = bookById.get(bid);
+      if (!perBookMap.has(bid)) {
+        perBookMap.set(bid, {
+          id: bid,
+          title: (bk && bk.title) || l.book_title || 'Book',
+          rating: Number((bk && bk.rating) || 0),
+          pages_in_month: 0,
+          total_pages: Number((bk && bk.total_pages) || l.book_total_pages || 0),
+          finished: bk ? bk.status === 'finished' && String(bk.finished_at || '').startsWith(ym) : false,
+        });
+      }
+      perBookMap.get(bid).pages_in_month += Number(l.pages_read) || 0;
+    }
+
+    for (const bk of books || []) {
+      if (bk.status === 'finished' && String(bk.finished_at || '').startsWith(ym) && !perBookMap.has(Number(bk.id))) {
+        perBookMap.set(Number(bk.id), {
+          id: Number(bk.id),
+          title: bk.title,
+          rating: Number(bk.rating) || 0,
+          pages_in_month: Number(bk.total_pages) || 0,
+          total_pages: Number(bk.total_pages) || 0,
+          finished: true,
+        });
+      }
+    }
+
+    const items = Array.from(perBookMap.values()).sort(
+      (a, b) => b.pages_in_month - a.pages_in_month || b.rating - a.rating
+    );
+    const totalPages = items.reduce((s, it) => s + it.pages_in_month, 0);
+    const finishedCount = items.filter((it) => it.finished).length;
+    const rated = items.filter((it) => it.rating > 0);
+    const avgRating = rated.length ? rated.reduce((s, it) => s + it.rating, 0) / rated.length : 0;
+
+    // Best day + longest streak inside month
+    const byDate = new Map();
+    for (const l of monthLogs) {
+      const dt = String(l.log_date || '').slice(0, 10);
+      byDate.set(dt, (byDate.get(dt) || 0) + (Number(l.pages_read) || 0));
+    }
+    let bestDay = '';
+    let bestDayPages = 0;
+    for (const [dt, pg] of byDate.entries()) {
+      if (pg > bestDayPages) {
+        bestDay = dt;
+        bestDayPages = pg;
+      }
+    }
+
+    const tagCounts = new Map();
+    for (const l of monthLogs) {
+      if (l.tag && l.tag !== 'Reflection') {
+        tagCounts.set(l.tag, (tagCounts.get(l.tag) || 0) + 1);
+      }
+    }
+    let topTag = '';
+    let topTagCnt = 0;
+    for (const [tg, cnt] of tagCounts.entries()) {
+      if (cnt > topTagCnt) {
+        topTag = tg;
+        topTagCnt = cnt;
+      }
+    }
+
+    const bookOfMonth = items.length
+      ? [...items].sort((a, b) => b.rating - a.rating || b.pages_in_month - a.pages_in_month)[0]
+      : null;
+
+    return {
+      items,
+      totalBooks: items.length,
+      finishedCount,
+      totalPages,
+      avgRating,
+      bestDay,
+      bestDayPages,
+      activeDays: byDate.size,
+      longestStreak: Number(stats && stats.streak_days) || byDate.size,
+      topTag,
+      bookOfMonth,
+    };
+  }
+
+  async function renderReceiptToCanvas(canvas, spec, themeName = 'classic') {
+    const theme = THEMES[themeName] || THEMES.classic;
+    const W = 1080;
+    const H = 1920;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    const isId = getLang() === 'id';
+
+    // Background
+    ctx.fillStyle = theme.backdrop;
+    ctx.fillRect(0, 0, W, H);
+
+    // Paper width & content bounds; height adapts dynamically so barcode hugs content tightly
+    const px = 90;
+    const pw = W - px * 2;
+    const leftX = px + 60;
+    const rightX = px + pw - 60;
+    const midX = W / 2;
+    const contentW = rightX - leftX;
+
+    // Render body onto an offscreen transparent canvas to measure exact height before drawing serrated paper
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = W;
+    offCanvas.height = H;
+    const bctx = offCanvas.getContext('2d');
+
+    let y = 26;
+
+    const ownerName = String(spec.user?.full_name || 'Reader').trim();
+    const line1 =
+      spec.type === 'selasa'
+        ? `Selasa Literasi · ${spec.session?.grade_class || spec.user?.grade_class || '-'}`
+        : `read by ${ownerName}`;
+
+    bctx.textAlign = 'center';
+    bctx.fillStyle = theme.muted;
+    bctx.font = '600 22px "Courier New", monospace';
+    bctx.fillText(line1, midX, y);
+    y += 66;
+
+    // Main brand header: Rabbit + Reading Habit Activity + powered by Perpustakaan Labschool Cibubur
+    bctx.fillStyle = theme.ink;
+    bctx.font = '700 70px "Fraunces", Georgia, serif';
+    bctx.fillText('Rabbit', midX, y);
+    y += 38;
+
+    bctx.fillStyle = theme.accent;
+    bctx.font = '700 25px "Courier New", monospace';
+    bctx.fillText('Reading Habit Activity', midX, y);
+    y += 30;
+
+    bctx.fillStyle = theme.muted;
+    bctx.font = '600 18px "Courier New", monospace';
+    bctx.fillText('powered by Perpustakaan Labschool Cibubur', midX, y);
+    y += 28;
+
+    drawDashedRule(bctx, leftX + 60, rightX - 60, y, theme.line, false);
+    y += 38;
+
+    if (spec.type === 'book') {
+      const book = spec.book;
+      const m = computeBookReceiptMetrics(book, spec.logs, spec.stats);
+      const isFinished = book.status === 'finished';
+
+      bctx.textAlign = 'center';
+      bctx.fillStyle = theme.ink;
+      bctx.font = '800 32px "Courier New", monospace';
+      bctx.fillText(
+        isFinished
+          ? isId
+            ? 'STRUK BUKU SELESAI'
+            : 'RECEIPT OF A READ'
+          : isId
+            ? 'READING LOG · SEDANG DIBACA'
+            : 'READING LOG · IN PROGRESS',
+        midX,
+        y
+      );
+      y += 34;
+
+      bctx.fillStyle = theme.muted;
+      bctx.font = '500 20px "Courier New", monospace';
+      const codeNo = `B${book.id || 1}-${String(m.latestDate || '').replace(/-/g, '')}`;
+      const codeStr = `${codeNo} · started ${formatReceiptDate(m.startDate, true)}`;
+      bctx.fillText(codeStr, midX, y);
+      y += 32;
+
+      drawDashedRule(bctx, leftX, rightX, y, theme.ink, true);
+      y += 38;
+
+      const coverImg = await loadImg(book.cover_image);
+      const covW = 195;
+      const covH = 278;
+      drawCoverOrFrame(bctx, coverImg, leftX, y, covW, covH, book.title, book.cover_color, theme);
+
+      const infoX = leftX + covW + 32;
+      const infoW = rightX - infoX;
+      let iy = y + 26;
+
+      if (!isFinished) {
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 19px "Courier New", monospace';
+        bctx.fillText(isId ? 'SEDANG DIBACA' : 'CURRENTLY READING', infoX, iy);
+        iy += 38;
+      }
+
+      bctx.textAlign = 'left';
+      bctx.fillStyle = theme.ink;
+      bctx.font = '700 33px "Courier New", monospace';
+      const titleLines = wrapLines(bctx, book.title, infoW, 3);
+      for (const ln of titleLines) {
+        bctx.fillText(ln, infoX, iy);
+        iy += 40;
+      }
+
+      if (book.author) {
+        bctx.fillStyle = theme.muted;
+        bctx.font = '500 23px "Courier New", monospace';
+        bctx.fillText(wrapLines(bctx, book.author, infoW, 1)[0] || book.author, infoX, iy + 2);
+        iy += 38;
+      }
+
+      const stars = renderStarString(book.rating);
+      if (stars) {
+        bctx.fillStyle = theme.accent;
+        bctx.font = '700 30px "Courier New", monospace';
+        bctx.fillText(stars, infoX, iy + 6);
+        iy += 42;
+      }
+
+      if (isFinished) {
+        bctx.save();
+        bctx.translate(infoX + 122, iy + 32);
+        bctx.rotate((-4 * Math.PI) / 180);
+        bctx.strokeStyle = theme.stamp;
+        bctx.lineWidth = 4;
+        bctx.strokeRect(-122, -26, 244, 52);
+        bctx.fillStyle = theme.stamp;
+        bctx.textAlign = 'center';
+        bctx.font = '800 28px "Courier New", monospace';
+        bctx.fillText('FINISHED', 0, 10);
+        bctx.restore();
+      } else {
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 20px "Courier New", monospace';
+        bctx.fillText(`STATUS: ${String(book.status || 'reading').toUpperCase()}`, infoX, iy + 14);
+      }
+
+      y += covH + 38;
+      drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+      y += 44;
+
+      if (isFinished) {
+        drawKV(bctx, leftX, rightX, y, isId ? 'MULAI BACA' : 'STARTED', formatReceiptDate(m.startDate), theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'SELESAI' : 'FINISHED', formatReceiptDate(m.latestDate), theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'HARI BACA' : 'DAYS', m.daysElapsed, theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'HALAMAN' : 'PAGES', m.totalPages, theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, 'PACE', `${m.pace} ${isId ? 'hal/hari' : 'pages/day'}`, theme);
+        y += 42;
+        const srcText =
+          book.book_source === 'school_library'
+            ? isId
+              ? 'Perpus Sekolah'
+              : 'School Library'
+            : isId
+              ? 'Koleksi Pribadi'
+              : 'Personal Book';
+        drawKV(bctx, leftX, rightX, y, 'FORMAT', `${srcText} · ${book.genre || 'General'}`, theme);
+        y += 34;
+
+        if (m.tags.length > 0) {
+          drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+          y += 38;
+          bctx.textAlign = 'left';
+          bctx.fillStyle = theme.muted;
+          bctx.font = '600 19px "Courier New", monospace';
+          bctx.fillText(isId ? 'KESAN MEMBACA' : 'HOW IT FELT', leftX, y);
+          y += 36;
+          bctx.fillStyle = theme.ink;
+          bctx.font = '700 22px "Courier New", monospace';
+          bctx.fillText(m.tags.map((tg) => `[${String(tg).toUpperCase()}]`).join(' '), leftX, y);
+          y += 30;
+        }
+
+        if (m.quoteText) {
+          drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+          y += 38;
+          bctx.textAlign = 'left';
+          bctx.fillStyle = theme.muted;
+          bctx.font = '600 19px "Courier New", monospace';
+          bctx.fillText(isId ? 'REFLEKSI / KUTIPAN' : 'FAVORITE QUOTE', leftX, y);
+          y += 30;
+          bctx.font = 'italic 21px "Courier New", monospace';
+          const qLines = wrapLines(
+            bctx,
+            `“${m.quoteText}”${m.quotePage ? ` — p. ${m.quotePage}` : ''}`,
+            contentW - 28,
+            4
+          );
+          bctx.fillStyle = theme.ink;
+          bctx.fillRect(leftX, y - 16, 5, qLines.length * 29 + 6);
+          qLines.forEach((ql, idx) => {
+            bctx.fillText(ql, leftX + 18, y + idx * 29 + 5);
+          });
+          y += qLines.length * 29 + 8;
+        }
+      } else {
+        drawKV(bctx, leftX, rightX, y, isId ? 'PROGRES HARI' : 'DAY', isId ? `Hari ke-${m.daysElapsed}` : `${m.daysElapsed} of reading`, theme);
+        y += 44;
+        drawKV(bctx, leftX, rightX, y, 'PACE', `${m.pace} ${isId ? 'hal/hari' : 'pages/day'}`, theme);
+        y += 44;
+        drawKV(bctx, leftX, rightX, y, isId ? 'EST. SELESAI' : 'EST. FINISH', m.estFinish, theme);
+        y += 38;
+
+        // Progress Bar
+        const barH = 24;
+        bctx.fillStyle = theme.barTrack;
+        bctx.fillRect(leftX, y, contentW, barH);
+        bctx.fillStyle = theme.barFill;
+        bctx.fillRect(leftX, y, Math.max(8, (contentW * m.pct) / 100), barH);
+        y += barH + 32;
+
+        bctx.textAlign = 'center';
+        bctx.fillStyle = theme.ink;
+        bctx.font = '700 23px "Courier New", monospace';
+        bctx.fillText(`${m.curPages} / ${m.totalPages} ${isId ? 'halaman' : 'pages'} · ${m.pct}%`, midX, y);
+        y += 34;
+
+        drawDashedRule(bctx, leftX, rightX, y, theme.ink, true);
+        y += 42;
+
+        bctx.textAlign = 'center';
+        bctx.fillStyle = theme.ink;
+        bctx.font = '800 24px "Courier New", monospace';
+        bctx.fillText(isId ? 'RINGKASAN PROGRES' : "TODAY'S SUMMARY", midX, y);
+        y += 44;
+
+        drawKV(bctx, leftX, rightX, y, isId ? 'HALAMAN SESI TERAKHIR' : 'PAGES LATEST SESSION', `+${m.lastSessionPages}`, theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'TOTAL TERBACA' : 'TOTAL READ', `${m.curPages} ${isId ? 'hal' : 'pages'}`, theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, 'STREAK', `${m.streakDays} ${isId ? 'hari' : 'days'}`, theme);
+        y += 28;
+
+        if (m.quoteText) {
+          drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+          y += 34;
+          bctx.textAlign = 'left';
+          bctx.fillStyle = theme.ink;
+          bctx.font = 'italic 21px "Courier New", monospace';
+          const qLines = wrapLines(bctx, `“${m.quoteText}”`, contentW - 24, 3);
+          qLines.forEach((ql, idx) => bctx.fillText(ql, leftX + 12, y + idx * 28));
+          y += qLines.length * 28;
+        }
+      }
+    } else if (spec.type === 'monthly') {
+      const ym = spec.month || new Date().toISOString().slice(0, 7);
+      const m = computeMonthlyMetrics(ym, spec.books, spec.logs, spec.stats);
+
+      bctx.textAlign = 'center';
+      bctx.fillStyle = theme.ink;
+      bctx.font = '800 30px "Courier New", monospace';
+      bctx.fillText(
+        isId ? `STRUK BULANAN · ${formatMonthHeading(ym)}` : `MONTHLY RECEIPT · ${formatMonthHeading(ym)}`,
+        midX,
+        y
+      );
+      y += 34;
+
+      bctx.fillStyle = theme.muted;
+      bctx.font = '500 20px "Courier New", monospace';
+      bctx.fillText(`M-${ym.replace('-', '')}-${spec.user?.id || 1} · ${formatMonthHeading(ym)}`, midX, y);
+      y += 30;
+
+      drawDashedRule(bctx, leftX, rightX, y, theme.ink, true);
+      y += 38;
+
+      bctx.font = '700 19px "Courier New", monospace';
+      bctx.fillStyle = theme.muted;
+      bctx.textAlign = 'left';
+      bctx.fillText(isId ? 'BUKU' : 'ITEM', leftX, y);
+      bctx.textAlign = 'right';
+      bctx.fillText(isId ? 'HAL / RATING' : 'PAGES / RATING', rightX, y);
+      y += 38;
+
+      if (m.items.length === 0) {
+        bctx.textAlign = 'center';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '500 22px "Courier New", monospace';
+        bctx.fillText(isId ? 'Belum ada catatan bacaan di bulan ini.' : 'No reading logs recorded this month.', midX, y + 26);
+        y += 80;
+      } else {
+        const displayItems = m.items.slice(0, 8);
+        displayItems.forEach((it, idx) => {
+          const num = String(idx + 1).padStart(2, '0');
+          const stars = it.rating > 0 ? renderStarString(it.rating) : '-----';
+          bctx.textAlign = 'left';
+          bctx.fillStyle = theme.muted;
+          bctx.font = '600 21px "Courier New", monospace';
+          bctx.fillText(num, leftX, y);
+
+          bctx.fillStyle = theme.ink;
+          bctx.font = '700 22px "Courier New", monospace';
+          const shortTitle = it.title.length > 22 ? `${it.title.slice(0, 21)}…` : it.title;
+          bctx.fillText(shortTitle, leftX + 46, y);
+
+          bctx.textAlign = 'right';
+          bctx.fillStyle = theme.muted;
+          bctx.font = '600 21px "Courier New", monospace';
+          bctx.fillText(`${it.pages_in_month}p`, rightX - 135, y);
+
+          bctx.fillStyle = it.rating > 0 ? theme.accent : theme.muted;
+          bctx.font = '700 22px "Courier New", monospace';
+          bctx.fillText(stars, rightX, y);
+          y += 40;
+        });
+        if (m.items.length > 8) {
+          bctx.textAlign = 'left';
+          bctx.fillStyle = theme.muted;
+          bctx.font = 'italic 20px "Courier New", monospace';
+          bctx.fillText(`+ ${m.items.length - 8} ${isId ? 'buku lainnya' : 'more books'}`, leftX + 46, y);
+          y += 28;
+        }
+      }
+
+      y += 6;
+      drawDashedRule(bctx, leftX, rightX, y, theme.ink, true);
+      y += 44;
+
+      drawKV(bctx, leftX, rightX, y, isId ? 'TOTAL BUKU' : 'TOTAL BOOKS', `${m.totalBooks} (${m.finishedCount} ${isId ? 'selesai' : 'fin.'})`, theme);
+      y += 42;
+      drawKV(bctx, leftX, rightX, y, isId ? 'TOTAL HALAMAN' : 'TOTAL PAGES', m.totalPages.toLocaleString(), theme);
+      y += 42;
+      drawKV(bctx, leftX, rightX, y, isId ? 'RATA-RATA RATING' : 'AVG. RATING', m.avgRating ? `${m.avgRating.toFixed(1)} / 5` : '—', theme);
+      y += 32;
+
+      drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+      y += 40;
+
+      drawKV(
+        bctx,
+        leftX,
+        rightX,
+        y,
+        isId ? 'HARI TERBAIK' : 'BEST DAY',
+        m.bestDay ? `${formatReceiptDate(m.bestDay, true)} · ${m.bestDayPages}p` : '-',
+        theme
+      );
+      y += 42;
+      drawKV(bctx, leftX, rightX, y, isId ? 'HARI AKTIF / STREAK' : 'ACTIVE / STREAK', `${m.activeDays}d · Streak ${m.longestStreak}d`, theme);
+      y += 38;
+      if (m.topTag) {
+        drawKV(bctx, leftX, rightX, y, isId ? 'TAG TERBANYAK' : 'TOP MOOD', m.topTag, theme);
+        y += 36;
+      }
+
+      if (m.bookOfMonth) {
+        drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+        y += 36;
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 19px "Courier New", monospace';
+        bctx.fillText(isId ? 'BUKU TERBAIK BULAN INI' : 'BOOK OF THE MONTH', leftX, y);
+        y += 32;
+        bctx.fillStyle = theme.ink;
+        bctx.font = '700 24px "Courier New", monospace';
+        bctx.fillText(wrapLines(bctx, m.bookOfMonth.title, contentW, 1)[0] || m.bookOfMonth.title, leftX, y);
+        y += 12;
+      }
+    } else if (spec.type === 'selasa') {
+      const s = spec.session || {};
+      const actLabel = s.activity_type === 'read_together' ? 'BACA BERSAMA' : 'READ ALOUD';
+
+      bctx.textAlign = 'center';
+      bctx.fillStyle = theme.ink;
+      bctx.font = '800 30px "Courier New", monospace';
+      bctx.fillText(
+        isId ? `STRUK SELASA LITERASI · ${actLabel}` : `SELASA LITERASI RECEIPT · ${actLabel}`,
+        midX,
+        y
+      );
+      y += 34;
+
+      bctx.fillStyle = theme.muted;
+      bctx.font = '500 20px "Courier New", monospace';
+      bctx.fillText(`SL-${s.id || 1}-${String(s.session_date || '').replace(/-/g, '')} · ${formatReceiptDate(s.session_date)}`, midX, y);
+      y += 30;
+
+      drawDashedRule(bctx, leftX, rightX, y, theme.ink, true);
+      y += 34;
+
+      const photoSrc = s.activity_photo || s.cover_image || '';
+      const actImg = await loadImg(photoSrc);
+      const isPortraitPhoto = Boolean(
+        actImg && actImg.naturalHeight > actImg.naturalWidth * 1.04
+      );
+
+      if (isPortraitPhoto) {
+        // Editorial 2-column portrait showcase: tall photo on LEFT, title + class metrics on RIGHT
+        const pW = 300;
+        const pH = 400;
+        drawCoverOrFrame(bctx, actImg, leftX, y, pW, pH, s.book_title, s.cover_color, theme);
+        if (s.activity_photo) {
+          bctx.save();
+          bctx.fillStyle = theme.paper;
+          bctx.fillRect(leftX + 12, y + 12, 164, 30);
+          bctx.strokeStyle = theme.ink;
+          bctx.lineWidth = 2;
+          bctx.strokeRect(leftX + 12, y + 12, 164, 30);
+          bctx.fillStyle = theme.ink;
+          bctx.textAlign = 'center';
+          bctx.font = '700 15px "Courier New", monospace';
+          bctx.fillText(isId ? 'FOTO KEGIATAN' : 'CLASS MOMENT', leftX + 94, y + 32);
+          bctx.restore();
+        }
+
+        const rx = leftX + pW + 28;
+        const rw = rightX - rx;
+        let ry = y + 20;
+
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 18px "Courier New", monospace';
+        bctx.fillText(isId ? 'JUDUL BUKU / CERITA' : 'BOOK / STORY', rx, ry);
+        ry += 32;
+
+        bctx.fillStyle = theme.ink;
+        bctx.font = '700 28px "Courier New", monospace';
+        const stLines = wrapLines(bctx, s.book_title, rw, 3);
+        for (const ln of stLines) {
+          bctx.fillText(ln, rx, ry);
+          ry += 34;
+        }
+        if (s.book_author) {
+          bctx.fillStyle = theme.muted;
+          bctx.font = '500 20px "Courier New", monospace';
+          bctx.fillText(wrapLines(bctx, s.book_author, rw, 1)[0] || s.book_author, rx, ry);
+          ry += 28;
+        }
+
+        ry += 6;
+        drawDashedRule(bctx, rx, rightX, ry, theme.line, false);
+        ry += 34;
+
+        const rightRows = [
+          [isId ? 'GURU' : 'TEACHER', spec.user?.full_name || 'Guru'],
+          [isId ? 'KELAS' : 'CLASS', s.grade_class || spec.user?.grade_class || '-'],
+          [isId ? 'PESERTA' : 'PARTICIPANTS', `${Number(s.present_count) || 0} ${isId ? 'siswa' : 'students'}`],
+          [isId ? 'TANGGAL' : 'DATE', formatReceiptDate(s.session_date, true)],
+        ];
+        rightRows.forEach(([lbl, val]) => {
+          bctx.font = '600 18px "Courier New", monospace';
+          bctx.fillStyle = theme.muted;
+          bctx.textAlign = 'left';
+          bctx.fillText(lbl, rx, ry);
+          ry += 24;
+          bctx.font = '700 21px "Courier New", monospace';
+          bctx.fillStyle = theme.ink;
+          bctx.fillText(wrapLines(bctx, String(val), rw, 1)[0] || String(val), rx, ry);
+          ry += 32;
+        });
+
+        y = Math.max(y + pH, ry) + 28;
+      } else {
+        // Landscape / wide showcase: horizontal photo across full width, stacked details below
+        const ratio = actImg ? actImg.naturalHeight / Math.max(1, actImg.naturalWidth) : 0.45;
+        const photoW = contentW;
+        const photoH = actImg
+          ? Math.round(contentW * Math.min(0.62, Math.max(0.48, ratio)))
+          : 230;
+        drawCoverOrFrame(bctx, actImg, leftX, y, photoW, photoH, s.book_title, s.cover_color, theme);
+
+        if (s.activity_photo) {
+          bctx.save();
+          bctx.fillStyle = theme.paper;
+          bctx.fillRect(leftX + 14, y + 14, 190, 34);
+          bctx.strokeStyle = theme.ink;
+          bctx.lineWidth = 2;
+          bctx.strokeRect(leftX + 14, y + 14, 190, 34);
+          bctx.fillStyle = theme.ink;
+          bctx.textAlign = 'center';
+          bctx.font = '700 17px "Courier New", monospace';
+          bctx.fillText(isId ? 'FOTO KEGIATAN' : 'CLASS MOMENT', leftX + 109, y + 37);
+          bctx.restore();
+        }
+        y += photoH + 34;
+
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 19px "Courier New", monospace';
+        bctx.fillText(isId ? 'JUDUL BUKU / CERITA' : 'BOOK / STORY', leftX, y);
+        y += 34;
+        bctx.fillStyle = theme.ink;
+        bctx.font = '700 31px "Courier New", monospace';
+        const stLines = wrapLines(bctx, s.book_title, contentW, 2);
+        for (const ln of stLines) {
+          bctx.fillText(ln, leftX, y);
+          y += 36;
+        }
+        if (s.book_author) {
+          bctx.fillStyle = theme.muted;
+          bctx.font = '500 22px "Courier New", monospace';
+          bctx.fillText(s.book_author, leftX, y);
+          y += 30;
+        }
+
+        y += 8;
+        drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+        y += 40;
+
+        drawKV(bctx, leftX, rightX, y, isId ? 'GURU KELAS' : 'TEACHER', spec.user?.full_name || 'Guru', theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'KELAS' : 'CLASS', s.grade_class || spec.user?.grade_class || '-', theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'PESERTA HADIR' : 'PARTICIPANTS', `${Number(s.present_count) || 0} ${isId ? 'siswa' : 'students'}`, theme);
+        y += 42;
+        drawKV(bctx, leftX, rightX, y, isId ? 'TANGGAL' : 'DATE', formatReceiptDate(s.session_date), theme);
+        y += 30;
+      }
+
+      if (s.notes || s.librarian_note) {
+        drawDashedRule(bctx, leftX, rightX, y, theme.line, false);
+        y += 34;
+        bctx.textAlign = 'left';
+        bctx.fillStyle = theme.muted;
+        bctx.font = '600 19px "Courier New", monospace';
+        bctx.fillText(s.notes ? (isId ? 'CATATAN KEGIATAN' : 'SESSION NOTES') : (isId ? 'APRESIASI PERPUSTAKAAN' : 'LIBRARIAN NOTE'), leftX, y);
+        y += 30;
+        bctx.fillStyle = theme.ink;
+        bctx.font = 'italic 21px "Courier New", monospace';
+        const noteText = s.notes || `${s.librarian_reaction || ''} ${s.librarian_note}`;
+        const nLines = wrapLines(bctx, noteText, contentW - 12, 3);
+        nLines.forEach((nl, idx) => bctx.fillText(nl, leftX, y + idx * 28));
+        y += nLines.length * 28;
+      }
+    }
+
+    // Dynamic receipt paper sizing: hugs actual content tightly & centers vertically on 9:16 story canvas
+    const [appQr, redStampCanvas] = await Promise.all([
+      loadAppQrMatrix(),
+      loadRedRabbitStampCanvas(),
+    ]);
+    const topPad = 48;
+    const bodyGap = 24;
+    const footerBlockH = 222;
+    const bottomPad = 44;
+    const ph = Math.min(H - 100, Math.max(780, topPad + y + bodyGap + footerBlockH + bottomPad));
+    const py = Math.round((H - ph) / 2);
+
+    drawSerratedPaper(ctx, px, py, pw, ph, 38, 16, theme.paper);
+    ctx.drawImage(offCanvas, 0, py + topPad);
+
+    // Official crimson red Rabbit seal stamp on top-right margin of every receipt
+    drawRabbitRedStamp(ctx, redStampCanvas, rightX - 58, py + 116, 62, -11);
+
+    const footY = py + topPad + y + bodyGap;
+    drawDashedRule(ctx, leftX, rightX, footY, theme.ink, true);
+    const barcodeSeed = `${spec.type}-${spec.book?.id || spec.session?.id || spec.month || '0'}-${spec.user?.id || 1}`;
+
+    if (appQr) {
+      const qrSize = 114;
+      const qrX = rightX - qrSize;
+      const qrY = footY + 20;
+      const barW = contentW - qrSize - 32;
+      drawBarcode(ctx, barcodeSeed, leftX, qrY + 12, barW, 74, theme.ink);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = theme.muted;
+      ctx.font = '600 16px "Courier New", monospace';
+      ctx.fillText('RABBIT · LABSCHOOL CIBUBUR', leftX, qrY + 108);
+
+      drawQrCode(ctx, appQr, qrX, qrY, qrSize, theme.ink, theme.paper);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.muted;
+      ctx.font = '700 13px "Courier New", monospace';
+      ctx.fillText(isId ? 'SCAN BUKA RABBIT' : 'SCAN TO OPEN', qrX + qrSize / 2, qrY + qrSize + 18);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.ink;
+      ctx.font = '800 22px "Courier New", monospace';
+      ctx.fillText(isId ? 'TERIMA KASIH SUDAH MEMBACA' : 'THANK YOU FOR READING', midX, footY + 178);
+
+      ctx.fillStyle = theme.muted;
+      ctx.font = '600 17px "Courier New", monospace';
+      ctx.fillText('** RABBIT · PERPUSTAKAAN LABSCHOOL CIBUBUR **', midX, footY + 208);
+    } else {
+      drawBarcode(ctx, barcodeSeed, leftX + 20, footY + 24, contentW - 40, 82, theme.ink);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.ink;
+      ctx.font = '800 23px "Courier New", monospace';
+      ctx.fillText(isId ? 'TERIMA KASIH SUDAH MEMBACA' : 'THANK YOU FOR READING', midX, footY + 144);
+
+      ctx.fillStyle = theme.muted;
+      ctx.font = '600 18px "Courier New", monospace';
+      ctx.fillText('** RABBIT · PERPUSTAKAAN LABSCHOOL CIBUBUR **', midX, footY + 178);
+    }
+  }
+
+  function renderStarPickerMarkup(prefix, currentRating = 0, labelText = '') {
+    const val = Math.max(0, Math.min(5, Number(currentRating) || 0));
+    const stars = [1, 2, 3, 4, 5];
+    return `
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <label>${labelText}</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="${prefix}-star-clear" style="font-size:0.75rem;padding:2px 8px;display:${val > 0 ? 'inline-flex' : 'none'};">Reset</button>
+        </div>
+        <div class="star-picker" id="${prefix}-star-picker" role="radiogroup">
+          ${stars
+            .map(
+              (n) => `
+            <button type="button" class="star-pick-btn ${n <= val ? 'active' : ''}" data-star-val="${n}" aria-label="${n} stars">★</button>
+          `
+            )
+            .join('')}
+          <span class="star-pick-label" id="${prefix}-star-text">${val > 0 ? `${val} / 5` : '-'}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindStarPicker(body, prefix, initialValue = 0) {
+    let val = Math.max(0, Math.min(5, Number(initialValue) || 0));
+    const buttons = Array.from(body.querySelectorAll(`#${prefix}-star-picker [data-star-val]`));
+    const label = body.querySelector(`#${prefix}-star-text`);
+    const clearBtn = body.querySelector(`#${prefix}-star-clear`);
+
+    const syncUI = () => {
+      buttons.forEach((btn) => {
+        const n = Number(btn.dataset.starVal);
+        btn.classList.toggle('active', n <= val);
+      });
+      if (label) label.textContent = val > 0 ? `${val} / 5` : '-';
+      if (clearBtn) clearBtn.style.display = val > 0 ? 'inline-flex' : 'none';
+    };
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const clicked = Number(btn.dataset.starVal);
+        val = val === clicked ? 0 : clicked;
+        syncUI();
+      });
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      val = 0;
+      syncUI();
+    });
+
+    return {
+      getRating: () => val,
+      setRating: (nextVal) => {
+        val = Math.max(0, Math.min(5, Number(nextVal) || 0));
+        syncUI();
+      },
+    };
+  }
+
+  function getAvailableMonths(books, logs) {
+    const months = new Set();
+    const cur = new Date().toISOString().slice(0, 7);
+    months.add(cur);
+    (logs || []).forEach((l) => {
+      if (l.log_date && l.log_date.length >= 7) months.add(l.log_date.slice(0, 7));
+    });
+    (books || []).forEach((b) => {
+      if (b.finished_at && b.finished_at.length >= 7) months.add(b.finished_at.slice(0, 7));
+    });
+    return Array.from(months).sort((a, b) => b.localeCompare(a));
+  }
+
+  function openReceiptModal(initialSpec) {
+    const isId = getLang() === 'id';
+    let currentTheme = 'classic';
+    const spec = { ...initialSpec };
+    const monthOptions = spec.type === 'monthly' ? getAvailableMonths(spec.books, spec.logs) : [];
+    if (spec.type === 'monthly' && !spec.month) {
+      spec.month = monthOptions[0] || new Date().toISOString().slice(0, 7);
+    }
+
+    const title =
+      spec.type === 'monthly'
+        ? isId
+          ? 'Struk Membaca Bulanan (Siap Story)'
+          : 'Monthly Reading Receipt'
+        : spec.type === 'selasa'
+          ? isId
+            ? 'Struk Selasa Literasi (Siap Story)'
+            : 'Selasa Literasi Receipt'
+          : isId
+            ? 'Struk Membaca Buku (Siap Story)'
+            : 'Reading Receipt';
+
+    openModal({
+      title,
+      bodyHtml: `
+        <div class="receipt-modal-wrap">
+          <div class="receipt-controls">
+            <div class="receipt-theme-pills">
+              <button type="button" class="tab-btn active" data-rcpt-theme="classic">${isId ? 'Kertas Struk Klasik' : 'Classic Thermal'}</button>
+              <button type="button" class="tab-btn" data-rcpt-theme="rabbit">${isId ? 'Tema Hijau Rabbit' : 'Rabbit Green'}</button>
+            </div>
+            ${
+              spec.type === 'monthly'
+                ? `
+              <select id="rcpt-month-select" class="select" style="width:auto;min-width:165px;">
+                ${monthOptions
+                  .map(
+                    (ym) => `<option value="${ym}" ${ym === spec.month ? 'selected' : ''}>${formatMonthHeading(ym)}</option>`
+                  )
+                  .join('')}
+              </select>
+            `
+                : ''
+            }
+          </div>
+
+          <div class="receipt-preview-stage">
+            <canvas id="rabbit-receipt-canvas" class="receipt-canvas-preview"></canvas>
+          </div>
+
+          <div class="receipt-actions">
+            <button type="button" class="btn btn-primary" id="btn-rcpt-download">
+              <span>↓ ${isId ? 'Unduh PNG (9:16)' : 'Download PNG (9:16)'}</span>
+            </button>
+            <button type="button" class="btn btn-accent" id="btn-rcpt-share">
+              <span>${isId ? 'Bagikan ke WA / Story' : 'Share to Story'}</span>
+            </button>
+          </div>
+          <p class="field-hint" style="text-align:center;">
+            ${isId ? 'Resolusi 1080×1920px (rasio 9:16), siap unggah ke WhatsApp Status & Instagram Story.' : '1080×1920px (9:16 ratio), ready for Instagram Story & WhatsApp Status.'}
+          </p>
+        </div>
+      `,
+      onMount: (body) => {
+        const canvas = body.querySelector('#rabbit-receipt-canvas');
+        const drawNow = () => renderReceiptToCanvas(canvas, spec, currentTheme);
+
+        drawNow();
+
+        body.querySelectorAll('[data-rcpt-theme]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            currentTheme = btn.dataset.rcptTheme;
+            body.querySelectorAll('[data-rcpt-theme]').forEach((b) => b.classList.remove('active'));
+            btn.classList.add('active');
+            drawNow();
+          });
+        });
+
+        const monthSel = body.querySelector('#rcpt-month-select');
+        monthSel?.addEventListener('change', () => {
+          spec.month = monthSel.value;
+          drawNow();
+        });
+
+        const makeFileName = () => {
+          const suffix =
+            spec.type === 'monthly'
+              ? `monthly-${spec.month}`
+              : spec.type === 'selasa'
+                ? `selasa-${spec.session?.session_date || 'session'}`
+                : `book-${spec.book?.id || 'read'}`;
+          return `rabbit-receipt-${suffix}.png`;
+        };
+
+        const downloadBlob = (blob, filename) => {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+        };
+
+        body.querySelector('#btn-rcpt-download').addEventListener('click', () => {
+          canvas.toBlob((blob) => {
+            if (!blob) return;
+            downloadBlob(blob, makeFileName());
+            showToast(isId ? 'Struk PNG berhasil diunduh!' : 'Receipt PNG downloaded!');
+          }, 'image/png');
+        });
+
+        body.querySelector('#btn-rcpt-share').addEventListener('click', () => {
+          canvas.toBlob(async (blob) => {
+            if (!blob) return;
+            const filename = makeFileName();
+            const file = new File([blob], filename, { type: 'image/png' });
+            if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+              try {
+                await navigator.share({
+                  files: [file],
+                  title: 'Rabbit Reading Receipt',
+                  text: isId
+                    ? 'Progress membacaku di Rabbit · Perpustakaan Labschool Cibubur!'
+                    : 'My reading receipt on Rabbit · Labschool Cibubur Library!',
+                });
+                return;
+              } catch (err) {
+                if (err && err.name === 'AbortError') return;
+              }
+            }
+            downloadBlob(blob, filename);
+            showToast(
+              isId
+                ? 'Gambar struk diunduh — tinggal unggah ke WA Status / IG Story!'
+                : 'Receipt PNG downloaded — ready to upload to your story!'
+            );
+          }, 'image/png');
+        });
+      },
+    });
+  }
+
+  window.RabbitReceipts = {
+    openReceiptModal,
+    renderStarPickerMarkup,
+    bindStarPicker,
+    renderStarString,
+  };
+})();

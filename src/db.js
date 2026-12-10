@@ -170,6 +170,7 @@ async function initSqliteSchema(db) {
       cover_image TEXT NOT NULL DEFAULT '',
       book_source TEXT NOT NULL DEFAULT 'personal' CHECK (book_source IN ('school_library', 'personal')),
       isbn TEXT NOT NULL DEFAULT '',
+      rating INTEGER NOT NULL DEFAULT 0 CHECK (rating >= 0 AND rating <= 5),
       started_at TEXT,
       finished_at TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -231,6 +232,7 @@ async function initSqliteSchema(db) {
       book_author TEXT NOT NULL DEFAULT '',
       cover_color TEXT NOT NULL DEFAULT '#1F4D3A',
       cover_image TEXT NOT NULL DEFAULT '',
+      activity_photo TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       present_count INTEGER NOT NULL DEFAULT 0,
       librarian_note TEXT NOT NULL DEFAULT '',
@@ -387,6 +389,15 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('activity_events', 'target_id'))) {
     await db.exec('ALTER TABLE activity_events ADD COLUMN target_id INTEGER;');
   }
+  if (!(await hasCol('books', 'rating'))) {
+    await db.exec('ALTER TABLE books ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;');
+    await db.exec(
+      "UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;"
+    );
+  }
+  if (!(await hasCol('classroom_sessions', 'activity_photo'))) {
+    await db.exec("ALTER TABLE classroom_sessions ADD COLUMN activity_photo TEXT NOT NULL DEFAULT '';");
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -424,6 +435,7 @@ async function initPostgresSchema(db) {
       cover_image TEXT NOT NULL DEFAULT '',
       book_source TEXT NOT NULL DEFAULT 'personal' CHECK (book_source IN ('school_library', 'personal')),
       isbn TEXT NOT NULL DEFAULT '',
+      rating INTEGER NOT NULL DEFAULT 0 CHECK (rating >= 0 AND rating <= 5),
       started_at TEXT,
       finished_at TEXT,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
@@ -485,6 +497,7 @@ async function initPostgresSchema(db) {
       book_author TEXT NOT NULL DEFAULT '',
       cover_color TEXT NOT NULL DEFAULT '#1F4D3A',
       cover_image TEXT NOT NULL DEFAULT '',
+      activity_photo TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       present_count INTEGER NOT NULL DEFAULT 0,
       librarian_note TEXT NOT NULL DEFAULT '',
@@ -565,6 +578,9 @@ async function initPostgresSchema(db) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_goal_pages INTEGER NOT NULL DEFAULT 200;
     ALTER TABLE clans ADD COLUMN IF NOT EXISTS avatar_image TEXT NOT NULL DEFAULT '';
     ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS target_id INTEGER;
+    ALTER TABLE books ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS activity_photo TEXT NOT NULL DEFAULT '';
+    UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }
 
@@ -745,7 +761,10 @@ async function seedIfEmpty(db) {
       if (hasNadia) {
         await ensureGamificationShowcaseData(db);
       } else {
-        await setSetting(db, 'gamification_showcase_v3', '1');
+        await db.run(
+    "UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0"
+  );
+  await setSetting(db, 'gamification_showcase_v3', '1');
       }
     }
     return;
@@ -1589,6 +1608,9 @@ async function ensureGamificationShowcaseData(db) {
     );
   }
 
+  await db.run(
+    "UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0"
+  );
   await setSetting(db, 'gamification_showcase_v3', '1');
 }
 

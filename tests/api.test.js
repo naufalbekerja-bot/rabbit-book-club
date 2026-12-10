@@ -73,6 +73,11 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(info.json.club_name, 'Perpustakaan');
   assert.equal(info.json.club_code, undefined);
 
+  const appQr = await request('/api/auth/app-qr?url=https://rabbit-book-club.vercel.app');
+  assert.equal(appQr.status, 200);
+  assert.equal(appQr.json.url, 'https://rabbit-book-club.vercel.app');
+  assert.ok(appQr.json.size >= 21 && Array.isArray(appQr.json.modules));
+
   // 2. Student registration works directly without a join code
   const goodReg = await request('/api/auth/register', {
     method: 'POST',
@@ -480,12 +485,14 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       book_title: 'Dongeng Kancil Cerdik',
       book_author: 'Kak Bimo',
       cover_image: tinyJpeg,
+      activity_photo: tinyJpeg,
       notes: 'Semua anak tertawa saat Kancil menipu buaya.',
       student_ids: [zakiId],
     },
   });
   assert.equal(storySession.status, 201);
   assert.equal(storySession.json.logged_students, 1);
+  assert.equal(storySession.json.session.activity_photo, tinyJpeg);
   const sessId = storySession.json.session.id;
 
   // Teacher's Read Aloud session appears in Librarian Reflections Feed & Club Feed, and Librarian can leave feedback
@@ -697,9 +704,11 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       total_pages: 180,
       status: 'reading',
       book_source: 'personal',
+      rating: 4,
     },
   });
   assert.equal(tAddBook.status, 201);
+  assert.equal(tAddBook.json.book.rating, 4);
   const tBookId = tAddBook.json.book.id;
 
   const tAddLog = await request('/api/teacher/personal/logs', {
@@ -710,6 +719,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       page_to: 45,
       reflection: 'Inspirasi metode literasi kelas pagi.',
       tag: 'Reflection',
+      rating: 5,
     },
   });
   assert.equal(tAddLog.status, 201);
@@ -724,6 +734,9 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
 
   const tDash2 = await request('/api/teacher/dashboard', { cookie: teacherCookie });
   assert.equal(tDash2.status, 200);
+  const updatedTBook = tDash2.json.my_books.find((b) => b.id === tBookId);
+  assert.equal(updatedTBook.rating, 5);
+  assert.ok(updatedTBook.first_log_date);
   assert.equal(tDash2.json.teacher.monthly_goal_pages, 300);
   assert.equal(tDash2.json.my_stats.badges.length, 6);
   assert.ok(!tDash2.json.my_stats.badges.some((b) => b.id === 'active_reviewer'));

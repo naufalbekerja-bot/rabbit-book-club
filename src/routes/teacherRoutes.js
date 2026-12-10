@@ -184,7 +184,9 @@ function createTeacherRoutes(db, authMiddleware) {
       computeStudentStats(db, req.user.id),
       db.all(
         `SELECT b.*,
-                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count
+                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count,
+                (SELECT MIN(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS first_log_date,
+                (SELECT MAX(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS last_log_date
          FROM books b
          WHERE b.user_id = ?
          ORDER BY CASE b.status WHEN 'reading' THEN 0 WHEN 'want_to_read' THEN 1 ELSE 2 END, b.updated_at DESC, b.id DESC`,
@@ -363,6 +365,7 @@ function createTeacherRoutes(db, authMiddleware) {
       book_author = '',
       total_pages = 32,
       cover_image = '',
+      activity_photo = '',
       cover_color = '#1F4D3A',
       notes = '',
       student_ids = [],
@@ -380,6 +383,7 @@ function createTeacherRoutes(db, authMiddleware) {
     const cleanNotes = String(notes || '').trim().slice(0, 1000);
     const pagesNum = Math.max(1, Math.min(2000, Number.parseInt(total_pages, 10) || 32));
     const safeCover = validateOptionalCover(cover_image);
+    const safeActivityPhoto = validateOptionalCover(activity_photo);
     const safeColor = COVER_COLORS.includes(cover_color) ? cover_color : '#1F4D3A';
     const gradeClass = req.user.grade_class || '1 Bintang';
 
@@ -399,8 +403,8 @@ function createTeacherRoutes(db, authMiddleware) {
     const sessRes = await db.run(
       `INSERT INTO classroom_sessions (
          teacher_id, grade_class, session_date, activity_type, book_title, book_author,
-         cover_color, cover_image, notes, present_count
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         cover_color, cover_image, activity_photo, notes, present_count
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       req.user.id,
       gradeClass,
       cleanDate,
@@ -409,6 +413,7 @@ function createTeacherRoutes(db, authMiddleware) {
       String(book_author || '').trim(),
       safeColor,
       safeCover,
+      safeActivityPhoto,
       cleanNotes,
       selectedIds.length
     );

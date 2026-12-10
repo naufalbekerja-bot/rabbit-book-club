@@ -12,7 +12,9 @@ function createStudentRoutes(db, authMiddleware) {
     const [books, logs, stats, teacherClassSet] = await Promise.all([
       db.all(
         `SELECT b.*,
-                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count
+                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count,
+                (SELECT MIN(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS first_log_date,
+                (SELECT MAX(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS last_log_date
          FROM books b
          WHERE b.user_id = ?
          ORDER BY

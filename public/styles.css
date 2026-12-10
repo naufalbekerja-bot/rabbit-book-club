@@ -4426,3 +4426,97 @@ body.has-live-ticker .global-loader {
 .class-student-btn:hover {
   background: var(--primary-soft);
 }
+
+/* ================= Reading Receipt Modal & Star Picker ================= */
+.star-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.star-pick-btn {
+  border: none;
+  background: transparent;
+  font-size: 1.45rem;
+  line-height: 1;
+  color: #cbd5cf;
+  cursor: pointer;
+  padding: 2px 3px;
+  transition: transform 0.14s ease, color 0.14s ease;
+}
+
+.star-pick-btn:hover {
+  transform: scale(1.14);
+}
+
+.star-pick-btn.active {
+  color: #e68a1e;
+}
+
+.star-pick-label {
+  margin-left: 6px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.book-stars-inline {
+  color: #e68a1e;
+  font-size: 0.86rem;
+  letter-spacing: 1px;
+  font-weight: 700;
+}
+
+.receipt-modal-wrap {
+  display: grid;
+  gap: 14px;
+}
+
+.receipt-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.receipt-theme-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.receipt-preview-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 12px;
+  background: #f0eee8;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.receipt-canvas-preview {
+  width: min(300px, 100%);
+  height: auto;
+  aspect-ratio: 9 / 16;
+  border-radius: 12px;
+  box-shadow: 0 14px 32px rgba(20, 26, 22, 0.15);
+  display: block;
+}
+
+.receipt-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.receipt-actions .btn {
+  flex: 1;
+  min-width: 170px;
+}
