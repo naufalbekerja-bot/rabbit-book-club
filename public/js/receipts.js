@@ -1061,7 +1061,7 @@
       bctx.fillStyle = theme.muted;
       bctx.font = '500 20px "Courier New", monospace';
       bctx.fillText(
-        `KP-${v.id || 1}-${String(v.visit_date || '').replace(/-/g, '')} · ${formatReceiptDate(v.visit_date)}`,
+        `KP-${v.id || 1}-${String(v.visit_date || '').replace(/-/g, '')} · ${formatReceiptDate(v.visit_date)}${v.visit_time ? ` · ${v.visit_time}${isId ? ' WIB' : ''}` : ''}`,
         midX,
         y
       );
@@ -1119,7 +1119,10 @@
           [isId ? 'GURU PENDAMPING' : 'TEACHER', teacherLabel],
           [isId ? 'PESERTA HADIR' : 'PARTICIPANTS', countLabel],
           [isId ? 'APRESIASI POIN' : 'REWARD', isId ? '+15 poin / peserta' : '+15 pts / participant'],
-          [isId ? 'TANGGAL' : 'DATE', formatReceiptDate(v.visit_date, true)],
+          [
+            isId ? 'TANGGAL & JAM' : 'DATE & TIME',
+            `${formatReceiptDate(v.visit_date, true)}${v.visit_time ? ` · ${v.visit_time}${isId ? ' WIB' : ''}` : ''}`,
+          ],
         ];
         rightRows.forEach(([lbl, val]) => {
           bctx.font = '600 17px "Courier New", monospace';
@@ -1184,7 +1187,19 @@
         );
         y += 42;
         drawKV(bctx, leftX, rightX, y, isId ? 'TANGGAL' : 'DATE', formatReceiptDate(v.visit_date), theme);
-        y += 30;
+        y += v.visit_time ? 40 : 30;
+        if (v.visit_time) {
+          drawKV(
+            bctx,
+            leftX,
+            rightX,
+            y,
+            isId ? 'JAM KUNJUNGAN' : 'VISIT TIME',
+            `${v.visit_time}${isId ? ' WIB' : ''}`,
+            theme
+          );
+          y += 30;
+        }
       }
 
       if (v.notes) {

@@ -1298,6 +1298,10 @@ function createLibrarianRoutes(db, authMiddleware) {
       body.visit_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.visit_date).trim())
         ? String(body.visit_date).trim()
         : todayISO();
+    const rawTime = String(body.visit_time || '').trim();
+    const nowLocal = new Date();
+    const fallbackTime = `${String(nowLocal.getHours()).padStart(2, '0')}:${String(nowLocal.getMinutes()).padStart(2, '0')}`;
+    const visitTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime : fallbackTime;
     const cleanNotes = String(body.notes || '').trim().slice(0, 600);
     let activityPhoto = '';
     if (body.activity_photo) {
@@ -1310,10 +1314,11 @@ function createLibrarianRoutes(db, authMiddleware) {
 
     const created = await db.run(
       `INSERT INTO class_library_visits
-       (grade_class, visit_date, recorded_by, teacher_id, notes, activity_photo, student_count, points_per_participant)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 15)`,
+       (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, activity_photo, student_count, points_per_participant)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 15)`,
       gradeClass,
       visitDate,
+      visitTime,
       req.user.id,
       teacher ? teacher.id : null,
       cleanNotes,

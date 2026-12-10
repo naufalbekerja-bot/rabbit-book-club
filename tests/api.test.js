@@ -882,12 +882,14 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     cookie: libCookie,
     body: {
       visit_date: '2026-11-20',
+      visit_time: '09:45',
       notes: 'Membaca bersama di sudut baca perpus',
       activity_photo: tinyJpeg,
     },
   });
   assert.equal(libVisitCreate.status, 201);
   assert.ok(libVisitCreate.json.visit && libVisitCreate.json.visit.id);
+  assert.equal(libVisitCreate.json.visit.visit_time, '09:45');
   assert.ok(libVisitCreate.json.attendees_recorded >= 2);
 
   const postVisitDash = await request('/api/teacher/dashboard?period=all', { cookie: teacherCookie });

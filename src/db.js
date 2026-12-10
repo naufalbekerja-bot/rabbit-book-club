@@ -290,6 +290,7 @@ async function initSqliteSchema(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       grade_class TEXT NOT NULL,
       visit_date TEXT NOT NULL,
+      visit_time TEXT NOT NULL DEFAULT '',
       recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       notes TEXT NOT NULL DEFAULT '',
@@ -420,6 +421,9 @@ async function initSqliteSchema(db) {
   }
   if (!(await hasCol('classroom_sessions', 'activity_photo'))) {
     await db.exec("ALTER TABLE classroom_sessions ADD COLUMN activity_photo TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('class_library_visits', 'visit_time'))) {
+    await db.exec("ALTER TABLE class_library_visits ADD COLUMN visit_time TEXT NOT NULL DEFAULT '';");
   }
 }
 
@@ -578,6 +582,7 @@ async function initPostgresSchema(db) {
       id SERIAL PRIMARY KEY,
       grade_class TEXT NOT NULL,
       visit_date TEXT NOT NULL,
+      visit_time TEXT NOT NULL DEFAULT '',
       recorded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       notes TEXT NOT NULL DEFAULT '',
@@ -626,6 +631,7 @@ async function initPostgresSchema(db) {
     ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS target_id INTEGER;
     ALTER TABLE books ADD COLUMN IF NOT EXISTS rating INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS activity_photo TEXT NOT NULL DEFAULT '';
+    ALTER TABLE class_library_visits ADD COLUMN IF NOT EXISTS visit_time TEXT NOT NULL DEFAULT '';
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }
@@ -819,10 +825,10 @@ async function seedIfEmpty(db) {
     const pakBudiUser = await db.get("SELECT id, grade_class FROM users WHERE username = 'pak.budi' LIMIT 1");
     const seedClasses = [];
     if (guru1Row) {
-      seedClasses.push({ cls: '1 Bintang', teacherId: guru1Row.id, date: daysAgoISO(1), note: 'Kunjungan literasi mingguan bersama kelas 1 Bintang.' });
+      seedClasses.push({ cls: '1 Bintang', teacherId: guru1Row.id, date: daysAgoISO(1), time: '08:30', note: 'Kunjungan literasi mingguan bersama kelas 1 Bintang.' });
     }
     if (pakBudiUser) {
-      seedClasses.push({ cls: '8A', teacherId: pakBudiUser.id, date: daysAgoISO(2), note: 'Sesi membaca senyap & eksplorasi koleksi perpustakaan SMP.' });
+      seedClasses.push({ cls: '8A', teacherId: pakBudiUser.id, date: daysAgoISO(2), time: '10:15', note: 'Sesi membaca senyap & eksplorasi koleksi perpustakaan SMP.' });
     }
     for (const sc of seedClasses) {
       const clsStudents = await db.all(
@@ -830,10 +836,11 @@ async function seedIfEmpty(db) {
         sc.cls
       );
       const vRes = await db.run(
-        `INSERT INTO class_library_visits (grade_class, visit_date, recorded_by, teacher_id, notes, student_count, points_per_participant)
-         VALUES (?, ?, ?, ?, ?, ?, 15)`,
+        `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 15)`,
         sc.cls,
         sc.date,
+        sc.time || '09:00',
         libRow ? libRow.id : null,
         sc.teacherId,
         sc.note,
@@ -1713,10 +1720,10 @@ async function ensureGamificationShowcaseData(db) {
     const pakBudiUser = await db.get("SELECT id, grade_class FROM users WHERE username = 'pak.budi' LIMIT 1");
     const seedClasses = [];
     if (guru1Row) {
-      seedClasses.push({ cls: '1 Bintang', teacherId: guru1Row.id, date: daysAgoISO(1), note: 'Kunjungan literasi mingguan bersama kelas 1 Bintang.' });
+      seedClasses.push({ cls: '1 Bintang', teacherId: guru1Row.id, date: daysAgoISO(1), time: '08:30', note: 'Kunjungan literasi mingguan bersama kelas 1 Bintang.' });
     }
     if (pakBudiUser) {
-      seedClasses.push({ cls: '8A', teacherId: pakBudiUser.id, date: daysAgoISO(2), note: 'Sesi membaca senyap & eksplorasi koleksi perpustakaan SMP.' });
+      seedClasses.push({ cls: '8A', teacherId: pakBudiUser.id, date: daysAgoISO(2), time: '10:15', note: 'Sesi membaca senyap & eksplorasi koleksi perpustakaan SMP.' });
     }
     for (const sc of seedClasses) {
       const clsStudents = await db.all(
@@ -1724,10 +1731,11 @@ async function ensureGamificationShowcaseData(db) {
         sc.cls
       );
       const vRes = await db.run(
-        `INSERT INTO class_library_visits (grade_class, visit_date, recorded_by, teacher_id, notes, student_count, points_per_participant)
-         VALUES (?, ?, ?, ?, ?, ?, 15)`,
+        `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 15)`,
         sc.cls,
         sc.date,
+        sc.time || '09:00',
         libRow ? libRow.id : null,
         sc.teacherId,
         sc.note,
