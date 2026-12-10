@@ -1258,6 +1258,55 @@ window.RabbitTeacherView = (() => {
               `
               }
             </section>
+
+            <section style="margin-top:24px;">
+              <div class="section-header">
+                <div>
+                  <h2 class="section-title section-heading-row">${svgIcon('school', 20)} <span>${escapeHtml(t('t_visit_section_title'))}</span></h2>
+                </div>
+                <span class="badge badge-green">${escapeHtml(t('lib_visit_stat', { count: (data.library_visits || []).length }))}</span>
+              </div>
+              ${
+                (data.library_visits || []).length === 0
+                  ? `<div class="card empty-state"><p>${escapeHtml(t('t_visit_empty'))}</p></div>`
+                  : `
+                <div class="journal-list">
+                  ${(data.library_visits || [])
+                    .map(
+                      (v) => `
+                    <article class="card journal-card">
+                      <div class="book-card-row">
+                        ${
+                          v.activity_photo
+                            ? `<img src="${escapeHtml(v.activity_photo)}" alt="Foto kunjungan" style="width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;" />`
+                            : `<div style="width:56px;height:56px;border-radius:12px;background:#ecfdf5;color:#1F4D3A;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${svgIcon('school', 24)}</div>`
+                        }
+                        <div style="flex:1;min-width:0;">
+                          <div class="journal-head" style="gap:8px;flex-wrap:wrap;">
+                            <div>
+                              <div class="journal-book">${escapeHtml(t('lib_visit_btn'))} · ${escapeHtml(t('role_class_prefix', { cls: v.grade_class }))}</div>
+                              <div class="journal-meta">
+                                <span>${escapeHtml(formatDate(v.visit_date))}${v.visit_time ? ` · ${escapeHtml(v.visit_time)} WIB` : ''}</span>
+                                <span>·</span>
+                                <span class="badge badge-green">${escapeHtml(t('lib_visit_participants', { count: v.student_count || 0 }))}</span>
+                                <span class="badge badge-orange">+15 pts</span>
+                              </div>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" data-t-visit-receipt="${v.id}">
+                              ${svgIcon('file', 13)} <span>${escapeHtml(t('lib_visit_receipt_btn'))}</span>
+                            </button>
+                          </div>
+                          ${v.notes ? `<p class="journal-reflection">${escapeHtml(v.notes)}</p>` : ''}
+                        </div>
+                      </div>
+                    </article>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+              }
+            </section>
           `
               : activeTab === 'my-reading'
                 ? `
@@ -1530,6 +1579,55 @@ window.RabbitTeacherView = (() => {
                         </article>
                       `;
                     })
+                    .join('')}
+                </div>
+              `
+              }
+            </section>
+
+            <section style="margin-top:24px;">
+              <div class="section-header">
+                <div>
+                  <h2 class="section-title section-heading-row">${svgIcon('school', 20)} <span>${escapeHtml(t('t_visit_section_title'))}</span></h2>
+                </div>
+                <span class="badge badge-green">${escapeHtml(t('lib_visit_stat', { count: (data.library_visits || []).length }))}</span>
+              </div>
+              ${
+                (data.library_visits || []).length === 0
+                  ? `<div class="card empty-state"><p>${escapeHtml(t('t_visit_empty'))}</p></div>`
+                  : `
+                <div class="journal-list">
+                  ${(data.library_visits || [])
+                    .map(
+                      (v) => `
+                    <article class="card journal-card">
+                      <div class="book-card-row">
+                        ${
+                          v.activity_photo
+                            ? `<img src="${escapeHtml(v.activity_photo)}" alt="Foto kunjungan" style="width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;" />`
+                            : `<div style="width:56px;height:56px;border-radius:12px;background:#ecfdf5;color:#1F4D3A;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${svgIcon('school', 24)}</div>`
+                        }
+                        <div style="flex:1;min-width:0;">
+                          <div class="journal-head" style="gap:8px;flex-wrap:wrap;">
+                            <div>
+                              <div class="journal-book">${escapeHtml(t('lib_visit_btn'))} · ${escapeHtml(t('role_class_prefix', { cls: v.grade_class }))}</div>
+                              <div class="journal-meta">
+                                <span>${escapeHtml(formatDate(v.visit_date))}${v.visit_time ? ` · ${escapeHtml(v.visit_time)} WIB` : ''}</span>
+                                <span>·</span>
+                                <span class="badge badge-green">${escapeHtml(t('lib_visit_participants', { count: v.student_count || 0 }))}</span>
+                                <span class="badge badge-orange">+15 pts</span>
+                              </div>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" data-t-visit-receipt="${v.id}">
+                              ${svgIcon('file', 13)} <span>${escapeHtml(t('lib_visit_receipt_btn'))}</span>
+                            </button>
+                          </div>
+                          ${v.notes ? `<p class="journal-reflection">${escapeHtml(v.notes)}</p>` : ''}
+                        </div>
+                      </div>
+                    </article>
+                  `
+                    )
                     .join('')}
                 </div>
               `
@@ -1833,6 +1931,20 @@ window.RabbitTeacherView = (() => {
                 type: 'selasa',
                 user: userWithMedal,
                 session: sess,
+              });
+            }
+          });
+        });
+        root.querySelectorAll('[data-t-visit-receipt]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const visit = (data.library_visits || []).find(
+              (v) => Number(v.id) === Number(btn.dataset.tVisitReceipt)
+            );
+            if (visit && window.RabbitReceipts) {
+              window.RabbitReceipts.openReceiptModal({
+                type: 'library_visit',
+                visit,
+                user: userWithMedal,
               });
             }
           });

@@ -413,8 +413,18 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   await checkWb.xlsx.load(xlsxBuf);
   assert.deepEqual(
     checkWb.worksheets.map((ws) => ws.name),
-    ['Ringkasan & Grafik', 'Progres Siswa', 'Jurnal Bacaan Lengkap', 'Peringkat & Klan', 'Performa Kelas SD']
+    [
+      'Ringkasan & Grafik',
+      'Progres Siswa',
+      'Jurnal Bacaan Lengkap',
+      'Peringkat & Klan',
+      'Performa Kelas SD',
+      'Kunjungan & Peringkat Guru',
+    ]
   );
+  const sheet2Header = checkWb.getWorksheet('Progres Siswa').getRow(1).values;
+  assert.ok(sheet2Header.includes('Total Poin'));
+  assert.ok(sheet2Header.includes('Kunjungan Perpus'));
 
   // Librarian can restore/load November demo dataset safely
   const loadDemo = await request('/api/librarian/load-demo-november', {
@@ -914,6 +924,50 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   }
   const libOvPoints = await request('/api/librarian/overview?period=all', { cookie: libCookie });
   assert.ok(Array.isArray(libOvPoints.json.rankings.teacher_rankings) && libOvPoints.json.rankings.teacher_rankings.length >= 1);
+
+  // Verify Teacher dashboard sees class library_visits + Librarian can PATCH visit
+  assert.ok(
+    Array.isArray(postVisitDash.json.library_visits) &&
+      postVisitDash.json.library_visits.some((v) => v.id === libVisitCreate.json.visit.id)
+  );
+  const editVisitRes = await request(`/api/librarian/library-visits/${libVisitCreate.json.visit.id}`, {
+    method: 'PATCH',
+    cookie: libCookie,
+    body: {
+      visit_time: '10:30',
+      notes: 'Catatan kunjungan diperbarui',
+      activity_photo: tinyJpeg,
+    },
+  });
+  assert.equal(editVisitRes.status, 200);
+  assert.equal(editVisitRes.json.visit.visit_time, '10:30');
+  assert.equal(editVisitRes.json.visit.notes, 'Catatan kunjungan diperbarui');
+
+  // Librarian edits student name/class and bulk promotes a class (then restores)
+  const sampleStuId = teacherDashAfterFb.json.students[0].id;
+  const origStuName = teacherDashAfterFb.json.students[0].full_name;
+  const origStuCls = teacherDashAfterFb.json.students[0].grade_class;
+  const editStuRes = await request(`/api/librarian/students/${sampleStuId}`, {
+    method: 'PATCH',
+    cookie: libCookie,
+    body: { full_name: `${origStuName} Uji`, grade_class: '99 Test' },
+  });
+  assert.equal(editStuRes.status, 200);
+  assert.equal(editStuRes.json.student.grade_class, '99 Test');
+
+  const promoRes = await request('/api/librarian/classes/promote', {
+    method: 'POST',
+    cookie: libCookie,
+    body: { from_class: '99 Test', to_class: origStuCls, update_teachers: false },
+  });
+  assert.equal(promoRes.status, 200);
+  assert.equal(promoRes.json.moved_students, 1);
+
+  await request(`/api/librarian/students/${sampleStuId}`, {
+    method: 'PATCH',
+    cookie: libCookie,
+    body: { full_name: origStuName, grade_class: origStuCls },
+  });
 
   // Clean up test visit
   const delVisit = await request(`/api/librarian/library-visits/${libVisitCreate.json.visit.id}`, {

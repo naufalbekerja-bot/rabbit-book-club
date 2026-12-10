@@ -257,9 +257,20 @@ function createTeacherRoutes(db, authMiddleware) {
         total_pages_logged: s.stats.total_pages_logged,
       }));
 
-    const [elemBoard, teacherBoard] = await Promise.all([
+    const [elemBoard, teacherBoard, libraryVisits] = await Promise.all([
       getElementaryClassLeaderboard(db, period),
       getTeacherLeaderboards(db, period),
+      db.all(
+        `SELECT v.*, t.full_name AS teacher_name, u.full_name AS recorded_by_name
+         FROM class_library_visits v
+         LEFT JOIN users t ON t.id = v.teacher_id
+         LEFT JOIN users u ON u.id = v.recorded_by
+         WHERE LOWER(TRIM(v.grade_class)) = LOWER(?) OR v.teacher_id = ?
+         ORDER BY v.visit_date DESC, v.id DESC
+         LIMIT 25`,
+        gradeClass,
+        req.user.id
+      ),
     ]);
     const myClassRank = elemBoard.classes.find(
       (c) => c.grade_class.toLowerCase() === gradeClass.trim().toLowerCase()
@@ -286,6 +297,7 @@ function createTeacherRoutes(db, authMiddleware) {
       cart,
       cart_books: cartBooks,
       sessions,
+      library_visits: libraryVisits,
       appreciation: {
         top_books: topBooks.map((b) => ({ ...b, read_count: Number(b.read_count) || 0 })),
         top_readers: topReaders,

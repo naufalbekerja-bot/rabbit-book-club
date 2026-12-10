@@ -6,6 +6,7 @@ const {
   getClanLeaderboards,
   getSchoolLeaderboards,
   getElementaryClassLeaderboard,
+  getTeacherLeaderboards,
 } = require('./gamification');
 
 function xmlEsc(str) {
@@ -372,7 +373,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   s1.getCell('A7').font = { bold: true, size: 12, color: { argb: 'FF1F4D3A' } };
 
   const t1Head = s1.getRow(8);
-  t1Head.values = ['Nama Siswa', 'Kelas', 'Total Halaman', 'Buku Selesai', 'Jumlah Catatan'];
+  t1Head.values = ['Nama Siswa', 'Kelas', 'Total Halaman', 'Buku Selesai', 'Jumlah Catatan', 'Total Poin', 'Kunjungan Perpus'];
   styleHeaderRow(t1Head, '1F4D3A');
 
   const rankedStudents = [...studentRows]
@@ -380,12 +381,12 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       ...st,
       filtered_pages: hasDateFilter ? (periodPagesByStudent.get(Number(st.id)) || 0) : st.stats.total_pages_logged,
     }))
-    .sort((a, b) => b.filtered_pages - a.filtered_pages);
+    .sort((a, b) => (b.stats.points || 0) - (a.stats.points || 0) || b.filtered_pages - a.filtered_pages);
 
   const studentChartStartRow = 9;
   if (rankedStudents.length === 0) {
     const r = s1.getRow(studentChartStartRow);
-    r.values = ['Belum ada siswa', '-', 0, 0, 0];
+    r.values = ['Belum ada siswa', '-', 0, 0, 0, 0, 0];
     styleDataRow(r, false);
   } else {
     rankedStudents.forEach((st, idx) => {
@@ -396,6 +397,8 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
         st.filtered_pages,
         st.stats.books_finished,
         st.stats.total_logs,
+        st.stats.points || 0,
+        st.stats.class_visits_count || 0,
       ];
       styleDataRow(r, idx % 2 === 1);
     });
@@ -432,6 +435,8 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 16 },
     { width: 16 },
     { width: 20 },
+    { width: 14 },
+    { width: 18 },
   ];
 
   // ================= SHEET 2: Progres Siswa =================
@@ -450,6 +455,8 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     'Sedang Dibaca',
     'Halaman 30 Hari Terakhir',
     'Total Halaman Tercatat',
+    'Kunjungan Perpus',
+    'Total Poin',
     'Streak (Hari)',
     'Catatan Terakhir',
   ];
@@ -477,6 +484,8 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       st.stats.books_reading,
       st.pages30d,
       st.stats.total_pages_logged,
+      st.stats.class_visits_count || 0,
+      st.stats.points || 0,
       st.stats.streak_days,
       st.stats.last_log_date || '-',
     ];
@@ -496,6 +505,8 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 14 },
     { width: 22 },
     { width: 20 },
+    { width: 17 },
+    { width: 13 },
     { width: 13 },
     { width: 16 },
   ];
@@ -568,10 +579,11 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   // =========================================================================
   // SHEET 4: Peringkat & Klan
   // =========================================================================
-  const [clanAll, schoolAll, sdAll] = await Promise.all([
+  const [clanAll, schoolAll, sdAll, teacherAll] = await Promise.all([
     getClanLeaderboards(db, 'all'),
     getSchoolLeaderboards(db, { period: 'all', limit: 20 }),
     getElementaryClassLeaderboard(db, 'all'),
+    getTeacherLeaderboards(db, 'all'),
   ]);
 
   const s4 = workbook.addWorksheet('Peringkat & Klan', {
@@ -583,11 +595,12 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     'Ketua',
     'Jumlah Anggota',
     'Anggota Aktif',
+    'Total Poin',
     'Total Halaman',
     'Rata-rata Hal/Anggota',
     'Buku Selesai',
   ];
-  styleHeaderRow(s4.getRow(1), 8, 'FF1F4D3A');
+  styleHeaderRow(s4.getRow(1), '1F4D3A');
 
   clanAll.clans.forEach((c, idx) => {
     const r = s4.getRow(idx + 2);
@@ -597,6 +610,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       c.leader_name,
       c.member_count,
       c.active_members,
+      c.total_points || 0,
       c.total_pages,
       c.avg_pages_per_member,
       c.total_books_finished,
@@ -610,19 +624,23 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     'Nama Siswa',
     'Kelas',
     'Klan',
+    'Total Poin',
     'Total Halaman',
     'Buku Selesai',
+    'Kunjungan Perpus',
   ];
-  styleHeaderRow(s4.getRow(topStart), 6, 'FFD96B27');
-  schoolAll.top_by_pages.forEach((st, idx) => {
+  styleHeaderRow(s4.getRow(topStart), 'D96B27');
+  (schoolAll.top_by_points || schoolAll.top_by_pages).forEach((st, idx) => {
     const r = s4.getRow(topStart + 1 + idx);
     r.values = [
       st.rank,
       st.full_name,
       st.grade_class,
       st.clan_name || 'Mandiri',
+      st.points || 0,
       st.pages_read,
       st.books_finished,
+      st.library_visits_count || 0,
     ];
     styleDataRow(r, idx % 2 === 1);
   });
@@ -631,6 +649,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 24 },
     { width: 20 },
     { width: 20 },
+    { width: 15 },
     { width: 15 },
     { width: 16 },
     { width: 22 },
@@ -649,12 +668,13 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     'Guru Kelas',
     'Jumlah Siswa',
     'Siswa Aktif',
+    'Total Poin',
     'Total Halaman',
     'Rata-rata Hal/Siswa',
     'Buku Selesai',
     'Sesi Read Aloud',
   ];
-  styleHeaderRow(s5.getRow(1), 9, 'FF1F4D3A');
+  styleHeaderRow(s5.getRow(1), '1F4D3A');
   sdAll.classes.forEach((c, idx) => {
     const r = s5.getRow(idx + 2);
     r.values = [
@@ -663,6 +683,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       c.teacher_names,
       c.total_students,
       c.active_students,
+      c.total_points || 0,
       c.total_pages,
       c.avg_pages_per_student,
       c.books_finished,
@@ -676,10 +697,101 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 24 },
     { width: 14 },
     { width: 13 },
+    { width: 14 },
     { width: 15 },
     { width: 20 },
     { width: 14 },
     { width: 16 },
+  ];
+
+  // =========================================================================
+  // SHEET 6: Kunjungan & Peringkat Guru
+  // =========================================================================
+  const visitWhere = [];
+  const visitParams = [];
+  if (range.fromDate) {
+    visitWhere.push('v.visit_date >= ?');
+    visitParams.push(range.fromDate);
+  }
+  if (range.toDate) {
+    visitWhere.push('v.visit_date <= ?');
+    visitParams.push(range.toDate);
+  }
+  const visitSql = `SELECT v.*, t.full_name AS teacher_name, u.full_name AS recorded_by_name
+     FROM class_library_visits v
+     LEFT JOIN users t ON t.id = v.teacher_id
+     LEFT JOIN users u ON u.id = v.recorded_by
+     ${visitWhere.length ? `WHERE ${visitWhere.join(' AND ')}` : ''}
+     ORDER BY v.visit_date DESC, v.id DESC`;
+  const classVisits = visitParams.length ? await db.all(visitSql, ...visitParams) : await db.all(visitSql);
+
+  const s6 = workbook.addWorksheet('Kunjungan & Peringkat Guru', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  s6.getRow(1).values = [
+    'Peringkat Guru',
+    'Nama Guru',
+    'Kelas',
+    'Total Poin',
+    'Halaman Dibaca',
+    'Buku Selesai',
+    'Refleksi',
+    'Kunjungan Kelas',
+  ];
+  styleHeaderRow(s6.getRow(1), '1F4D3A');
+  (teacherAll.teachers || []).forEach((tc, idx) => {
+    const r = s6.getRow(idx + 2);
+    r.values = [
+      tc.rank,
+      tc.full_name,
+      tc.grade_class || '-',
+      tc.points || 0,
+      tc.pages_read || 0,
+      tc.books_finished || 0,
+      tc.reflections_count || 0,
+      tc.library_visits_count || 0,
+    ];
+    styleDataRow(r, idx % 2 === 1);
+  });
+
+  const visitStartRow = Math.max(4, (teacherAll.teachers || []).length + 4);
+  s6.getRow(visitStartRow).values = [
+    'No',
+    'Tanggal Kunjungan',
+    'Jam',
+    'Kelas',
+    'Guru Pendamping',
+    'Jumlah Siswa',
+    'Poin/Peserta',
+    'Catatan Kunjungan',
+    'Dicatat Oleh',
+  ];
+  styleHeaderRow(s6.getRow(visitStartRow), 'D96B27');
+  classVisits.forEach((v, idx) => {
+    const r = s6.getRow(visitStartRow + 1 + idx);
+    r.values = [
+      idx + 1,
+      v.visit_date,
+      v.visit_time ? `${v.visit_time} WIB` : '-',
+      v.grade_class,
+      v.teacher_name || 'Pustakawan',
+      v.student_count || 0,
+      v.points_per_participant || 15,
+      v.notes || '-',
+      v.recorded_by_name || 'Pustakawan',
+    ];
+    styleDataRow(r, idx % 2 === 1);
+  });
+  s6.columns = [
+    { width: 16 },
+    { width: 22 },
+    { width: 14 },
+    { width: 14 },
+    { width: 24 },
+    { width: 14 },
+    { width: 14 },
+    { width: 36 },
+    { width: 20 },
   ];
 
   const baseBuffer = await workbook.xlsx.writeBuffer();

@@ -428,6 +428,76 @@ function createLibrarianRoutes(db, authMiddleware) {
     return res.status(201).json({ log });
   });
 
+  router.patch('/students/:id', async (req, res) => {
+    const studentId = Number.parseInt(req.params.id, 10);
+    const existing = await db.get(
+      "SELECT id, username, email, full_name, grade_class, avatar_color, avatar_image FROM users WHERE id = ? AND role = 'student'",
+      studentId
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Student not found.' });
+    }
+    const body = req.body || {};
+    const nextName =
+      body.full_name !== undefined ? String(body.full_name || '').trim() : existing.full_name;
+    const nextClass =
+      body.grade_class !== undefined ? String(body.grade_class || '').trim() : existing.grade_class;
+    if (nextName.length < 2 || nextName.length > 80) {
+      return res.status(400).json({ error: 'Student name must be 2–80 characters.' });
+    }
+    if (!nextClass || nextClass.length > 40) {
+      return res.status(400).json({ error: 'Class name is required (max 40 characters).' });
+    }
+    await db.run(
+      'UPDATE users SET full_name = ?, grade_class = ? WHERE id = ?',
+      nextName,
+      nextClass,
+      studentId
+    );
+    const updated = await db.get(
+      'SELECT id, username, email, role, full_name, grade_class, avatar_color, avatar_image FROM users WHERE id = ?',
+      studentId
+    );
+    return res.json({ student: updated });
+  });
+
+  router.post('/classes/promote', async (req, res) => {
+    const body = req.body || {};
+    const fromClass = String(body.from_class || '').trim();
+    const toClass = String(body.to_class || '').trim();
+    const updateTeachers = Boolean(body.update_teachers);
+    if (!fromClass || !toClass) {
+      return res.status(400).json({ error: 'Source class and destination class are required.' });
+    }
+    if (fromClass.toLowerCase() === toClass.toLowerCase()) {
+      return res.status(400).json({ error: 'Destination class must be different from source class.' });
+    }
+    const stuRes = await db.run(
+      `UPDATE users SET grade_class = ? WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)`,
+      toClass,
+      fromClass
+    );
+    if (stuRes.changes === 0) {
+      return res.status(404).json({ error: `No students found in class "${fromClass}".` });
+    }
+    let movedTeachers = 0;
+    if (updateTeachers) {
+      const tcRes = await db.run(
+        `UPDATE users SET grade_class = ? WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?)`,
+        toClass,
+        fromClass
+      );
+      movedTeachers = tcRes.changes || 0;
+    }
+    return res.json({
+      ok: true,
+      from_class: fromClass,
+      to_class: toClass,
+      moved_students: stuRes.changes,
+      moved_teachers: movedTeachers,
+    });
+  });
+
   router.post('/students/:id/reset-password', async (req, res) => {
     const studentId = Number.parseInt(req.params.id, 10);
     const { new_password = '' } = req.body || {};
@@ -1361,6 +1431,92 @@ function createLibrarianRoutes(db, authMiddleware) {
       visitId
     );
     return res.status(201).json({ visit: row, attendees_recorded: students.length + (teacher ? 1 : 0) });
+  });
+
+  router.patch('/library-visits/:visitId', async (req, res) => {
+    const visitId = Number.parseInt(req.params.visitId, 10);
+    const existing = await db.get('SELECT * FROM class_library_visits WHERE id = ?', visitId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Library visit record not found.' });
+    }
+    const body = req.body || {};
+    const nextDate =
+      body.visit_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.visit_date).trim())
+        ? String(body.visit_date).trim()
+        : existing.visit_date;
+    const rawTime = body.visit_time !== undefined ? String(body.visit_time || '').trim() : existing.visit_time;
+    const nextTime =
+      rawTime === ''
+        ? ''
+        : /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime)
+          ? rawTime
+          : existing.visit_time || '';
+    const nextNotes =
+      body.notes !== undefined
+        ? String(body.notes || '').trim().slice(0, 600)
+        : existing.notes || '';
+
+    let nextTeacherId = existing.teacher_id || null;
+    if (body.teacher_id !== undefined) {
+      if (body.teacher_id === null || body.teacher_id === '') {
+        nextTeacherId = null;
+      } else {
+        const tid = Number.parseInt(body.teacher_id, 10);
+        if (Number.isFinite(tid)) {
+          const tc = await db.get("SELECT id FROM users WHERE id = ? AND role = 'teacher'", tid);
+          if (tc) nextTeacherId = tc.id;
+        }
+      }
+    }
+
+    let nextActivityPhoto = existing.activity_photo || '';
+    if (body.activity_photo !== undefined) {
+      if (body.activity_photo === '' || body.activity_photo === null) {
+        nextActivityPhoto = '';
+      } else {
+        const photoCheck = validateImageDataUrl(body.activity_photo);
+        if (photoCheck.error) {
+          return res.status(400).json({ error: photoCheck.error });
+        }
+        nextActivityPhoto = photoCheck.provided ? photoCheck.value : existing.activity_photo || '';
+      }
+    }
+
+    await db.run(
+      `UPDATE class_library_visits
+       SET visit_date = ?, visit_time = ?, teacher_id = ?, notes = ?, activity_photo = ?
+       WHERE id = ?`,
+      nextDate,
+      nextTime,
+      nextTeacherId,
+      nextNotes,
+      nextActivityPhoto,
+      visitId
+    );
+
+    if (Number(nextTeacherId || 0) !== Number(existing.teacher_id || 0)) {
+      await db.run(
+        "DELETE FROM class_library_visit_attendees WHERE visit_id = ? AND attendee_role = 'teacher'",
+        visitId
+      );
+      if (nextTeacherId) {
+        await db.run(
+          "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'teacher', 15)",
+          visitId,
+          nextTeacherId
+        );
+      }
+    }
+
+    const updated = await db.get(
+      `SELECT v.*, t.full_name AS teacher_name, u.full_name AS recorded_by_name
+       FROM class_library_visits v
+       LEFT JOIN users t ON t.id = v.teacher_id
+       LEFT JOIN users u ON u.id = v.recorded_by
+       WHERE v.id = ?`,
+      visitId
+    );
+    return res.json({ visit: updated });
   });
 
   router.delete('/library-visits/:visitId', async (req, res) => {
