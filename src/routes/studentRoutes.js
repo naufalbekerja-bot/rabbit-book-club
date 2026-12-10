@@ -1,6 +1,8 @@
 const express = require('express');
+const QRCode = require('qrcode');
 const { todayISO, recordActivity } = require('../db');
 const { computeStudentStats } = require('../stats');
+const { getTeacherClassSet, isElementaryClass } = require('../gamification');
 
 const ALLOWED_STATUSES = new Set(['want_to_read', 'reading', 'finished']);
 const ALLOWED_SOURCES = new Set(['school_library', 'personal']);
@@ -40,7 +42,7 @@ function createStudentRoutes(db, authMiddleware) {
   router.use(authMiddleware.requireRole('student'));
 
   router.get('/dashboard', async (req, res) => {
-    const [books, logs, stats] = await Promise.all([
+    const [books, logs, stats, teacherClassSet] = await Promise.all([
       db.all(
         `SELECT b.*,
                 (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count
@@ -66,10 +68,18 @@ function createStudentRoutes(db, authMiddleware) {
         req.user.id
       ),
       computeStudentStats(db, req.user.id),
+      getTeacherClassSet(db),
     ]);
 
+    const isElementary = isElementaryClass(req.user.grade_class, teacherClassSet);
+    const monthlyGoal = Number(req.user.monthly_goal_pages) || 200;
+
     res.json({
-      user: req.user,
+      user: {
+        ...req.user,
+        monthly_goal_pages: monthlyGoal,
+        is_elementary: isElementary,
+      },
       stats,
       books,
       logs,
@@ -370,6 +380,7 @@ function createStudentRoutes(db, authMiddleware) {
     await recordActivity(db, {
       user: req.user,
       eventType: hasReview ? 'book_review' : 'reading_log',
+      targetId: Number(insertRes.lastInsertRowid) || bookId,
       targetTitle: book.title,
       messageId: hasReview
         ? `${req.user.full_name} baru saja mengirimkan review buku "${book.title}"`
@@ -463,6 +474,52 @@ function createStudentRoutes(db, authMiddleware) {
     }
 
     return res.json({ ok: true });
+  });
+
+  router.patch('/goal', async (req, res) => {
+    const rawGoal = req.body && req.body.monthly_goal_pages;
+    const goal = Number.parseInt(rawGoal, 10);
+    if (!Number.isInteger(goal) || goal < 50 || goal > 5000) {
+      return res.status(400).json({ error: 'Monthly reading target must be between 50 and 5,000 pages.' });
+    }
+    await db.run('UPDATE users SET monthly_goal_pages = ? WHERE id = ?', goal, req.user.id);
+    return res.json({ monthly_goal_pages: goal });
+  });
+
+  router.get('/member-card', async (req, res) => {
+    const teacherClassSet = await getTeacherClassSet(db);
+    if (isElementaryClass(req.user.grade_class, teacherClassSet)) {
+      return res.status(403).json({
+        error: 'Digital library card and QR code are only available for SMP and SMA students.',
+      });
+    }
+
+    const code = `RABBIT:STUDENT:${req.user.id}`;
+    const qrSvg = await QRCode.toString(code, {
+      type: 'svg',
+      margin: 1,
+      width: 210,
+      color: {
+        dark: '#0B5E3E',
+        light: '#FFFFFF',
+      },
+    });
+
+    return res.json({
+      card: {
+        code,
+        qr_svg: qrSvg,
+        school_name: 'Perpustakaan Labschool Cibubur',
+        student: {
+          id: req.user.id,
+          full_name: req.user.full_name,
+          username: req.user.username,
+          grade_class: req.user.grade_class,
+          avatar_color: req.user.avatar_color,
+          avatar_image: req.user.avatar_image || '',
+        },
+      },
+    });
   });
 
   return router;

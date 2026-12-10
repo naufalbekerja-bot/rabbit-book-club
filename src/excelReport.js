@@ -213,11 +213,39 @@ function styleDataRow(row, zebra = false) {
   });
 }
 
+function resolveExportRange(clubMeta = {}, today = todayISO()) {
+  const period = String(clubMeta.period || 'all').toLowerCase();
+  const rawFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(clubMeta.from || '')) ? String(clubMeta.from) : '';
+  const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(String(clubMeta.to || '')) ? String(clubMeta.to) : '';
+
+  if (rawFrom || rawTo) {
+    const fromDate = rawFrom || '2000-01-01';
+    const toDate = rawTo || today;
+    return {
+      fromDate,
+      toDate,
+      label: `${rawFrom || '...'} s.d. ${rawTo || today}`,
+    };
+  }
+  if (period === 'month') {
+    const fromDate = `${today.slice(0, 7)}-01`;
+    return { fromDate, toDate: today, label: `Bulan Ini (${fromDate} s.d. ${today})` };
+  }
+  if (period === 'semester') {
+    const monthNum = Number.parseInt(today.slice(5, 7), 10);
+    const yr = today.slice(0, 4);
+    const fromDate = monthNum <= 6 ? `${yr}-01-01` : `${yr}-07-01`;
+    return { fromDate, toDate: today, label: `Semester (${fromDate} s.d. ${today})` };
+  }
+  return { fromDate: '', toDate: '', label: 'Semua Periode' };
+}
+
 async function generateClubExcelBuffer(db, clubMeta = {}) {
   const today = todayISO();
   const thirtyDaysAgo = shiftDateISO(today, -29);
   const schoolName = clubMeta.school_name || 'Labschool Cibubur';
   const clubName = clubMeta.club_name || 'Perpustakaan';
+  const range = resolveExportRange(clubMeta, today);
 
   const students = await db.all(
     `SELECT id, username, full_name, grade_class, created_at
@@ -255,6 +283,17 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     })
   );
 
+  const whereConditions = [`u.role = 'student'`];
+  const whereParams = [];
+  if (range.fromDate) {
+    whereConditions.push('l.log_date >= ?');
+    whereParams.push(range.fromDate);
+  }
+  if (range.toDate) {
+    whereConditions.push('l.log_date <= ?');
+    whereParams.push(range.toDate);
+  }
+
   const allLogs = await db.all(
     `SELECT l.*,
             u.full_name AS student_name,
@@ -267,9 +306,17 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
      JOIN users u ON u.id = l.user_id
      JOIN books b ON b.id = l.book_id
      LEFT JOIN users p ON p.id = l.peer_comment_by
-     WHERE u.role = 'student'
-     ORDER BY l.log_date DESC, l.id DESC`
+     WHERE ${whereConditions.join(' AND ')}
+     ORDER BY l.log_date DESC, l.id DESC`,
+    ...whereParams
   );
+
+  const periodPagesByStudent = new Map();
+  for (const log of allLogs) {
+    const uid = Number(log.user_id);
+    periodPagesByStudent.set(uid, (periodPagesByStudent.get(uid) || 0) + (Number(log.pages_read) || 0));
+  }
+  const hasDateFilter = Boolean(range.fromDate || range.toDate);
 
   // Aggregate weekly trend
   const weekMap = new Map();
@@ -283,7 +330,9 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   }
   const weeklyRows = Array.from(weekMap.values()).sort((a, b) => a.monday.localeCompare(b.monday));
 
-  const totalPagesAll = studentRows.reduce((acc, r) => acc + r.stats.total_pages_logged, 0);
+  const totalPagesAll = hasDateFilter
+    ? allLogs.reduce((acc, l) => acc + (Number(l.pages_read) || 0), 0)
+    : studentRows.reduce((acc, r) => acc + r.stats.total_pages_logged, 0);
   const totalFinishedAll = studentRows.reduce((acc, r) => acc + r.stats.books_finished, 0);
   const totalLogsAll = allLogs.length;
 
@@ -301,7 +350,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   s1.getRow(1).height = 28;
 
   s1.mergeCells('A2:E2');
-  s1.getCell('A2').value = `${schoolName} · Tanggal Ekspor: ${today}`;
+  s1.getCell('A2').value = `${schoolName} · Tanggal Ekspor: ${today} · Filter: ${range.label}`;
   s1.getCell('A2').font = { size: 10.5, color: { argb: 'FF5E6A63' } };
 
   // KPI summary block
@@ -310,7 +359,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   styleHeaderRow(kpiHead, '2E6F95');
 
   const kpiVal = s1.getRow(5);
-  kpiVal.values = [studentRows.length, totalPagesAll, totalFinishedAll, totalLogsAll, '30+ Hari Terakhir'];
+  kpiVal.values = [studentRows.length, totalPagesAll, totalFinishedAll, totalLogsAll, range.label];
   kpiVal.height = 24;
   kpiVal.eachCell((cell) => {
     cell.font = { bold: true, size: 12, color: { argb: 'FF1F2924' } };
@@ -326,9 +375,12 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   t1Head.values = ['Nama Siswa', 'Kelas', 'Total Halaman', 'Buku Selesai', 'Jumlah Catatan'];
   styleHeaderRow(t1Head, '1F4D3A');
 
-  const rankedStudents = [...studentRows].sort(
-    (a, b) => b.stats.total_pages_logged - a.stats.total_pages_logged
-  );
+  const rankedStudents = [...studentRows]
+    .map((st) => ({
+      ...st,
+      filtered_pages: hasDateFilter ? (periodPagesByStudent.get(Number(st.id)) || 0) : st.stats.total_pages_logged,
+    }))
+    .sort((a, b) => b.filtered_pages - a.filtered_pages);
 
   const studentChartStartRow = 9;
   if (rankedStudents.length === 0) {
@@ -341,7 +393,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       r.values = [
         st.full_name,
         st.grade_class,
-        st.stats.total_pages_logged,
+        st.filtered_pages,
         st.stats.books_finished,
         st.stats.total_logs,
       ];

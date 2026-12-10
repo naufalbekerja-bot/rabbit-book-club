@@ -20,6 +20,7 @@ window.RabbitTeacherView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderHeroIllustration,
     renderAppShell,
     bindAppShell,
   } = window.RabbitUI;
@@ -582,6 +583,7 @@ window.RabbitTeacherView = (() => {
 
       const mainHtml = `
           <section class="hero-banner">
+            ${renderHeroIllustration()}
             <div>
               <h1>${escapeHtml(t('t_banner_title', { cls: grade_class }))}</h1>
               <p>${escapeHtml(t('t_banner_sub', { count: summary.total_students, today: summary.logged_today_count }))}</p>
@@ -841,22 +843,27 @@ window.RabbitTeacherView = (() => {
           `;
                     })()
                   : `
-            <section class="wall-board card">
+            <section class="wall-board card" id="wall-board-panel">
               <div class="wall-head">
                 <div>
                   <span class="badge badge-orange" style="margin-bottom:8px;">${escapeHtml(clubInfo.school_name)} · ${escapeHtml(t('t_wall_badge'))}</span>
                   <h2>${escapeHtml(t('t_wall_title', { cls: grade_class }))}</h2>
                   <p>${escapeHtml(t('t_wall_sub'))}</p>
                 </div>
-                <div class="wall-stats">
-                  <div class="wall-stat-pill">
-                    <strong>${summary.total_logs}</strong>
-                    <span>${escapeHtml(t('t_wall_stat_logs'))}</span>
+                <div class="wall-head-actions">
+                  <div class="wall-stats">
+                    <div class="wall-stat-pill">
+                      <strong>${summary.total_logs}</strong>
+                      <span>${escapeHtml(t('t_wall_stat_logs'))}</span>
+                    </div>
+                    <div class="wall-stat-pill">
+                      <strong>${summary.total_books_finished}</strong>
+                      <span>${escapeHtml(t('kpi_books_finished'))}</span>
+                    </div>
                   </div>
-                  <div class="wall-stat-pill">
-                    <strong>${summary.total_books_finished}</strong>
-                    <span>${escapeHtml(t('kpi_books_finished'))}</span>
-                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm wall-fullscreen-btn" id="btn-wall-fullscreen">
+                    ${svgIcon('maximize', 15)} <span>${escapeHtml(t('wall_fullscreen_btn'))}</span>
+                  </button>
                 </div>
               </div>
 
@@ -1008,6 +1015,45 @@ window.RabbitTeacherView = (() => {
             await load();
           });
         });
+
+        const fsBtn = root.querySelector('#btn-wall-fullscreen');
+        const wallEl = root.querySelector('#wall-board-panel');
+        if (fsBtn && wallEl) {
+          const syncFsUi = () => {
+            const isActive =
+              Boolean(document.fullscreenElement === wallEl) ||
+              wallEl.classList.contains('wall-projector-mode');
+            fsBtn.innerHTML = isActive
+              ? `${svgIcon('minimize', 15)} <span>${escapeHtml(t('wall_exit_fullscreen_btn'))}</span>`
+              : `${svgIcon('maximize', 15)} <span>${escapeHtml(t('wall_fullscreen_btn'))}</span>`;
+          };
+          fsBtn.addEventListener('click', async () => {
+            const currentlyOn =
+              Boolean(document.fullscreenElement === wallEl) ||
+              wallEl.classList.contains('wall-projector-mode');
+            if (currentlyOn) {
+              wallEl.classList.remove('wall-projector-mode');
+              if (document.fullscreenElement && document.exitFullscreen) {
+                try {
+                  await document.exitFullscreen();
+                } catch {
+                  // ignore
+                }
+              }
+              syncFsUi();
+              return;
+            }
+            wallEl.classList.add('wall-projector-mode');
+            if (wallEl.requestFullscreen) {
+              try {
+                await wallEl.requestFullscreen();
+              } catch {
+                // css projector fallback already active
+              }
+            }
+            syncFsUi();
+          });
+        }
       }
     }
 

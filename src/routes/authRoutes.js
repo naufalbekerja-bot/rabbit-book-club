@@ -103,7 +103,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     );
 
     const newUser = await db.get(
-      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, created_at
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, created_at
        FROM users WHERE id = ?`,
       result.lastInsertRowid
     );
@@ -140,6 +140,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       grade_class: userRow.grade_class,
       avatar_color: userRow.avatar_color,
       avatar_image: userRow.avatar_image || '',
+      monthly_goal_pages: Number(userRow.monthly_goal_pages) || 200,
       created_at: userRow.created_at,
     };
 

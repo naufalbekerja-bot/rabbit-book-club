@@ -27,6 +27,9 @@ window.RabbitStudentView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderHeroIllustration,
+    renderWeeklyBarChart,
+    celebrateMilestone,
     renderAppShell,
     bindAppShell,
   } = window.RabbitUI;
@@ -469,6 +472,7 @@ window.RabbitStudentView = (() => {
             };
 
             try {
+              const prevStatus = existingBook ? existingBook.status : '';
               if (isEdit) {
                 await apiFetch(`/api/student/books/${existingBook.id}`, {
                   method: 'PATCH',
@@ -481,6 +485,9 @@ window.RabbitStudentView = (() => {
                   body: payload,
                 });
                 showToast(t('toast_book_added'));
+              }
+              if (payload.status === 'finished' && prevStatus !== 'finished') {
+                celebrateMilestone(t('celebrate_book_finished'));
               }
               stopAllMedia();
               close();
@@ -574,17 +581,29 @@ window.RabbitStudentView = (() => {
             e.preventDefault();
             errBox.style.display = 'none';
             try {
+              const selectedBookId = Number(bookSelect.value);
+              const selectedBookObj = state.books.find((b) => b.id === selectedBookId);
+              const pageToNum = Number.parseInt(pageInput.value, 10);
+              const willFinish =
+                selectedBookObj &&
+                selectedBookObj.status !== 'finished' &&
+                pageToNum >= selectedBookObj.total_pages;
+
               await apiFetch('/api/student/logs', {
                 method: 'POST',
                 body: {
-                  book_id: Number(bookSelect.value),
-                  page_to: Number.parseInt(pageInput.value, 10),
+                  book_id: selectedBookId,
+                  page_to: pageToNum,
                   log_date: body.querySelector('#l-date').value,
                   tag: body.querySelector('#l-tag').value,
                   reflection: body.querySelector('#l-reflection').value,
                 },
               });
-              showToast(t('toast_log_saved'));
+              if (willFinish) {
+                celebrateMilestone(t('celebrate_book_finished'));
+              } else {
+                showToast(t('toast_log_saved'));
+              }
               close();
               await load();
             } catch (err) {
@@ -652,6 +671,96 @@ window.RabbitStudentView = (() => {
       });
     }
 
+    function openMonthlyGoalModal() {
+      const currentGoal = Number(state.user?.monthly_goal_pages || user.monthly_goal_pages) || 200;
+      openModal({
+        title: t('goal_modal_title'),
+        bodyHtml: `
+          <form id="goal-form" class="form-grid">
+            <div id="goal-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="goal-pages-input">${escapeHtml(t('goal_input_lbl'))}</label>
+              <input id="goal-pages-input" class="input" type="number" min="50" max="5000" step="10" required value="${currentGoal}" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:10px;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const errBox = body.querySelector('#goal-err');
+          body.querySelector('#goal-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              const goalVal = Number.parseInt(body.querySelector('#goal-pages-input').value, 10);
+              const res = await apiFetch('/api/student/goal', {
+                method: 'PATCH',
+                body: { monthly_goal_pages: goalVal },
+              });
+              user.monthly_goal_pages = res.monthly_goal_pages;
+              showToast(t('goal_saved_toast'));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
+    async function openMemberCardModal() {
+      try {
+        const res = await apiFetch('/api/student/member-card');
+        const c = res.card;
+        openModal({
+          title: t('card_modal_title'),
+          bodyHtml: `
+            <div class="qr-card-shell">
+              <div class="qr-card-banner">
+                <div class="qr-card-head">
+                  ${rabbitLogoImg('qr-card-logo')}
+                  <div>
+                    <div class="qr-card-school">${escapeHtml(c.school_name)}</div>
+                    <div class="qr-card-brand">Rabbit · Reading Habit Activity</div>
+                  </div>
+                </div>
+                <div class="qr-card-student">
+                  ${renderAvatarDot(c.student.full_name, c.student.avatar_color, c.student.avatar_image)}
+                  <div>
+                    <strong style="display:block;font-size:1rem;">${escapeHtml(c.student.full_name)}</strong>
+                    <span style="font-size:0.84rem;opacity:0.9;">${escapeHtml(t('role_class_prefix', { cls: c.student.grade_class }))} · @${escapeHtml(c.student.username)}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="qr-card-code-area">
+                <p style="font-size:0.86rem;color:var(--text-muted);margin:0;">${escapeHtml(t('card_modal_sub'))}</p>
+                <div class="qr-svg-frame">${c.qr_svg}</div>
+                <div class="qr-code-pill">
+                  <span>${escapeHtml(t('card_code_label'))}: <strong>${escapeHtml(c.code)}</strong></span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-qr-code">${escapeHtml(t('card_copy_code'))}</button>
+                </div>
+              </div>
+            </div>
+          `,
+          onMount: (body) => {
+            body.querySelector('#btn-copy-qr-code').addEventListener('click', async () => {
+              try {
+                await navigator.clipboard.writeText(c.code);
+              } catch {
+                // fallback silently
+              }
+              showToast(t('card_copied'));
+            });
+          },
+        });
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
     function filteredFeedPosts() {
       const q = feedQuery.trim().toLowerCase();
       return state.feedPosts.filter((p) => {
@@ -692,13 +801,21 @@ window.RabbitStudentView = (() => {
       }
       navItems.push({ id: 'rankings', icon: 'trophy', label: t('student_tab_rankings') });
 
+      const isElementaryStudent = Boolean(state.user?.is_elementary || state.clansData?.is_elementary);
+
       const featureItems = [
         { id: 'log-reading', icon: 'bookOpen', label: t('btn_log_reading'), accent: true },
         { id: 'add-book', icon: 'plus', label: t('btn_add_book') },
       ];
+      if (!isElementaryStudent) {
+        featureItems.push({ id: 'qr-card', icon: 'qrCode', label: t('card_btn_open') });
+      }
 
       const roleText = t('role_class_prefix', { cls: user.grade_class || '-' });
       const loggedDays = (stats.weekly_activity || []).filter((d) => d.logged).length;
+      const monthlyGoal = Number(state.user?.monthly_goal_pages || user.monthly_goal_pages) || 200;
+      const pagesThisMonth = Number(stats.pages_this_month) || 0;
+      const monthlyPct = Math.min(100, Math.round((pagesThisMonth / Math.max(1, monthlyGoal)) * 100));
       const myClanObj = state.clansData?.my_clan || null;
       const rightRailHtml = `
         ${renderRightProfileCard(user, roleText, [
@@ -706,18 +823,23 @@ window.RabbitStudentView = (() => {
           { value: stats.books_finished, label: t('kpi_books_finished') },
         ])}
         ${renderRightProgressCard({
-          title: t('rail_weekly_goal'),
-          subtitle: t('sub_logs_week', {
-            count: stats.logs_this_week,
-            unit: stats.logs_this_week === 1 ? t('unit_log') : t('unit_logs'),
-          }),
-          value: loggedDays,
-          max: 7,
-          barLabel: `${stats.pages_this_week} ${t('th_pages')}`,
+          title: t('goal_title'),
+          subtitle: t('goal_progress_text', { done: pagesThisMonth, target: monthlyGoal, pct: monthlyPct }),
+          value: pagesThisMonth,
+          max: monthlyGoal,
+          barLabel: `${loggedDays}/7 ${t('unit_days')}`,
+          actionHtml: `<button type="button" class="btn btn-ghost btn-sm" id="btn-edit-goal">${escapeHtml(t('goal_edit_btn'))}</button>`,
         })}
         ${
-          !state.clansData?.is_elementary
+          !isElementaryStudent
             ? `
+          <div class="card rail-card">
+            <div class="rail-card-head">
+              <h4 class="section-heading-row">${svgIcon('qrCode', 16)} <span>${escapeHtml(t('card_btn_open'))}</span></h4>
+            </div>
+            <p class="rail-card-sub">${escapeHtml(t('card_modal_sub'))}</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="rail-open-qr-card" style="width:100%;">${svgIcon('qrCode', 14)} <span>${escapeHtml(t('card_btn_open'))}</span></button>
+          </div>
           <div class="card rail-card">
             <div class="rail-card-head">
               <h4 class="section-heading-row">${svgIcon('shield', 16)} <span>${escapeHtml(t('rail_clan_card'))}</span></h4>
@@ -745,8 +867,12 @@ window.RabbitStudentView = (() => {
         }
       `;
 
+      const badgesList = Array.isArray(stats.badges) ? stats.badges : [];
+      const unlockedBadgesCount = badgesList.filter((b) => b.unlocked).length;
+
       const mainHtml = `
         <section class="hero-banner">
+          ${renderHeroIllustration()}
           <div>
             <h1>${escapeHtml(t('student_greeting', { name: user.full_name.split(' ')[0] }))}</h1>
             <p>${escapeHtml(streakMsg)}</p>
@@ -788,21 +914,55 @@ window.RabbitStudentView = (() => {
                 <strong style="display:block;font-size:0.98rem;">${escapeHtml(t('habit_title'))}</strong>
                 <span style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(t('habit_sub'))}</span>
               </div>
-              <div class="habit-days">
-                ${stats.weekly_activity
-                  .map(
-                    (d) => `
-                  <div class="habit-day" title="${escapeHtml(d.date)}: ${d.pages}">
-                    <div class="habit-dot ${d.logged ? 'active' : ''} ${d.isToday ? 'today' : ''}">
-                      ${d.logged ? (d.pages > 0 ? `+${d.pages}` : '✓') : '·'}
+              <div class="habit-visuals">
+                ${renderWeeklyBarChart(stats.weekly_activity || [])}
+                <div class="habit-days">
+                  ${stats.weekly_activity
+                    .map(
+                      (d) => `
+                    <div class="habit-day" title="${escapeHtml(d.date)}: ${d.pages}">
+                      <div class="habit-dot ${d.logged ? 'active' : ''} ${d.isToday ? 'today' : ''}">
+                        ${d.logged ? (d.pages > 0 ? `+${d.pages}` : '✓') : '·'}
+                      </div>
+                      <span class="habit-day-label">${escapeHtml(translateDay(d.label))}</span>
                     </div>
-                    <span class="habit-day-label">${escapeHtml(translateDay(d.label))}</span>
-                  </div>
-                `
-                  )
-                  .join('')}
+                  `
+                    )
+                    .join('')}
+                </div>
               </div>
             </section>
+
+            ${
+              badgesList.length
+                ? `
+              <section class="card card-pad badges-panel">
+                <div class="section-header" style="margin-bottom:12px;">
+                  <div>
+                    <h2 class="section-title section-heading-row">${svgIcon('award', 18)} <span>${escapeHtml(t('badges_title'))}</span></h2>
+                  </div>
+                  <span class="badge badge-green">${escapeHtml(t('badges_unlocked_count', { unlocked: unlockedBadgesCount, total: badgesList.length }))}</span>
+                </div>
+                <div class="badges-grid">
+                  ${badgesList
+                    .map(
+                      (b) => `
+                    <div class="badge-tile ${b.unlocked ? 'unlocked' : 'locked'}">
+                      <span class="badge-tile-icon">${svgIcon(b.id.includes('streak') ? 'sparkles' : b.id.includes('library') ? 'school' : b.id.includes('reviewer') ? 'message' : 'award', 18)}</span>
+                      <div style="min-width:0;">
+                        <div class="badge-tile-title">${escapeHtml(t(`badge_${b.id}_title`))}</div>
+                        <div class="badge-tile-desc">${escapeHtml(t(`badge_${b.id}_desc`))}</div>
+                        <div class="badge-tile-progress">${b.progress}/${b.target}</div>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>
+              </section>
+            `
+                : ''
+            }
 
             <div class="student-layout">
               <section>
@@ -1288,11 +1448,14 @@ window.RabbitStudentView = (() => {
         onAction: (actionId) => {
           if (actionId === 'log-reading') openLogModal();
           if (actionId === 'add-book') openBookModal();
+          if (actionId === 'qr-card') openMemberCardModal();
         },
       });
 
       root.querySelector('#btn-log-reading').addEventListener('click', () => openLogModal());
       root.querySelector('#btn-add-book').addEventListener('click', () => openBookModal());
+      root.querySelector('#btn-edit-goal')?.addEventListener('click', openMonthlyGoalModal);
+      root.querySelector('#rail-open-qr-card')?.addEventListener('click', openMemberCardModal);
       const railClanBtn = root.querySelector('#rail-open-clan');
       if (railClanBtn) {
         railClanBtn.addEventListener('click', () => {

@@ -153,6 +153,7 @@ async function initSqliteSchema(db) {
       grade_class TEXT NOT NULL DEFAULT '',
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       avatar_image TEXT NOT NULL DEFAULT '',
+      monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -276,6 +277,7 @@ async function initSqliteSchema(db) {
       actor_role TEXT NOT NULL DEFAULT 'student',
       actor_class TEXT NOT NULL DEFAULT '',
       event_type TEXT NOT NULL,
+      target_id INTEGER,
       target_title TEXT NOT NULL DEFAULT '',
       message_id TEXT NOT NULL,
       message_en TEXT NOT NULL,
@@ -376,8 +378,14 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('users', 'avatar_image'))) {
     await db.exec("ALTER TABLE users ADD COLUMN avatar_image TEXT NOT NULL DEFAULT '';");
   }
+  if (!(await hasCol('users', 'monthly_goal_pages'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN monthly_goal_pages INTEGER NOT NULL DEFAULT 200;');
+  }
   if (!(await hasCol('clans', 'avatar_image'))) {
     await db.exec("ALTER TABLE clans ADD COLUMN avatar_image TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('activity_events', 'target_id'))) {
+    await db.exec('ALTER TABLE activity_events ADD COLUMN target_id INTEGER;');
   }
 }
 
@@ -399,6 +407,7 @@ async function initPostgresSchema(db) {
       grade_class TEXT NOT NULL DEFAULT '',
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       avatar_image TEXT NOT NULL DEFAULT '',
+      monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
@@ -522,6 +531,7 @@ async function initPostgresSchema(db) {
       actor_role TEXT NOT NULL DEFAULT 'student',
       actor_class TEXT NOT NULL DEFAULT '',
       event_type TEXT NOT NULL,
+      target_id INTEGER,
       target_title TEXT NOT NULL DEFAULT '',
       message_id TEXT NOT NULL,
       message_en TEXT NOT NULL,
@@ -552,7 +562,9 @@ async function initPostgresSchema(db) {
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_image TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_goal_pages INTEGER NOT NULL DEFAULT 200;
     ALTER TABLE clans ADD COLUMN IF NOT EXISTS avatar_image TEXT NOT NULL DEFAULT '';
+    ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS target_id INTEGER;
   `);
 }
 
@@ -584,21 +596,25 @@ async function initDatabase(options = {}) {
 
 async function recordActivity(
   db,
-  { user = null, eventType = 'reading_log', targetTitle = '', messageId = '', messageEn = '' }
+  { user = null, eventType = 'reading_log', targetId = null, targetTitle = '', messageId = '', messageEn = '' }
 ) {
   try {
     const actorName = (user && user.full_name) || 'Rabbit Reader';
     const actorRole = (user && user.role) || 'student';
     const actorClass = (user && user.grade_class) || '';
     const actorId = user && user.id ? Number(user.id) : null;
+    const cleanTargetId = targetId !== null && targetId !== undefined && Number.isFinite(Number(targetId))
+      ? Number(targetId)
+      : null;
     await db.run(
-      `INSERT INTO activity_events (actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO activity_events (actor_user_id, actor_name, actor_role, actor_class, event_type, target_id, target_title, message_id, message_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       actorId,
       String(actorName).slice(0, 100),
       String(actorRole).slice(0, 30),
       String(actorClass).slice(0, 40),
       String(eventType).slice(0, 40),
+      cleanTargetId,
       String(targetTitle || '').slice(0, 160),
       String(messageId || '').slice(0, 280),
       String(messageEn || '').slice(0, 280)

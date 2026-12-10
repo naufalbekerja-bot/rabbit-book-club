@@ -713,7 +713,15 @@ function createLibrarianRoutes(db, authMiddleware) {
     return res.json({ ok: true });
   });
 
-  router.get('/export.csv', async (_req, res) => {
+  router.get('/export.csv', async (req, res) => {
+    const period = String((req.query && req.query.period) || 'all').toLowerCase();
+    const rawFrom = /^\d{4}-\d{2}-\d{2}$/.test(String((req.query && req.query.from) || '')) ? String(req.query.from) : '';
+    const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(String((req.query && req.query.to) || '')) ? String(req.query.to) : '';
+    const today = todayISO();
+    const fromDate = rawFrom
+      || (period === 'month' ? `${today.slice(0, 7)}-01` : period === 'semester' ? `${today.slice(0, 4)}-${Number.parseInt(today.slice(5, 7), 10) <= 6 ? '01' : '07'}-01` : '');
+    const toDate = rawTo || (fromDate ? today : '');
+
     const students = await db.all(
       `SELECT id, username, full_name, grade_class
        FROM users WHERE role = 'student'
@@ -730,6 +738,7 @@ function createLibrarianRoutes(db, authMiddleware) {
       'Books Currently Reading',
       'Total Pages Logged',
       'Pages This Week',
+      'Pages in Selected Period',
       'Streak (Days)',
       'Last Reading Log',
     ];
@@ -737,7 +746,17 @@ function createLibrarianRoutes(db, authMiddleware) {
     const lines = [headers.map(csvCell).join(',')];
 
     for (const s of students) {
-      const [stats, b] = await Promise.all([
+      const conds = ['user_id = ?'];
+      const pParams = [s.id];
+      if (fromDate) {
+        conds.push('log_date >= ?');
+        pParams.push(fromDate);
+      }
+      if (toDate) {
+        conds.push('log_date <= ?');
+        pParams.push(toDate);
+      }
+      const [stats, b, periodRow] = await Promise.all([
         computeStudentStats(db, s.id),
         db.get(
           `SELECT title, current_page, total_pages, status
@@ -746,6 +765,7 @@ function createLibrarianRoutes(db, authMiddleware) {
            LIMIT 1`,
           s.id
         ),
+        db.get(`SELECT COALESCE(SUM(pages_read), 0) AS pages FROM reading_logs WHERE ${conds.join(' AND ')}`, ...pParams),
       ]);
 
       const bookTitle = b ? b.title : '-';
@@ -764,6 +784,7 @@ function createLibrarianRoutes(db, authMiddleware) {
           stats.books_reading,
           stats.total_pages_logged,
           stats.pages_this_week,
+          Number(periodRow && periodRow.pages) || 0,
           stats.streak_days,
           stats.last_log_date || 'Never',
         ]
@@ -781,12 +802,15 @@ function createLibrarianRoutes(db, authMiddleware) {
     res.send(csvContent);
   });
 
-  router.get('/export.xlsx', async (_req, res) => {
+  router.get('/export.xlsx', async (req, res) => {
+    const period = req.query && req.query.period ? String(req.query.period) : 'all';
+    const from = req.query && req.query.from ? String(req.query.from) : '';
+    const to = req.query && req.query.to ? String(req.query.to) : '';
     const [school_name, club_name] = await Promise.all([
       getSetting(db, 'school_name', 'Labschool Cibubur'),
       getSetting(db, 'club_name', 'Perpustakaan'),
     ]);
-    const buffer = await generateClubExcelBuffer(db, { school_name, club_name });
+    const buffer = await generateClubExcelBuffer(db, { school_name, club_name, period, from, to });
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -873,7 +897,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     const seenKey = `librarian_notif_seen_${req.user.id}`;
     const seenId = Number.parseInt(await getSetting(db, seenKey, '0'), 10) || 0;
     const rows = await db.all(
-      `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
+      `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_id, target_title, message_id, message_en, created_at
        FROM activity_events
        ORDER BY id DESC
        LIMIT 30`

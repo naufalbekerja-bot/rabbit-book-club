@@ -1,0 +1,17 @@
+{
+  "name": "Rabbit — Reading Habit Activity",
+  "short_name": "Rabbit",
+  "description": "Aplikasi Jurnal Membaca & Kebiasaan Literasi Perpustakaan Labschool Cibubur.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6fbf8",
+  "theme_color": "#147a55",
+  "icons": [
+    {
+      "src": "/assets/rabbit-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

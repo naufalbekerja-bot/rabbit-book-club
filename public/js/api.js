@@ -68,11 +68,86 @@ window.RabbitUI = (() => {
     tv: '<rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>',
     mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
     bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+    qrCode: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M19 14h2v2h-2z"/><path d="M14 19h2v2h-2z"/><path d="M18 18h3v3h-3z"/>',
+    award: '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
+    target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+    maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+    minimize: '<path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>',
+    filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
   };
 
   function svgIcon(name, size = 18) {
     const inner = SVG_ICONS[name] || SVG_ICONS.book;
     return `<span class="rabbit-icon" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg></span>`;
+  }
+
+  function renderHeroIllustration() {
+    return `
+      <div class="hero-art" aria-hidden="true">
+        <svg viewBox="0 0 220 150" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="152" cy="74" r="56" fill="rgba(255,255,255,0.09)"/>
+          <circle cx="192" cy="36" r="24" fill="rgba(255,255,255,0.07)"/>
+          <path d="M74 108C74 92 89 83 114 87L146 92V44L116 40C91 36 74 46 74 63V108Z" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.34)" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M218 108C218 92 203 83 178 87L146 92V44L176 40C201 36 218 46 218 63V108Z" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.34)" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M92 56H128M92 67H124M162 56H198M162 67H194" stroke="rgba(255,255,255,0.38)" stroke-width="2" stroke-linecap="round"/>
+          <path d="M62 34L65 42L73 45L65 48L62 56L59 48L51 45L59 42L62 34Z" fill="rgba(255,255,255,0.42)"/>
+          <circle cx="104" cy="24" r="4" fill="rgba(255,255,255,0.35)"/>
+        </svg>
+      </div>
+    `;
+  }
+
+  function renderWeeklyBarChart(weeklyActivity = []) {
+    if (!weeklyActivity || !weeklyActivity.length) return '';
+    const maxPages = Math.max(10, ...weeklyActivity.map((d) => Number(d.pages) || 0));
+    const width = 238;
+    const height = 66;
+    const barW = 20;
+    const gap = 14;
+    return `
+      <div class="weekly-chart-wrap" aria-label="7-day reading chart">
+        <svg viewBox="0 0 ${width} ${height}" class="weekly-bar-svg" role="img">
+          ${weeklyActivity
+            .map((day, idx) => {
+              const pages = Number(day.pages) || 0;
+              const barH = pages > 0 ? Math.max(7, Math.round((pages / maxPages) * 38)) : 4;
+              const x = 6 + idx * (barW + gap);
+              const y = 44 - barH;
+              const fill = pages > 0 ? (day.isToday ? '#0B5E3E' : '#147A55') : '#DFECE6';
+              const shortLbl = String(day.label || '').slice(0, 2);
+              return `
+                <g>
+                  <title>${escapeHtml(day.date)}: ${pages} p</title>
+                  <rect x="${x}" y="${y}" width="${barW}" height="${barH}" rx="6" fill="${fill}" class="weekly-bar-rect"/>
+                  <text x="${x + barW / 2}" y="60" text-anchor="middle" class="weekly-bar-lbl${day.isToday ? ' today' : ''}">${escapeHtml(shortLbl)}</text>
+                </g>
+              `;
+            })
+            .join('')}
+        </svg>
+      </div>
+    `;
+  }
+
+  function celebrateMilestone(message = '') {
+    if (message) showToast(message);
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const burst = document.createElement('div');
+    burst.className = 'celebration-burst';
+    burst.setAttribute('aria-hidden', 'true');
+    const colors = ['#147A55', '#0B5E3E', '#D96B27', '#2E6F95', '#F4B400', '#3A7D44'];
+    let dotsHtml = '';
+    for (let i = 0; i < 20; i++) {
+      const left = 10 + Math.round((i / 20) * 80) + (i % 3) * 2;
+      const delay = (i % 5) * 60;
+      const dx = ((i % 2 === 0 ? 1 : -1) * (16 + (i * 7) % 52));
+      const color = colors[i % colors.length];
+      dotsHtml += `<span class="confetti-dot" style="left:${left}%;background:${color};animation-delay:${delay}ms;--dx:${dx}px"></span>`;
+    }
+    burst.innerHTML = dotsHtml;
+    document.body.appendChild(burst);
+    setTimeout(() => burst.remove(), 2200);
   }
 
   function compressImageElement(sourceEl, srcW, srcH, maxDim = 520, quality = 0.8) {
@@ -1251,6 +1326,7 @@ window.RabbitUI = (() => {
     popupShowing: false,
     popupTimer: null,
     pulseBound: false,
+    visibilityBound: false,
     lastTickerSig: '',
     quoteTimer: null,
   };
@@ -1260,10 +1336,18 @@ window.RabbitUI = (() => {
     const q = getActiveReadingQuote();
     const textEl = document.getElementById('sidebar-quote-text');
     const authEl = document.getElementById('sidebar-quote-author');
-    if (textEl) textEl.textContent = `“${q.text}”`;
-    if (authEl) {
-      authEl.innerHTML = `— ${escapeHtml(q.author)} · <span>${escapeHtml(q.role)}</span>`;
-    }
+    if (textEl) textEl.classList.add('is-fading');
+    if (authEl) authEl.classList.add('is-fading');
+    setTimeout(() => {
+      if (textEl) {
+        textEl.textContent = `“${q.text}”`;
+        textEl.classList.remove('is-fading');
+      }
+      if (authEl) {
+        authEl.innerHTML = `— ${escapeHtml(q.author)} · <span>${escapeHtml(q.role)}</span>`;
+        authEl.classList.remove('is-fading');
+      }
+    }, 170);
   }
 
   function resetQuoteAutoRefresh() {
@@ -1324,17 +1408,17 @@ window.RabbitUI = (() => {
       return;
     }
     listEl.innerHTML = liveState.notifItems
-      .map((n) => {
+      .map((n, idx) => {
         const msg = lang === 'id' ? n.message_id : n.message_en;
         return `
-          <div class="notif-item${n.is_unread ? ' is-unread' : ''}">
+          <button type="button" class="notif-item notif-item-btn${n.is_unread ? ' is-unread' : ''}" data-notif-idx="${idx}">
             <span class="notif-item-icon">${svgIcon(iconForActivityType(n.event_type), 15)}</span>
             <div class="notif-item-body">
               <div class="notif-item-msg">${escapeHtml(msg)}</div>
               <div class="notif-item-time">${escapeHtml(formatRelativeActivityTime(n.created_at))}</div>
             </div>
             ${n.is_unread ? '<span class="notif-unread-pip" aria-hidden="true"></span>' : ''}
-          </div>
+          </button>
         `;
       })
       .join('');
@@ -1498,6 +1582,21 @@ window.RabbitUI = (() => {
     }
   }
 
+  function startActiveTimersForRole(role) {
+    if (document.visibilityState === 'hidden') return;
+    if (role === 'librarian') {
+      if (!liveState.notifTimer) {
+        syncLibrarianNotifications();
+        liveState.notifTimer = setInterval(syncLibrarianNotifications, 12000);
+      }
+    } else if (role === 'student' || role === 'teacher') {
+      if (!liveState.tickerTimer) {
+        syncActivityStream();
+        liveState.tickerTimer = setInterval(syncActivityStream, 10000);
+      }
+    }
+  }
+
   function ensureLiveActivityMonitors(user) {
     if (!user) return;
     if (liveState.role !== user.role || liveState.userId !== user.id) {
@@ -1514,7 +1613,30 @@ window.RabbitUI = (() => {
       });
     }
 
-    if (!liveState.quoteTimer) {
+    if (!liveState.visibilityBound) {
+      liveState.visibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          if (liveState.notifTimer) {
+            clearInterval(liveState.notifTimer);
+            liveState.notifTimer = null;
+          }
+          if (liveState.tickerTimer) {
+            clearInterval(liveState.tickerTimer);
+            liveState.tickerTimer = null;
+          }
+          if (liveState.quoteTimer) {
+            clearInterval(liveState.quoteTimer);
+            liveState.quoteTimer = null;
+          }
+        } else if (liveState.role) {
+          if (!liveState.quoteTimer) resetQuoteAutoRefresh();
+          startActiveTimersForRole(liveState.role);
+        }
+      });
+    }
+
+    if (!liveState.quoteTimer && document.visibilityState !== 'hidden') {
       resetQuoteAutoRefresh();
     }
 
@@ -1522,16 +1644,10 @@ window.RabbitUI = (() => {
       document.body.classList.remove('has-live-ticker');
       const host = document.getElementById('live-activity-root');
       if (host) host.innerHTML = '';
-      if (!liveState.notifTimer) {
-        syncLibrarianNotifications();
-        liveState.notifTimer = setInterval(syncLibrarianNotifications, 12000);
-      }
+      startActiveTimersForRole('librarian');
     } else {
       renderDesktopTickerMarkup();
-      if (!liveState.tickerTimer) {
-        syncActivityStream();
-        liveState.tickerTimer = setInterval(syncActivityStream, 10000);
-      }
+      startActiveTimersForRole(user.role);
     }
   }
 
@@ -1579,20 +1695,38 @@ window.RabbitUI = (() => {
     `;
   }
 
-  function renderRightProgressCard({ title, subtitle, value, max, barLabel }) {
+  function renderRightProgressCard({ title, subtitle, value, max, barLabel, actionHtml = '' }) {
     const safeMax = Math.max(1, Number(max) || 1);
     const pct = Math.min(100, Math.max(0, Math.round(((Number(value) || 0) / safeMax) * 100)));
+    const r = 17;
+    const c = Math.round(2 * Math.PI * r);
+    const dashOffset = Math.round(c * (1 - pct / 100));
     return `
       <div class="card rail-card">
         <div class="rail-card-head">
           <h4>${escapeHtml(title)}</h4>
-          <span class="rail-pct-pill">${pct}%</span>
+          <div class="rail-donut-wrap" aria-label="${pct}%">
+            <svg width="42" height="42" viewBox="0 0 42 42" class="rail-donut-svg">
+              <circle cx="21" cy="21" r="${r}" fill="none" stroke="#E6F1EC" stroke-width="4.5" />
+              <circle
+                cx="21" cy="21" r="${r}" fill="none" stroke="#147A55" stroke-width="4.5"
+                stroke-linecap="round"
+                stroke-dasharray="${c}"
+                stroke-dashoffset="${dashOffset}"
+                transform="rotate(-90 21 21)"
+              />
+            </svg>
+            <span class="rail-donut-num">${pct}%</span>
+          </div>
         </div>
         <p class="rail-card-sub">${escapeHtml(subtitle)}</p>
         <div class="progress-track rail-progress-track">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
-        ${barLabel ? `<div class="rail-card-foot">${escapeHtml(barLabel)}</div>` : ''}
+        <div class="rail-card-foot-row">
+          ${barLabel ? `<span class="rail-card-foot">${escapeHtml(barLabel)}</span>` : '<span></span>'}
+          ${actionHtml}
+        </div>
       </div>
     `;
   }
@@ -1822,7 +1956,7 @@ window.RabbitUI = (() => {
     `;
   }
 
-  function bindAppShell(container, onLogout, user, { onNav, onAction } = {}) {
+  function bindAppShell(container, onLogout, user, { onNav, onAction, onNotifClick } = {}) {
     bindTopbarEvents(container, onLogout, user);
 
     const sidebar = container.querySelector('#app-sidebar');
@@ -1901,6 +2035,18 @@ window.RabbitUI = (() => {
       markReadBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
         markLibrarianNotificationsRead(true);
+      });
+
+      const listEl = container.querySelector('#lib-notif-list');
+      listEl?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-notif-idx]');
+        if (!btn) return;
+        const idx = Number.parseInt(btn.dataset.notifIdx, 10);
+        const item = liveState.notifItems[idx];
+        if (!item) return;
+        panel?.classList.remove('open');
+        bellBtn?.setAttribute('aria-expanded', 'false');
+        if (onNotifClick) onNotifClick(item);
       });
 
       if (liveState.notifDocCleanup) {
@@ -2120,6 +2266,9 @@ window.RabbitUI = (() => {
     bindTopbarEvents,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderHeroIllustration,
+    renderWeeklyBarChart,
+    celebrateMilestone,
     renderAppShell,
     bindAppShell,
   };

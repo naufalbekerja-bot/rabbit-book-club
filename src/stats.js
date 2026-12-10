@@ -32,6 +32,8 @@ async function computeStudentStats(db, userId) {
     else if (b.status === 'want_to_read') booksWant++;
   }
 
+  const monthStart = `${today.slice(0, 7)}-01`;
+
   const logSummary =
     (await db.get(
       `SELECT
@@ -39,11 +41,15 @@ async function computeStudentStats(db, userId) {
          COUNT(*) AS total_logs,
          MAX(log_date) AS last_log_date,
          COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_week,
-         COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week
+         COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week,
+         COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month,
+         COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS review_count,
+         COALESCE(SUM(CASE WHEN activity_mode = 'library_visit' THEN 1 ELSE 0 END), 0) AS library_visit_count
        FROM reading_logs
        WHERE user_id = ?`,
       weekStart,
       weekStart,
+      monthStart,
       userId
     )) || {};
 
@@ -86,18 +92,36 @@ async function computeStudentStats(db, userId) {
     });
   }
 
+  const totalPagesLogged = Number(logSummary.total_pages_logged) || 0;
+  const reviewCount = Number(logSummary.review_count) || 0;
+  const libraryBookCount = bookRows.filter((b) => b.book_source === 'school_library').length;
+  const libraryVisitCount = (Number(logSummary.library_visit_count) || 0) + libraryBookCount;
+
+  const badges = [
+    { id: 'first_book', unlocked: booksFinished >= 1, progress: Math.min(1, booksFinished), target: 1 },
+    { id: 'streak_3', unlocked: streakDays >= 3, progress: Math.min(3, streakDays), target: 3 },
+    { id: 'streak_7', unlocked: streakDays >= 7, progress: Math.min(7, streakDays), target: 7 },
+    { id: 'active_reviewer', unlocked: reviewCount >= 3, progress: Math.min(3, reviewCount), target: 3 },
+    { id: 'library_friend', unlocked: libraryVisitCount >= 2, progress: Math.min(2, libraryVisitCount), target: 2 },
+    { id: 'page_master_500', unlocked: totalPagesLogged >= 500, progress: Math.min(500, totalPagesLogged), target: 500 },
+    { id: 'bookworm_5', unlocked: booksFinished >= 5, progress: Math.min(5, booksFinished), target: 5 },
+  ];
+
   return {
     total_books: bookRows.length,
     books_reading: booksReading,
     books_finished: booksFinished,
     books_want: booksWant,
-    total_pages_logged: Number(logSummary.total_pages_logged) || 0,
+    total_pages_logged: totalPagesLogged,
     total_logs: Number(logSummary.total_logs) || 0,
     pages_this_week: Number(logSummary.pages_this_week) || 0,
     logs_this_week: Number(logSummary.logs_this_week) || 0,
+    pages_this_month: Number(logSummary.pages_this_month) || 0,
+    review_count: reviewCount,
     last_log_date: logSummary.last_log_date || null,
     streak_days: streakDays,
     weekly_activity: weeklyActivity,
+    badges,
   };
 }
 

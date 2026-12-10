@@ -17,6 +17,7 @@ window.RabbitLibrarianView = (() => {
     apiFetch,
     flashLoader,
     initLazyReflections,
+    resetLazyCount,
     renderPeriodFilterPills,
     renderDualStudentLeaderboards,
     renderElementaryLeaderboardList,
@@ -24,6 +25,7 @@ window.RabbitLibrarianView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderHeroIllustration,
     renderAppShell,
     bindAppShell,
   } = window.RabbitUI;
@@ -156,6 +158,9 @@ window.RabbitLibrarianView = (() => {
     let searchQuery = '';
     let classFilter = 'all';
     let activityFilter = 'all';
+    let feedSearchQuery = '';
+    let feedClassFilter = 'all';
+    let feedStatusFilter = 'all';
     let rankPeriod = 'month';
     let selectedRankClass = '';
     const openRankSections = {
@@ -283,7 +288,22 @@ window.RabbitLibrarianView = (() => {
 
             <div class="form-row-2">
               <div class="field">
-                <label for="lr-student-search">${escapeHtml(t('lbl_select_student'))}</label>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                  <label for="lr-student-search" style="margin:0;">${escapeHtml(t('lbl_select_student'))}</label>
+                  <button type="button" class="btn btn-secondary btn-sm" id="lr-qr-scan-btn">${svgIcon('qrCode', 14)} <span>${escapeHtml(t('lr_scan_qr_btn'))}</span></button>
+                </div>
+                <div id="lr-qr-box" class="qr-inline-finder" style="display:none;">
+                  <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:6px;">${escapeHtml(t('lr_scan_qr_hint'))}</div>
+                  <div class="qr-paste-row">
+                    <input id="lr-qr-paste" class="input" type="text" placeholder="${escapeHtml(t('lr_scan_qr_ph'))}" />
+                    <button type="button" class="btn btn-primary btn-sm" id="lr-qr-cam-start">${svgIcon('camera', 14)}</button>
+                    <button type="button" class="btn btn-accent btn-sm" id="lr-qr-apply">${escapeHtml(t('btn_search'))}</button>
+                  </div>
+                  <div id="lr-qr-video-wrap" class="qr-video-wrap" style="display:none;">
+                    <video id="lr-qr-video" autoplay muted playsinline></video>
+                    <button type="button" class="btn btn-secondary btn-sm" id="lr-qr-cam-stop">${escapeHtml(t('btn_stop_camera'))}</button>
+                  </div>
+                </div>
                 <div class="student-combobox" id="lr-student-combobox">
                   <div class="student-combobox-input-wrap">
                     <input
@@ -389,6 +409,41 @@ window.RabbitLibrarianView = (() => {
 
           let matches = [];
           let activeIdx = 0;
+          let qrStream = null;
+          let qrTimer = null;
+
+          const qrBox = body.querySelector('#lr-qr-box');
+          const qrToggleBtn = body.querySelector('#lr-qr-scan-btn');
+          const qrPasteInput = body.querySelector('#lr-qr-paste');
+          const qrApplyBtn = body.querySelector('#lr-qr-apply');
+          const qrCamStartBtn = body.querySelector('#lr-qr-cam-start');
+          const qrCamStopBtn = body.querySelector('#lr-qr-cam-stop');
+          const qrVideoWrap = body.querySelector('#lr-qr-video-wrap');
+          const qrVideoEl = body.querySelector('#lr-qr-video');
+
+          const stopQrCamera = () => {
+            if (qrTimer) {
+              clearInterval(qrTimer);
+              qrTimer = null;
+            }
+            if (qrStream) {
+              qrStream.getTracks().forEach((tr) => tr.stop());
+              qrStream = null;
+            }
+            if (qrVideoWrap) qrVideoWrap.style.display = 'none';
+          };
+
+          const findStudentByQrCode = (rawVal) => {
+            const clean = String(rawVal || '').trim();
+            if (!clean) return null;
+            const idMatch = clean.match(/^RABBIT:STUDENT:(\d+)$/i) || clean.match(/^(\d+)$/);
+            if (idMatch) {
+              const idNum = Number.parseInt(idMatch[1], 10);
+              return students.find((s) => Number(s.id) === idNum) || null;
+            }
+            const cleanUser = clean.replace(/^@/, '').toLowerCase();
+            return students.find((s) => String(s.username || '').toLowerCase() === cleanUser) || null;
+          };
 
           const updateResumeChip = () => {
             const st = selectedStudent;
@@ -538,7 +593,76 @@ window.RabbitLibrarianView = (() => {
             if (!combobox.contains(e.target)) closeSuggest();
           };
           document.addEventListener('pointerdown', onDocPointerDown);
-          cleanupDocListener = () => document.removeEventListener('pointerdown', onDocPointerDown);
+          cleanupDocListener = () => {
+            document.removeEventListener('pointerdown', onDocPointerDown);
+            stopQrCamera();
+          };
+
+          qrToggleBtn.addEventListener('click', () => {
+            const show = qrBox.style.display === 'none';
+            qrBox.style.display = show ? 'block' : 'none';
+            if (show) {
+              setTimeout(() => qrPasteInput.focus(), 30);
+            } else {
+              stopQrCamera();
+            }
+          });
+
+          const applyQrSelection = (raw) => {
+            const found = findStudentByQrCode(raw);
+            if (!found) {
+              errBox.textContent = t('lr_scan_qr_not_found');
+              errBox.style.display = 'block';
+              return;
+            }
+            stopQrCamera();
+            qrBox.style.display = 'none';
+            selectStudent(found);
+            showToast(t('lr_scan_qr_found', { name: found.full_name }));
+          };
+
+          qrApplyBtn.addEventListener('click', () => applyQrSelection(qrPasteInput.value));
+          qrPasteInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              applyQrSelection(qrPasteInput.value);
+            }
+          });
+          qrCamStopBtn.addEventListener('click', stopQrCamera);
+          qrCamStartBtn.addEventListener('click', async () => {
+            errBox.style.display = 'none';
+            if (!navigator.mediaDevices?.getUserMedia || !('BarcodeDetector' in window)) {
+              errBox.textContent = t('err_barcode_unsupported');
+              errBox.style.display = 'block';
+              return;
+            }
+            try {
+              stopQrCamera();
+              const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+              qrStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: 'environment' } },
+                audio: false,
+              });
+              qrVideoEl.srcObject = qrStream;
+              qrVideoWrap.style.display = 'grid';
+              qrTimer = setInterval(async () => {
+                if (qrVideoEl.readyState < 2) return;
+                try {
+                  const codes = await detector.detect(qrVideoEl);
+                  if (codes && codes.length > 0 && codes[0].rawValue) {
+                    qrPasteInput.value = codes[0].rawValue;
+                    applyQrSelection(codes[0].rawValue);
+                  }
+                } catch {
+                  // ignore frame decode miss
+                }
+              }, 350);
+            } catch {
+              stopQrCamera();
+              errBox.textContent = t('err_barcode_unsupported');
+              errBox.style.display = 'block';
+            }
+          });
 
           updateSelectedUi();
           if (!selectedStudent) {
@@ -1078,6 +1202,69 @@ window.RabbitLibrarianView = (() => {
       }
     }
 
+    function openExportModal(defaultFormat = 'xlsx') {
+      openModal({
+        title: t('export_modal_title'),
+        bodyHtml: `
+          <form id="export-filter-form" class="form-grid">
+            <div class="field">
+              <label for="exp-period">${escapeHtml(t('export_period_lbl'))}</label>
+              <select id="exp-period" class="select">
+                <option value="all">${escapeHtml(t('export_period_all'))}</option>
+                <option value="month">${escapeHtml(t('export_period_month'))}</option>
+                <option value="semester">${escapeHtml(t('export_period_semester'))}</option>
+                <option value="custom">${escapeHtml(t('export_period_custom'))}</option>
+              </select>
+            </div>
+            <div class="form-row-2" id="exp-custom-dates" style="display:none;">
+              <div class="field">
+                <label for="exp-from">${escapeHtml(t('export_from_lbl'))}</label>
+                <input id="exp-from" class="input" type="date" />
+              </div>
+              <div class="field">
+                <label for="exp-to">${escapeHtml(t('export_to_lbl'))}</label>
+                <input id="exp-to" class="input" type="date" value="${new Date().toISOString().slice(0, 10)}" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:8px;">
+              <button type="button" class="btn ${defaultFormat === 'csv' ? 'btn-accent' : 'btn-secondary'}" id="btn-dl-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('export_download_csv'))}</span></button>
+              <button type="button" class="btn ${defaultFormat === 'xlsx' ? 'btn-accent' : 'btn-primary'}" id="btn-dl-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('export_download_xlsx'))}</span></button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const periodSel = body.querySelector('#exp-period');
+          const customWrap = body.querySelector('#exp-custom-dates');
+          periodSel.addEventListener('change', () => {
+            customWrap.style.display = periodSel.value === 'custom' ? 'grid' : 'none';
+          });
+          const buildQuery = () => {
+            const p = periodSel.value;
+            if (p === 'custom') {
+              const f = body.querySelector('#exp-from').value;
+              const to = body.querySelector('#exp-to').value;
+              const params = new URLSearchParams();
+              if (f) params.set('from', f);
+              if (to) params.set('to', to);
+              const qs = params.toString();
+              return qs ? `?${qs}` : '';
+            }
+            return `?period=${encodeURIComponent(p)}`;
+          };
+          body.querySelector('#btn-dl-xlsx').addEventListener('click', () => {
+            flashLoader(t('loader_exporting'), 1800);
+            window.location.href = `/api/librarian/export.xlsx${buildQuery()}`;
+            close();
+          });
+          body.querySelector('#btn-dl-csv').addEventListener('click', () => {
+            flashLoader(t('loader_exporting'), 1800);
+            window.location.href = `/api/librarian/export.csv${buildQuery()}`;
+            close();
+          });
+        },
+      });
+    }
+
     function filteredStudents() {
       if (!overview) return [];
       const q = searchQuery.trim().toLowerCase();
@@ -1115,8 +1302,8 @@ window.RabbitLibrarianView = (() => {
       ];
       const featureItems = [
         { id: 'log-library-reading', icon: 'bookOpen', label: t('btn_log_library_reading'), accent: true },
-        { id: 'export-xlsx', icon: 'download', label: t('btn_export_excel'), href: '/api/librarian/export.xlsx' },
-        { id: 'export-csv', icon: 'file', label: t('btn_export_csv'), href: '/api/librarian/export.csv' },
+        { id: 'export-xlsx', icon: 'download', label: t('btn_export_excel') },
+        { id: 'export-csv', icon: 'file', label: t('btn_export_csv') },
       ];
 
       const topReaders = (overview.rankings?.school_top_pages || []).slice(0, 3);
@@ -1166,6 +1353,7 @@ window.RabbitLibrarianView = (() => {
 
       const mainHtml = `
           <section class="hero-banner">
+            ${renderHeroIllustration()}
             <div>
               <h1>${escapeHtml(t('lib_banner_title', { club: settings.club_name }))}</h1>
               <p>
@@ -1177,8 +1365,8 @@ window.RabbitLibrarianView = (() => {
             </div>
             <div class="hero-cta">
               <button type="button" class="btn btn-accent" id="btn-log-library-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_library_reading'))}</span></button>
-              <a class="btn btn-secondary" href="/api/librarian/export.xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></a>
-              <a class="btn btn-secondary" href="/api/librarian/export.csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></a>
+              <button type="button" class="btn btn-secondary" id="btn-open-export-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></button>
+              <button type="button" class="btn btn-secondary" id="btn-open-export-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></button>
             </div>
           </section>
 
@@ -1305,12 +1493,44 @@ window.RabbitLibrarianView = (() => {
             </div>
           `
               : activeTab === 'feed'
-                ? `
+                ? (() => {
+                    const qFeed = feedSearchQuery.trim().toLowerCase();
+                    const visibleFeedLogs = recent_logs.filter((l) => {
+                      if (feedClassFilter !== 'all' && l.student_class !== feedClassFilter) return false;
+                      const hasFeedback = Boolean(l.librarian_note || l.librarian_reaction);
+                      if (feedStatusFilter === 'unreviewed' && hasFeedback) return false;
+                      if (feedStatusFilter === 'reviewed' && !hasFeedback) return false;
+                      if (!qFeed) return true;
+                      return (
+                        String(l.student_name || '').toLowerCase().includes(qFeed) ||
+                        String(l.book_title || '').toLowerCase().includes(qFeed) ||
+                        String(l.reflection || '').toLowerCase().includes(qFeed)
+                      );
+                    });
+
+                    return `
+            <div class="filter-bar">
+              <input id="lib-feed-search" class="input" type="search" placeholder="${escapeHtml(t('feed_filter_search_ph'))}" value="${escapeHtml(feedSearchQuery)}" />
+              <select id="lib-feed-class" class="select">
+                <option value="all">${escapeHtml(t('feed_filter_all_classes'))}</option>
+                ${classes
+                  .map(
+                    (c) => `<option value="${escapeHtml(c)}" ${feedClassFilter === c ? 'selected' : ''}>${escapeHtml(t('filter_class_item', { cls: c }))}</option>`
+                  )
+                  .join('')}
+              </select>
+              <select id="lib-feed-status" class="select">
+                <option value="all" ${feedStatusFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('feed_filter_all_status'))}</option>
+                <option value="unreviewed" ${feedStatusFilter === 'unreviewed' ? 'selected' : ''}>${escapeHtml(t('feed_filter_unreviewed'))}</option>
+                <option value="reviewed" ${feedStatusFilter === 'reviewed' ? 'selected' : ''}>${escapeHtml(t('feed_filter_reviewed'))}</option>
+              </select>
+            </div>
+
             <div class="journal-list">
               ${
-                recent_logs.length === 0
+                visibleFeedLogs.length === 0
                   ? `<div class="card empty-state"><h4>${escapeHtml(t('empty_feed_title'))}</h4><p>${escapeHtml(t('empty_feed_desc'))}</p></div>`
-                  : recent_logs
+                  : visibleFeedLogs
                       .map(
                         (l) => `
                   <article class="card journal-card">
@@ -1365,7 +1585,8 @@ window.RabbitLibrarianView = (() => {
                       .join('')
               }
             </div>
-          `
+          `;
+                  })()
                 : activeTab === 'rankings'
                   ? (() => {
                       const rk = overview.rankings || {};
@@ -1781,18 +2002,35 @@ window.RabbitLibrarianView = (() => {
         },
         onAction: (actionId) => {
           if (actionId === 'log-library-reading') openLibraryReadingModal();
+          if (actionId === 'export-xlsx') openExportModal('xlsx');
+          if (actionId === 'export-csv') openExportModal('csv');
+        },
+        onNotifClick: (notif) => {
+          if (!notif) return;
+          if (
+            notif.event_type === 'clan_create' ||
+            notif.event_type === 'clan_join' ||
+            notif.event_type === 'clan_request'
+          ) {
+            activeTab = 'rankings';
+            openRankSections.clans = true;
+            sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+            draw();
+          } else if (notif.actor_user_id && notif.actor_role === 'student') {
+            openStudentDetail(Number(notif.actor_user_id));
+          } else {
+            activeTab = 'feed';
+            sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+            draw();
+          }
         },
       });
 
       root
         .querySelector('#btn-log-library-reading')
         .addEventListener('click', () => openLibraryReadingModal());
-
-      root.querySelectorAll('.hero-cta a[href*="/export."]').forEach((link) => {
-        link.addEventListener('click', () => {
-          flashLoader(t('loader_exporting'), 1800);
-        });
-      });
+      root.querySelector('#btn-open-export-xlsx')?.addEventListener('click', () => openExportModal('xlsx'));
+      root.querySelector('#btn-open-export-csv')?.addEventListener('click', () => openExportModal('csv'));
 
       if (activeTab === 'roster') {
         const searchEl = root.querySelector('#roster-search');
@@ -1821,6 +2059,29 @@ window.RabbitLibrarianView = (() => {
       }
 
       if (activeTab === 'feed') {
+        const feedSearchEl = root.querySelector('#lib-feed-search');
+        feedSearchEl?.addEventListener('input', (e) => {
+          feedSearchQuery = e.target.value;
+          resetLazyCount('librarian_feed');
+          const pos = e.target.selectionStart;
+          draw();
+          const nextEl = root.querySelector('#lib-feed-search');
+          if (nextEl) {
+            nextEl.focus();
+            if (pos !== null) nextEl.setSelectionRange(pos, pos);
+          }
+        });
+        root.querySelector('#lib-feed-class')?.addEventListener('change', (e) => {
+          feedClassFilter = e.target.value;
+          resetLazyCount('librarian_feed');
+          draw();
+        });
+        root.querySelector('#lib-feed-status')?.addEventListener('change', (e) => {
+          feedStatusFilter = e.target.value;
+          resetLazyCount('librarian_feed');
+          draw();
+        });
+
         root.querySelectorAll('[data-feed-feedback]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const [fType, idStr] = btn.dataset.feedFeedback.split(':');

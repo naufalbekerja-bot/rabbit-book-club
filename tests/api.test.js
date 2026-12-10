@@ -631,6 +631,51 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
 
   const notifsAfterNewAct = await request('/api/librarian/notifications', { cookie: libCookie });
   assert.equal(notifsAfterNewAct.json.unread_count, 1);
+  assert.ok(Object.prototype.hasOwnProperty.call(notifsAfterNewAct.json.notifications[0], 'target_id'));
+
+  // 12. Monthly reading goal, badges, SMP/SMA-only digital QR card, & filtered export checks
+  const smpGoal = await request('/api/student/goal', {
+    method: 'PATCH',
+    cookie: studentCookie,
+    body: { monthly_goal_pages: 350 },
+  });
+  assert.equal(smpGoal.status, 200);
+  assert.equal(smpGoal.json.monthly_goal_pages, 350);
+
+  const smpDash = await request('/api/student/dashboard', { cookie: studentCookie });
+  assert.equal(smpDash.status, 200);
+  assert.equal(smpDash.json.user.monthly_goal_pages, 350);
+  assert.equal(smpDash.json.user.is_elementary, false);
+  assert.ok(Array.isArray(smpDash.json.stats.badges) && smpDash.json.stats.badges.length >= 5);
+
+  const smpCard = await request('/api/student/member-card', { cookie: studentCookie });
+  assert.equal(smpCard.status, 200);
+  assert.match(smpCard.json.card.code, /^RABBIT:STUDENT:\d+$/);
+  assert.ok(smpCard.json.card.qr_svg.includes('<svg'));
+
+  const sdReg = await request('/api/auth/register', {
+    method: 'POST',
+    body: {
+      full_name: 'Sari SD',
+      username: 'sari.sd3a',
+      grade_class: '3A',
+      password: 'password123',
+      club_code: 'fridaybook2026',
+    },
+  });
+  assert.equal(sdReg.status, 201);
+  const sdCookie = extractCookie(sdReg.headers.get('set-cookie'));
+  const sdCardBlocked = await request('/api/student/member-card', { cookie: sdCookie });
+  assert.equal(sdCardBlocked.status, 403);
+
+  const filteredCsv = await request('/api/librarian/export.csv?period=month', { cookie: libCookie });
+  assert.equal(filteredCsv.status, 200);
+  assert.ok(filteredCsv.text.includes('Pages in Selected Period'));
+
+  const filteredXlsx = await fetch(`${baseUrl}/api/librarian/export.xlsx?period=month`, {
+    headers: { Cookie: libCookie },
+  });
+  assert.equal(filteredXlsx.status, 200);
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {
