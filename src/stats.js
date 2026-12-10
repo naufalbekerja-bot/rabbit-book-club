@@ -14,6 +14,70 @@ function dayShortLabel(isoDate) {
   return DAY_LABELS[dt.getUTCDay()];
 }
 
+const TIER_ORDER = ['bronze', 'silver', 'gold'];
+
+const READER_BADGE_SPECS = [
+  { id: 'finisher', key: 'books_finished', targets: { bronze: 1, silver: 5, gold: 12 } },
+  { id: 'streak', key: 'streak_days', targets: { bronze: 3, silver: 7, gold: 14 } },
+  { id: 'pages', key: 'total_pages_logged', targets: { bronze: 200, silver: 750, gold: 2000 } },
+  { id: 'sessions', key: 'total_logs', targets: { bronze: 5, silver: 20, gold: 45 } },
+  { id: 'bookshelf', key: 'total_books', targets: { bronze: 2, silver: 6, gold: 12 } },
+  { id: 'monthly', key: 'pages_this_month', targets: { bronze: 150, silver: 400, gold: 1000 } },
+];
+
+/**
+ * Evaluate 6 challenges progressively across bronze -> silver -> gold tiers.
+ */
+function evaluateTieredBadges(specs, values = {}) {
+  const getVal = (key) => Number(values[key]) || 0;
+  const tierComplete = (tier) => specs.every((s) => getVal(s.key) >= s.targets[tier]);
+
+  const bronzeEarned = tierComplete('bronze');
+  const silverEarned = bronzeEarned && tierComplete('silver');
+  const goldEarned = silverEarned && tierComplete('gold');
+
+  const highest_medal = goldEarned ? 'gold' : silverEarned ? 'silver' : bronzeEarned ? 'bronze' : null;
+  const current_tier = !bronzeEarned ? 'bronze' : !silverEarned ? 'silver' : 'gold';
+
+  const badges = specs.map((s) => {
+    const rawVal = getVal(s.key);
+    const target = s.targets[current_tier];
+    const unlocked = rawVal >= target;
+    return {
+      id: s.id,
+      tier: current_tier,
+      unlocked,
+      locked: !unlocked,
+      progress: Math.min(target, rawVal),
+      target,
+      raw_value: rawVal,
+    };
+  });
+
+  return {
+    highest_medal,
+    current_tier,
+    earned_medals: {
+      bronze: bronzeEarned,
+      silver: silverEarned,
+      gold: goldEarned,
+    },
+    unlocked_in_tier: badges.filter((b) => b.unlocked).length,
+    total_badges: specs.length,
+    badges,
+  };
+}
+
+function computeStreakFromSet(dateSet, today) {
+  let streakDays = 0;
+  let cursor = dateSet.has(today) ? today : shiftDateISO(today, -1);
+  while (dateSet.has(cursor)) {
+    streakDays++;
+    cursor = shiftDateISO(cursor, -1);
+  }
+  return streakDays;
+}
+
 async function computeStudentStats(db, userId) {
   const today = todayISO();
   const weekStart = shiftDateISO(today, -6);
@@ -93,19 +157,18 @@ async function computeStudentStats(db, userId) {
   }
 
   const totalPagesLogged = Number(logSummary.total_pages_logged) || 0;
+  const totalLogs = Number(logSummary.total_logs) || 0;
+  const pagesThisMonth = Number(logSummary.pages_this_month) || 0;
   const reviewCount = Number(logSummary.review_count) || 0;
-  const libraryBookCount = bookRows.filter((b) => b.book_source === 'school_library').length;
-  const libraryVisitCount = (Number(logSummary.library_visit_count) || 0) + libraryBookCount;
 
-  const badges = [
-    { id: 'first_book', unlocked: booksFinished >= 1, progress: Math.min(1, booksFinished), target: 1 },
-    { id: 'streak_3', unlocked: streakDays >= 3, progress: Math.min(3, streakDays), target: 3 },
-    { id: 'streak_7', unlocked: streakDays >= 7, progress: Math.min(7, streakDays), target: 7 },
-    { id: 'active_reviewer', unlocked: reviewCount >= 3, progress: Math.min(3, reviewCount), target: 3 },
-    { id: 'library_friend', unlocked: libraryVisitCount >= 2, progress: Math.min(2, libraryVisitCount), target: 2 },
-    { id: 'page_master_500', unlocked: totalPagesLogged >= 500, progress: Math.min(500, totalPagesLogged), target: 500 },
-    { id: 'bookworm_5', unlocked: booksFinished >= 5, progress: Math.min(5, booksFinished), target: 5 },
-  ];
+  const medalEval = evaluateTieredBadges(READER_BADGE_SPECS, {
+    books_finished: booksFinished,
+    streak_days: streakDays,
+    total_pages_logged: totalPagesLogged,
+    total_logs: totalLogs,
+    total_books: bookRows.length,
+    pages_this_month: pagesThisMonth,
+  });
 
   return {
     total_books: bookRows.length,
@@ -113,19 +176,76 @@ async function computeStudentStats(db, userId) {
     books_finished: booksFinished,
     books_want: booksWant,
     total_pages_logged: totalPagesLogged,
-    total_logs: Number(logSummary.total_logs) || 0,
+    total_logs: totalLogs,
     pages_this_week: Number(logSummary.pages_this_week) || 0,
     logs_this_week: Number(logSummary.logs_this_week) || 0,
-    pages_this_month: Number(logSummary.pages_this_month) || 0,
+    pages_this_month: pagesThisMonth,
     review_count: reviewCount,
     last_log_date: logSummary.last_log_date || null,
     streak_days: streakDays,
     weekly_activity: weeklyActivity,
-    badges,
+    medal: medalEval.highest_medal,
+    medal_summary: medalEval,
+    badges: medalEval.badges,
   };
 }
 
+/**
+ * Batch-compute highest earned medal ('gold' | 'silver' | 'bronze' | null) per user ID.
+ */
+async function getUserMedalsMap(db) {
+  const today = todayISO();
+  const monthStart = `${today.slice(0, 7)}-01`;
+
+  const [bookRows, logRows, dateRows] = await Promise.all([
+    db.all(
+      `SELECT user_id, COUNT(*) AS total_books,
+              SUM(CASE WHEN status = 'finished' THEN 1 ELSE 0 END) AS books_finished
+       FROM books GROUP BY user_id`
+    ),
+    db.all(
+      `SELECT user_id, COUNT(*) AS total_logs,
+              COALESCE(SUM(pages_read), 0) AS total_pages_logged,
+              COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month
+       FROM reading_logs GROUP BY user_id`,
+      monthStart
+    ),
+    db.all('SELECT DISTINCT user_id, log_date FROM reading_logs'),
+  ]);
+
+  const booksByUser = new Map(bookRows.map((r) => [Number(r.user_id), r]));
+  const logsByUser = new Map(logRows.map((r) => [Number(r.user_id), r]));
+  const datesByUser = new Map();
+  for (const r of dateRows) {
+    const uid = Number(r.user_id);
+    if (!datesByUser.has(uid)) datesByUser.set(uid, new Set());
+    datesByUser.get(uid).add(r.log_date);
+  }
+
+  const allUserIds = new Set([...booksByUser.keys(), ...logsByUser.keys(), ...datesByUser.keys()]);
+  const medalsMap = new Map();
+  for (const uid of allUserIds) {
+    const b = booksByUser.get(uid) || {};
+    const l = logsByUser.get(uid) || {};
+    const dSet = datesByUser.get(uid) || new Set();
+    const evalRes = evaluateTieredBadges(READER_BADGE_SPECS, {
+      books_finished: Number(b.books_finished) || 0,
+      streak_days: computeStreakFromSet(dSet, today),
+      total_pages_logged: Number(l.total_pages_logged) || 0,
+      total_logs: Number(l.total_logs) || 0,
+      total_books: Number(b.total_books) || 0,
+      pages_this_month: Number(l.pages_this_month) || 0,
+    });
+    medalsMap.set(uid, evalRes.highest_medal);
+  }
+  return medalsMap;
+}
+
 module.exports = {
+  TIER_ORDER,
+  READER_BADGE_SPECS,
+  evaluateTieredBadges,
   shiftDateISO,
   computeStudentStats,
+  getUserMedalsMap,
 };

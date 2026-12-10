@@ -739,6 +739,15 @@ async function seedIfEmpty(db) {
         await setSetting(db, 'demo_clans_pack_v2', '1');
       }
     }
+    const showcaseFlag = await getSetting(db, 'gamification_showcase_v3', '');
+    if (!showcaseFlag) {
+      const hasNadia = await db.get("SELECT id FROM users WHERE LOWER(username) = 'nadia.putri'");
+      if (hasNadia) {
+        await ensureGamificationShowcaseData(db);
+      } else {
+        await setSetting(db, 'gamification_showcase_v3', '1');
+      }
+    }
     return;
   }
 
@@ -1265,12 +1274,322 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
   }
 
   await setSetting(db, 'demo_clans_pack_v2', '1');
+  await ensureGamificationShowcaseData(db);
 
   return {
     students_restored: addedStudents,
     teacher_ready: Boolean(teacherId),
     class_1_bintang_students: c1StudentIds.length,
   };
+}
+
+function shiftIsoLocal(baseIso, deltaDays) {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Seed showcase Gold, Silver, and Bronze readers (students + teachers) and Clans
+ * using relative recent dates so tiered badges and medals appear immediately.
+ */
+async function ensureGamificationShowcaseData(db) {
+  const today = todayISO();
+  const demoPass = hashPassword('student123');
+  const teacherPass = hashPassword('guru123');
+
+  async function ensureUser(spec) {
+    const existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', spec.username.toLowerCase());
+    if (existing) return existing.id;
+    const res = await db.run(
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
+       VALUES (?, NULL, ?, ?, ?, ?, ?)`,
+      spec.username,
+      spec.full_name,
+      spec.role === 'teacher' ? teacherPass : demoPass,
+      spec.role,
+      spec.grade_class,
+      spec.color || '#147A55'
+    );
+    return res.lastInsertRowid;
+  }
+
+  async function seedReaderTier(userId, { booksTarget, finishedTarget, streakDays, sessionsTarget, pagesTotalTarget, monthPagesTarget, booksPrefix, peerAuthorId = null }) {
+    const existingBooks = await db.all('SELECT id, title, total_pages, status FROM books WHERE user_id = ?', userId);
+    const existingLogs = await db.get('SELECT COUNT(*) AS cnt, COALESCE(SUM(pages_read), 0) AS pages FROM reading_logs WHERE user_id = ?', userId);
+    const haveBooks = existingBooks.length;
+    const haveFinished = existingBooks.filter((b) => b.status === 'finished').length;
+    const haveLogs = Number(existingLogs?.cnt) || 0;
+
+    if (haveFinished >= finishedTarget && haveLogs >= sessionsTarget) {
+      return;
+    }
+
+    const bookIds = existingBooks.map((b) => b.id);
+    const bookTitles = [
+      'Negeri 5 Menara', 'Laskar Pelangi', 'Sang Pemimpi', 'Bumi', 'Bulan', 'Matahari',
+      'Perahu Kertas', 'Filosofi Teras', 'Laut Bercerita', 'Pulang', 'Hujan', 'Rindu',
+      'Edensor', 'Ayah', 'Komet', 'Selena',
+    ];
+    for (let i = haveBooks; i < booksTarget; i++) {
+      const title = `${booksPrefix ? `${booksPrefix}: ` : ''}${bookTitles[i % bookTitles.length]}`;
+      const isFin = i < finishedTarget;
+      const tot = 180 + (i % 4) * 30;
+      const bRes = await db.run(
+        `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, book_source, started_at, finished_at)
+         VALUES (?, ?, 'Penulis Nusantara', 'Fiksi', ?, ?, ?, '#147A55', 'school_library', ?, ?)`,
+        userId,
+        title,
+        tot,
+        isFin ? tot : Math.round(tot * 0.6),
+        isFin ? 'finished' : 'reading',
+        shiftIsoLocal(today, -14),
+        isFin ? today : null
+      );
+      bookIds.push(bRes.lastInsertRowid);
+    }
+
+    // Also mark enough existing books as finished if needed
+    const allBooksNow = await db.all('SELECT id, total_pages, status FROM books WHERE user_id = ? ORDER BY id ASC', userId);
+    let finCount = allBooksNow.filter((b) => b.status === 'finished').length;
+    for (const bk of allBooksNow) {
+      if (finCount >= finishedTarget) break;
+      if (bk.status !== 'finished') {
+        await db.run(
+          "UPDATE books SET status = 'finished', current_page = total_pages, finished_at = COALESCE(finished_at, ?) WHERE id = ?",
+          today,
+          bk.id
+        );
+        finCount++;
+      }
+    }
+
+    const targetBookId = bookIds[0] || (allBooksNow[0] && allBooksNow[0].id);
+    if (!targetBookId) return;
+
+    const neededLogs = Math.max(streakDays, sessionsTarget - haveLogs);
+    const pagesPerLog = Math.max(25, Math.ceil(Math.max(pagesTotalTarget, monthPagesTarget) / Math.max(1, neededLogs)));
+    for (let i = 0; i < neededLogs; i++) {
+      const dayOffset = i % streakDays;
+      const logDate = shiftIsoLocal(today, -dayOffset);
+      const bkId = bookIds[i % bookIds.length] || targetBookId;
+      const withPeer = peerAuthorId && i === 0;
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, mood_reaction, peer_comment, peer_comment_by)
+         VALUES (?, ?, ?, 0, ?, ?, ?, 'Reflection', '😍 5★', ?, ?)`,
+        userId,
+        bkId,
+        logDate,
+        pagesPerLog,
+        pagesPerLog,
+        i === 0 ? 'Cerita yang sangat menginspirasi dan membuat ingin terus membaca setiap hari!' : 'Sesi membaca rutin yang menyenangkan.',
+        withPeer ? 'Keren banget progres membacanya, terus pertahankan!' : '',
+        withPeer ? peerAuthorId : null
+      );
+    }
+  }
+
+  const [nadiaRow, bimaRow, alyaRow, rinaRow, mataRow] = await Promise.all([
+    db.get("SELECT id FROM users WHERE LOWER(username) = 'nadia.putri'"),
+    db.get("SELECT id FROM users WHERE LOWER(username) = 'bima.8a'"),
+    db.get("SELECT id FROM users WHERE LOWER(username) = 'alya.9c'"),
+    db.get("SELECT id FROM users WHERE LOWER(username) = 'guru.1bintang'"),
+    db.get("SELECT id FROM users WHERE LOWER(username) = 'guru.2matahari'"),
+  ]);
+
+  const rafaId = await ensureUser({
+    username: 'rafa.9a',
+    full_name: 'Rafa Ramadhan',
+    role: 'student',
+    grade_class: '9A',
+    color: '#0E6042',
+  });
+  const pakBudiId = await ensureUser({
+    username: 'pak.budi',
+    full_name: 'Pak Budi (Guru 3 Ceria)',
+    role: 'teacher',
+    grade_class: '3 Ceria',
+    color: '#2E6F95',
+  });
+  const kevinId = await ensureUser({
+    username: 'kevin.8b',
+    full_name: 'Kevin Pratama',
+    role: 'student',
+    grade_class: '8B',
+    color: '#7B4B94',
+  });
+
+  // Add Rafa & Kevin into existing Klans so Clans show Gold / Silver / Bronze badges
+  const penjelajahClan = await db.get("SELECT id FROM clans WHERE LOWER(name) = 'penjelajah kata'");
+  const laskarClan = await db.get("SELECT id FROM clans WHERE LOWER(name) = 'laskar aksara'");
+  const pelangiClan = await db.get("SELECT id FROM clans WHERE LOWER(name) = 'klub pelangi'");
+
+  const addMemberSafe = async (clanRow, uid) => {
+    if (!clanRow || !uid) return;
+    const has = await db.get('SELECT id FROM clan_members WHERE user_id = ?', uid);
+    if (!has) {
+      await db.run("INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, 'member')", clanRow.id, uid);
+    }
+  };
+  await addMemberSafe(penjelajahClan, rafaId);
+  await addMemberSafe(laskarClan, kevinId);
+
+  // Gold Student (Rafa Ramadhan) -> unlocks all 6 Gold challenges
+  await seedReaderTier(rafaId, {
+    booksTarget: 12,
+    finishedTarget: 12,
+    streakDays: 14,
+    sessionsTarget: 46,
+    pagesTotalTarget: 2200,
+    monthPagesTarget: 1150,
+    booksPrefix: '',
+    peerAuthorId: nadiaRow ? nadiaRow.id : null,
+  });
+
+  // Silver Student (Nadia Putri)
+  if (nadiaRow) {
+    await seedReaderTier(nadiaRow.id, {
+      booksTarget: 6,
+      finishedTarget: 5,
+      streakDays: 7,
+      sessionsTarget: 22,
+      pagesTotalTarget: 850,
+      monthPagesTarget: 450,
+      booksPrefix: '',
+      peerAuthorId: bimaRow ? bimaRow.id : rafaId,
+    });
+  }
+
+  // Bronze Student (Bima Santoso) & Kevin & Alya
+  if (bimaRow) {
+    await seedReaderTier(bimaRow.id, {
+      booksTarget: 3,
+      finishedTarget: 2,
+      streakDays: 4,
+      sessionsTarget: 8,
+      pagesTotalTarget: 260,
+      monthPagesTarget: 210,
+      booksPrefix: '',
+      peerAuthorId: nadiaRow ? nadiaRow.id : null,
+    });
+  }
+  if (alyaRow) {
+    await seedReaderTier(alyaRow.id, {
+      booksTarget: 4,
+      finishedTarget: 3,
+      streakDays: 5,
+      sessionsTarget: 12,
+      pagesTotalTarget: 520,
+      monthPagesTarget: 260,
+      booksPrefix: '',
+      peerAuthorId: kevinId,
+    });
+  }
+  await seedReaderTier(kevinId, {
+    booksTarget: 6,
+    finishedTarget: 5,
+    streakDays: 7,
+    sessionsTarget: 20,
+    pagesTotalTarget: 820,
+    monthPagesTarget: 430,
+    booksPrefix: '',
+    peerAuthorId: alyaRow ? alyaRow.id : null,
+  });
+
+  // Teacher Personal Reading Showcase: Ibu Rina (Bronze Medal) + Pak Budi (reflection ready for Ibu Rina's comment!)
+  if (rinaRow) {
+    await seedReaderTier(rinaRow.id, {
+      booksTarget: 2,
+      finishedTarget: 1,
+      streakDays: 3,
+      sessionsTarget: 5,
+      pagesTotalTarget: 220,
+      monthPagesTarget: 180,
+      booksPrefix: '',
+      peerAuthorId: null,
+    });
+  }
+  if (mataRow) {
+    await seedReaderTier(mataRow.id, {
+      booksTarget: 2,
+      finishedTarget: 1,
+      streakDays: 3,
+      sessionsTarget: 5,
+      pagesTotalTarget: 210,
+      monthPagesTarget: 170,
+      booksPrefix: '',
+      peerAuthorId: null,
+    });
+  }
+  // Ensure Pak Budi has 1 fresh personal reflection WITHOUT a peer comment yet so teachers can test commenting
+  const budiBooks = await db.get('SELECT id FROM books WHERE user_id = ? LIMIT 1', pakBudiId);
+  if (!budiBooks) {
+    const bb = await db.run(
+      `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, book_source, started_at)
+       VALUES (?, 'Mengajar dengan Hati', 'Munif Chatib', 'Pendidikan', 240, 120, 'reading', '#2E6F95', 'personal', ?)`,
+      pakBudiId,
+      today
+    );
+    await db.run(
+      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag)
+       VALUES (?, ?, ?, 60, 120, 60, 'Buku ini mengingatkan bahwa setiap anak memiliki cara belajar yang unik. Sangat cocok dibagikan ke sesama guru!', 'Favorite Quote')`,
+      pakBudiId,
+      bb.lastInsertRowid,
+      today
+    );
+  }
+
+  // Ensure Penjelajah Kata clan hits Gold threshold cleanly (8+ active members, books, pages, 20+ peer comments) without touching solo Bagas
+  if (penjelajahClan) {
+    const extraClanMembers = [
+      { username: 'dina.9a', full_name: 'Dina Maharani', grade_class: '9A', color: '#147A55' },
+      { username: 'reno.8b', full_name: 'Reno Wijaya', grade_class: '8B', color: '#D96B27' },
+      { username: 'tasya.10a', full_name: 'Tasya Putri', grade_class: '10A', color: '#2E6F95' },
+      { username: 'sinta.11a', full_name: 'Sinta Kirana', grade_class: '11A', color: '#7B4B94' },
+      { username: 'fajar.12a', full_name: 'Fajar Nugroho', grade_class: '12A', color: '#3A7D44' },
+    ];
+    for (const em of extraClanMembers) {
+      const uid = await ensureUser({ ...em, role: 'student' });
+      await addMemberSafe(penjelajahClan, uid);
+      await seedReaderTier(uid, {
+        booksTarget: 3,
+        finishedTarget: 2,
+        streakDays: 3,
+        sessionsTarget: 5,
+        pagesTotalTarget: 240,
+        monthPagesTarget: 180,
+        booksPrefix: '',
+        peerAuthorId: rafaId,
+      });
+    }
+    await db.run(
+      `UPDATE reading_logs SET peer_comment = COALESCE(NULLIF(peer_comment, ''), 'Mantap Klan Penjelajah Kata!')
+       WHERE user_id = ?
+         AND id IN (SELECT id FROM reading_logs WHERE user_id = ? ORDER BY id DESC LIMIT 22)`,
+      rafaId,
+      rafaId
+    );
+  }
+  if (laskarClan && alyaRow) {
+    await db.run(
+      `UPDATE reading_logs SET peer_comment = COALESCE(NULLIF(peer_comment, ''), 'Keren Laskar Aksara!')
+       WHERE user_id = ?
+         AND id IN (SELECT id FROM reading_logs WHERE user_id = ? ORDER BY id DESC LIMIT 8)`,
+      kevinId,
+      kevinId
+    );
+  }
+  if (pelangiClan) {
+    await db.run(
+      `UPDATE reading_logs SET peer_comment = COALESCE(NULLIF(peer_comment, ''), 'Bagus sekali ulasannya!')
+       WHERE user_id IN (SELECT user_id FROM clan_members WHERE clan_id = ?)
+         AND id IN (SELECT id FROM reading_logs WHERE user_id IN (SELECT user_id FROM clan_members WHERE clan_id = ?) LIMIT 3)`,
+      pelangiClan.id,
+      pelangiClan.id
+    );
+  }
+
+  await setSetting(db, 'gamification_showcase_v3', '1');
 }
 
 function validateImageDataUrl(raw) {

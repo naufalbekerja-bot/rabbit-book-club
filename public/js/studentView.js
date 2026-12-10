@@ -27,6 +27,8 @@ window.RabbitStudentView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderMedalBadge,
+    renderTieredBadgesSection,
     renderHeroIllustration,
     renderWeeklyBarChart,
     celebrateMilestone,
@@ -812,13 +814,17 @@ window.RabbitStudentView = (() => {
       }
 
       const roleText = t('role_class_prefix', { cls: user.grade_class || '-' });
+      const userWithMedal = {
+        ...user,
+        medal: state.user?.medal || stats.medal || null,
+      };
       const loggedDays = (stats.weekly_activity || []).filter((d) => d.logged).length;
       const monthlyGoal = Number(state.user?.monthly_goal_pages || user.monthly_goal_pages) || 200;
       const pagesThisMonth = Number(stats.pages_this_month) || 0;
       const monthlyPct = Math.min(100, Math.round((pagesThisMonth / Math.max(1, monthlyGoal)) * 100));
       const myClanObj = state.clansData?.my_clan || null;
       const rightRailHtml = `
-        ${renderRightProfileCard(user, roleText, [
+        ${renderRightProfileCard(userWithMedal, roleText, [
           { value: `${stats.streak_days}h`, label: t('kpi_streak') },
           { value: stats.books_finished, label: t('kpi_books_finished') },
         ])}
@@ -868,7 +874,6 @@ window.RabbitStudentView = (() => {
       `;
 
       const badgesList = Array.isArray(stats.badges) ? stats.badges : [];
-      const unlockedBadgesCount = badgesList.filter((b) => b.unlocked).length;
 
       const mainHtml = `
         <section class="hero-banner">
@@ -933,36 +938,12 @@ window.RabbitStudentView = (() => {
               </div>
             </section>
 
-            ${
-              badgesList.length
-                ? `
-              <section class="card card-pad badges-panel">
-                <div class="section-header" style="margin-bottom:12px;">
-                  <div>
-                    <h2 class="section-title section-heading-row">${svgIcon('award', 18)} <span>${escapeHtml(t('badges_title'))}</span></h2>
-                  </div>
-                  <span class="badge badge-green">${escapeHtml(t('badges_unlocked_count', { unlocked: unlockedBadgesCount, total: badgesList.length }))}</span>
-                </div>
-                <div class="badges-grid">
-                  ${badgesList
-                    .map(
-                      (b) => `
-                    <div class="badge-tile ${b.unlocked ? 'unlocked' : 'locked'}">
-                      <span class="badge-tile-icon">${svgIcon(b.id.includes('streak') ? 'sparkles' : b.id.includes('library') ? 'school' : b.id.includes('reviewer') ? 'message' : 'award', 18)}</span>
-                      <div style="min-width:0;">
-                        <div class="badge-tile-title">${escapeHtml(t(`badge_${b.id}_title`))}</div>
-                        <div class="badge-tile-desc">${escapeHtml(t(`badge_${b.id}_desc`))}</div>
-                        <div class="badge-tile-progress">${b.progress}/${b.target}</div>
-                      </div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>
-              </section>
-            `
-                : ''
-            }
+            ${renderTieredBadgesSection({
+              title: t('badges_title'),
+              badges: badgesList,
+              medalSummary: stats.medal_summary || null,
+              isClan: false,
+            })}
 
             <div class="student-layout">
               <section>
@@ -1188,6 +1169,7 @@ window.RabbitStudentView = (() => {
                                   <div>
                                     <div>
                                       <strong>${escapeHtml(p.student_name)}</strong>
+                                      ${renderMedalBadge(p.student_medal, 'sm')}
                                       <span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t('role_class_prefix', { cls: p.student_class }))}</span>
                                     </div>
                                     <div class="journal-meta">
@@ -1305,7 +1287,7 @@ window.RabbitStudentView = (() => {
                           <div class="clan-hero-main">
                             ${renderClanEmblem(myClan.name, myClan.badge_color, myClan.avatar_image, true)}
                             <div style="flex:1;min-width:0;">
-                              <h2 class="section-title">${escapeHtml(myClan.name)}</h2>
+                              <h2 class="section-title section-heading-row">${escapeHtml(myClan.name)} ${renderMedalBadge(myClan.medal, 'md')}</h2>
                               <p style="font-size:0.9rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(myClan.description || '')}</p>
                               <div class="clan-metrics-row" style="margin-top:10px;">
                                 <span class="badge badge-green">${escapeHtml(t('clan_leader_label', { name: myClan.leader_name || '-' }))}</span>
@@ -1352,6 +1334,15 @@ window.RabbitStudentView = (() => {
                         `
                             : ''
                         }
+
+                        <section style="margin-top:18px;">
+                          ${renderTieredBadgesSection({
+                            title: t('clan_badges_title'),
+                            badges: myClan.badges || [],
+                            medalSummary: myClan.medal_summary || null,
+                            isClan: true,
+                          })}
+                        </section>
 
                         <section style="margin-top:22px;">
                           <div class="section-header">
@@ -1428,7 +1419,7 @@ window.RabbitStudentView = (() => {
       `;
 
       root.innerHTML = renderAppShell({
-        user,
+        user: userWithMedal,
         clubInfo,
         greetingTitle: t('student_greeting', { name: user.full_name.split(' ')[0] }),
         greetingSub: `${roleText} · ${clubInfo.school_name}`,

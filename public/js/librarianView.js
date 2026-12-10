@@ -25,6 +25,7 @@ window.RabbitLibrarianView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderMedalBadge,
     renderHeroIllustration,
     renderAppShell,
     bindAppShell,
@@ -1467,7 +1468,7 @@ window.RabbitLibrarianView = (() => {
                               <div class="student-cell">
                                 ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                                 <div>
-                                  <div style="font-weight:700;">${escapeHtml(s.full_name)}</div>
+                                  <div style="font-weight:700;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
                                   <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
                                 </div>
                               </div>
@@ -1623,6 +1624,8 @@ window.RabbitLibrarianView = (() => {
                                         <div style="flex:1;min-width:0;text-align:left;">
                                           <div class="rank-name-row">
                                             <strong>${escapeHtml(st.full_name)}</strong>
+                                            ${renderMedalBadge(st.medal, 'sm')}
+                                            ${renderMedalBadge(st.medal, 'sm')}
                                             <span style="font-size:0.78rem;color:var(--text-muted);">@${escapeHtml(st.username)}</span>
                                             ${
                                               !d.is_elementary
@@ -1778,6 +1781,7 @@ window.RabbitLibrarianView = (() => {
                             <div>
                               <div>
                                 <strong>${escapeHtml(l.student_name)}</strong>
+                                ${renderMedalBadge(l.student_medal, 'sm')}
                                 <span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t('role_class_prefix', { cls: l.student_class }))}</span>
                                 <span style="color:var(--text-muted);"> · ${escapeHtml(l.book_title)}</span>
                                 ${renderSourceBadge(l.book_source)}
@@ -1936,6 +1940,7 @@ window.RabbitLibrarianView = (() => {
                                         <div class="clan-name-line">
                                           <span class="clan-rank-tag">#${c.rank}</span>
                                           <strong>${escapeHtml(c.name)}</strong>
+                                          ${renderMedalBadge(c.medal, 'md')}
                                           <span class="badge badge-neutral">${escapeHtml(c.invite_code)}</span>
                                         </div>
                                         <div class="clan-sub-line">

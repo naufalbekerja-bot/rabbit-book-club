@@ -1,7 +1,7 @@
 const express = require('express');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, recordActivity } = require('../db');
-const { computeStudentStats, shiftDateISO } = require('../stats');
+const { computeStudentStats, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
   getSchoolLeaderboards,
@@ -84,6 +84,7 @@ function createLibrarianRoutes(db, authMiddleware) {
 
         return {
           ...student,
+          medal: stats.medal || null,
           stats,
           current_book: currentBook || null,
         };
@@ -124,9 +125,16 @@ function createLibrarianRoutes(db, authMiddleware) {
        LIMIT 30`
     );
 
+    const medalsMap = await getUserMedalsMap(db);
     const recentLogs = [...studentLogs, ...teacherSessions]
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
-      .slice(0, 60);
+      .slice(0, 60)
+      .map((l) => ({
+        ...l,
+        student_medal: l.feed_type === 'teacher_session'
+          ? medalsMap.get(Number(l.teacher_id)) || null
+          : medalsMap.get(Number(l.user_id)) || null,
+      }));
 
     const [schoolRank, clanRank, sdRank, classBreakdown, allClanMembers] = await Promise.all([
       getSchoolLeaderboards(db, { period, limit: 10 }),
@@ -1160,6 +1168,7 @@ function createLibrarianRoutes(db, authMiddleware) {
         const clanInfo = clanByUser.get(Number(st.id)) || null;
         return {
           ...st,
+          medal: stats.medal || null,
           stats,
           current_book: currentBook || null,
           clan: clanInfo

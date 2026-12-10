@@ -1,5 +1,6 @@
 const express = require('express');
 const { validateImageDataUrl, recordActivity } = require('../db');
+const { getUserMedalsMap } = require('../stats');
 const {
   CLAN_BADGE_COLORS,
   getTeacherClassSet,
@@ -100,8 +101,12 @@ function createClubRoutes(db, authMiddleware) {
         );
       }
 
+      const medalsMap = await getUserMedalsMap(db);
       return res.json({
-        posts: studentPosts,
+        posts: studentPosts.map((p) => ({
+          ...p,
+          student_medal: medalsMap.get(Number(p.user_id)) || null,
+        })),
         in_clan: Boolean(myClan),
         clan: myClan,
       });
@@ -155,9 +160,16 @@ function createClubRoutes(db, authMiddleware) {
       ),
     ]);
 
+    const medalsMap = await getUserMedalsMap(db);
     const posts = [...studentPosts, ...teacherSessions]
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
-      .slice(0, 60);
+      .slice(0, 60)
+      .map((p) => ({
+        ...p,
+        student_medal: p.feed_type === 'teacher_session'
+          ? medalsMap.get(Number(p.teacher_id)) || null
+          : medalsMap.get(Number(p.user_id)) || null,
+      }));
 
     return res.json({ posts, in_clan: false, clan: null });
   });
@@ -183,6 +195,15 @@ function createClubRoutes(db, authMiddleware) {
       if (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id)) {
         return res.status(403).json({
           error: 'You can only comment on posts within your own Klan.',
+        });
+      }
+    }
+
+    if (req.user.role === 'teacher') {
+      const authorRow = await db.get('SELECT role FROM users WHERE id = ?', existing.user_id);
+      if (!authorRow || authorRow.role !== 'teacher') {
+        return res.status(403).json({
+          error: 'Teachers can only leave peer comments on fellow teacher reflections.',
         });
       }
     }
@@ -295,7 +316,7 @@ function createClubRoutes(db, authMiddleware) {
     const isElementary =
       req.user.role === 'student' && isElementaryClass(req.user.grade_class, teacherClassSet);
 
-    const [clanBoard, myClan, pendingMine] = await Promise.all([
+    const [clanBoard, myClan, pendingMine, medalsMap] = await Promise.all([
       getClanLeaderboards(db, period),
       req.user.role === 'student' ? getStudentClanMembership(db, req.user.id) : null,
       req.user.role === 'student'
@@ -304,13 +325,24 @@ function createClubRoutes(db, authMiddleware) {
             req.user.id
           )
         : [],
+      getUserMedalsMap(db),
     ]);
 
     let myMembers = [];
     let myClanRankings = null;
     let joinRequests = [];
+    let enrichedMyClan = myClan;
 
     if (myClan) {
+      const boardClan = clanBoard.clans.find((c) => Number(c.id) === Number(myClan.id));
+      if (boardClan) {
+        enrichedMyClan = {
+          ...myClan,
+          medal: boardClan.medal || null,
+          medal_summary: boardClan.medal_summary || null,
+          badges: boardClan.badges || [],
+        };
+      }
       myClanRankings = await getClanMemberLeaderboards(db, myClan.id, period);
       const rawMembers = await db.all(
         `SELECT u.id, u.username, u.full_name, u.grade_class, u.avatar_color, u.avatar_image, cm.role AS clan_role, cm.joined_at
@@ -325,6 +357,7 @@ function createClubRoutes(db, authMiddleware) {
         const st = statsMap.get(Number(m.id));
         return {
           ...m,
+          medal: (st && st.medal) || medalsMap.get(Number(m.id)) || null,
           pages_read: st ? st.pages_read : 0,
           books_finished: st ? st.books_finished : 0,
         };
@@ -345,7 +378,7 @@ function createClubRoutes(db, authMiddleware) {
     return res.json({
       period: clanBoard.period,
       is_elementary: isElementary,
-      my_clan: myClan,
+      my_clan: enrichedMyClan,
       my_members: myMembers,
       my_clan_rankings: myClanRankings,
       join_requests: joinRequests,

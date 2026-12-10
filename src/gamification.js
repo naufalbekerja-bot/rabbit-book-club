@@ -1,8 +1,17 @@
 const crypto = require('node:crypto');
 const { todayISO } = require('./db');
-const { shiftDateISO } = require('./stats');
+const { shiftDateISO, evaluateTieredBadges, getUserMedalsMap } = require('./stats');
 
 const CLAN_BADGE_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
+
+const CLAN_BADGE_SPECS = [
+  { id: 'clan_members', key: 'member_count', targets: { bronze: 3, silver: 5, gold: 8 } },
+  { id: 'clan_pages', key: 'all_time_pages', targets: { bronze: 400, silver: 1500, gold: 4000 } },
+  { id: 'clan_books', key: 'all_time_books', targets: { bronze: 3, silver: 12, gold: 30 } },
+  { id: 'clan_sessions', key: 'all_time_logs', targets: { bronze: 10, silver: 35, gold: 80 } },
+  { id: 'clan_active', key: 'active_members', targets: { bronze: 2, silver: 4, gold: 6 } },
+  { id: 'clan_social', key: 'peer_comments', targets: { bronze: 2, silver: 8, gold: 20 } },
+];
 
 function normalizePeriod(raw) {
   if (raw === 'week' || raw === 'all') return raw;
@@ -102,14 +111,15 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
        WHERE status = 'finished'
        GROUP BY user_id`;
 
-  const [logRows, bookRows, clanRows] = await Promise.all([
+  const [logRows, bookRows, clanRows, medalsMap] = await Promise.all([
     startDate ? db.all(logQuery, startDate) : db.all(logQuery),
     startDate ? db.all(bookQuery, startDate) : db.all(bookQuery),
-      db.all(
+    db.all(
       `SELECT cm.user_id, cm.clan_id, cm.role AS clan_role, c.name AS clan_name, c.badge_color AS clan_badge_color, c.avatar_image AS clan_avatar_image
        FROM clan_members cm
        JOIN clans c ON c.id = cm.clan_id`
     ),
+    getUserMedalsMap(db),
   ]);
 
   const logsByUser = new Map(logRows.map((r) => [Number(r.user_id), r]));
@@ -123,12 +133,13 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
     return {
       ...s,
       is_elementary: isElementaryClass(s.grade_class, teacherClassSet),
+      medal: medalsMap.get(Number(s.id)) || null,
       pages_read: l ? Number(l.pages_read) || 0 : 0,
       logs_count: l ? Number(l.logs_count) || 0 : 0,
       books_finished: b ? Number(b.books_finished) || 0 : 0,
       clan_id: c ? Number(c.clan_id) : null,
       clan_name: c ? c.clan_name : null,
-      clan_badge_color: c ? c.clan_badge_color : null,
+      clan_badge_color: c ? c.badge_badge_color || c.clan_badge_color : null,
       clan_role: c ? c.clan_role : null,
     };
   });
@@ -183,8 +194,9 @@ async function getClanMemberLeaderboards(db, clanId, period = 'month') {
 }
 
 async function getClanLeaderboards(db, rawPeriod = 'month') {
-  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod);
-  const [clans, members] = await Promise.all([
+  const [metrics, allMetrics, clans, members, peerCommentRows] = await Promise.all([
+    getAllStudentsPeriodMetrics(db, rawPeriod),
+    rawPeriod === 'all' ? Promise.resolve(null) : getAllStudentsPeriodMetrics(db, 'all'),
     db.all(
       `SELECT c.*, u.full_name AS leader_name
        FROM clans c
@@ -192,9 +204,18 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
        ORDER BY c.id ASC`
     ),
     db.all('SELECT clan_id, user_id, role FROM clan_members'),
+    db.all(
+      `SELECT cm.clan_id, COUNT(*) AS cnt
+       FROM reading_logs l
+       JOIN clan_members cm ON cm.user_id = l.user_id
+       WHERE TRIM(l.peer_comment) != ''
+       GROUP BY cm.clan_id`
+    ),
   ]);
 
+  const peerMap = new Map(peerCommentRows.map((r) => [Number(r.clan_id), Number(r.cnt) || 0]));
   const studentMap = new Map(metrics.rows.map((s) => [Number(s.id), s]));
+  const allStudentMap = new Map(((allMetrics || metrics).rows || []).map((s) => [Number(s.id), s]));
   const memberIdsByClan = new Map();
   for (const m of members) {
     const cid = Number(m.clan_id);
@@ -209,18 +230,38 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
       let totalBooks = 0;
       let totalLogs = 0;
       let activeMembers = 0;
+      let allPages = 0;
+      let allBooks = 0;
+      let allLogs = 0;
+      let allActive = 0;
 
       for (const uid of ids) {
         const st = studentMap.get(uid);
-        if (!st) continue;
-        totalPages += st.pages_read;
-        totalBooks += st.books_finished;
-        totalLogs += st.logs_count;
-        if (st.logs_count > 0 || st.books_finished > 0) activeMembers++;
+        if (st) {
+          totalPages += st.pages_read;
+          totalBooks += st.books_finished;
+          totalLogs += st.logs_count;
+          if (st.logs_count > 0 || st.books_finished > 0) activeMembers++;
+        }
+        const stAll = allStudentMap.get(uid);
+        if (stAll) {
+          allPages += stAll.pages_read;
+          allBooks += stAll.books_finished;
+          allLogs += stAll.logs_count;
+          if (stAll.logs_count > 0 || stAll.books_finished > 0) allActive++;
+        }
       }
 
       const memberCount = ids.length;
       const avgPages = memberCount > 0 ? Math.round(totalPages / memberCount) : 0;
+      const clanMedalEval = evaluateTieredBadges(CLAN_BADGE_SPECS, {
+        member_count: memberCount,
+        all_time_pages: allPages,
+        all_time_books: allBooks,
+        all_time_logs: allLogs,
+        active_members: allActive,
+        peer_comments: peerMap.get(Number(c.id)) || 0,
+      });
 
       return {
         id: Number(c.id),
@@ -238,6 +279,9 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
         total_books_finished: totalBooks,
         total_logs: totalLogs,
         avg_pages_per_member: avgPages,
+        medal: clanMedalEval.highest_medal,
+        medal_summary: clanMedalEval,
+        badges: clanMedalEval.badges,
       };
     })
     .sort(
@@ -432,6 +476,7 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
           grade_class: st.grade_class,
           avatar_color: st.avatar_color,
           avatar_image: st.avatar_image || '',
+          medal: st.medal || null,
           pages_read: st.pages_read,
           books_finished: st.books_finished,
           logs_count: st.logs_count,
@@ -466,6 +511,7 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
 
 module.exports = {
   CLAN_BADGE_COLORS,
+  CLAN_BADGE_SPECS,
   normalizePeriod,
   getPeriodBounds,
   getTeacherClassSet,

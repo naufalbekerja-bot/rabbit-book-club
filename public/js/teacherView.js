@@ -12,6 +12,9 @@ window.RabbitTeacherView = (() => {
     DEFAULT_CHILD_REACTION,
     renderChildReactionPicker,
     bindChildReactionPicker,
+    renderSourceBadge,
+    renderPeerCommentBox,
+    openPeerCommentModal,
     apiFetch,
     initLazyReflections,
     renderPeriodFilterPills,
@@ -20,11 +23,25 @@ window.RabbitTeacherView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderMedalBadge,
+    renderTieredBadgesSection,
     renderHeroIllustration,
+    renderWeeklyBarChart,
+    celebrateMilestone,
     renderAppShell,
     bindAppShell,
   } = window.RabbitUI;
-  const { t } = window.RabbitI18n;
+  const { t, translateTag, translateDay } = window.RabbitI18n;
+
+  const SPINE_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
+  const TAG_OPTIONS = [
+    'Reflection',
+    'Favorite Quote',
+    'Club Discussion Idea',
+    'Plot Twist',
+    'New Vocabulary',
+    'Book Finished',
+  ];
 
   function render(root, user, clubInfo, onLogout) {
     let data = null;
@@ -521,27 +538,314 @@ window.RabbitTeacherView = (() => {
       }
     }
 
+    function openPersonalBookModal(existingBook = null) {
+      const isEdit = Boolean(existingBook);
+      let selectedColor = existingBook ? existingBook.cover_color : SPINE_COLORS[0];
+      let photoCtrl = null;
+      openModal({
+        title: isEdit ? t('modal_edit_book') : t('modal_add_book'),
+        onClose: () => {
+          if (photoCtrl) photoCtrl.stopStream();
+        },
+        bodyHtml: `
+          <form id="t-pbook-form" class="form-grid">
+            <div id="tpb-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="tpb-title">${escapeHtml(t('lbl_book_title'))}</label>
+              <input id="tpb-title" class="input" type="text" required value="${escapeHtml(existingBook?.title || '')}" placeholder="${escapeHtml(t('ph_book_title'))}" />
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tpb-author">${escapeHtml(t('lbl_author'))}</label>
+                <input id="tpb-author" class="input" type="text" value="${escapeHtml(existingBook?.author || '')}" placeholder="${escapeHtml(t('ph_author'))}" />
+              </div>
+              <div class="field">
+                <label for="tpb-genre">${escapeHtml(t('lbl_genre'))}</label>
+                <input id="tpb-genre" class="input" type="text" value="${escapeHtml(existingBook?.genre || 'Pendidikan')}" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tpb-total">${escapeHtml(t('lbl_total_pages'))}</label>
+                <input id="tpb-total" class="input" type="number" min="1" max="20000" required value="${existingBook?.total_pages || 200}" />
+              </div>
+              <div class="field">
+                <label for="tpb-current">${escapeHtml(t('lbl_current_page'))}</label>
+                <input id="tpb-current" class="input" type="number" min="0" value="${existingBook?.current_page || 0}" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tpb-status">${escapeHtml(t('lbl_status'))}</label>
+                <select id="tpb-status" class="select">
+                  <option value="reading" ${!existingBook || existingBook.status === 'reading' ? 'selected' : ''}>${escapeHtml(t('status_reading'))}</option>
+                  <option value="want_to_read" ${existingBook?.status === 'want_to_read' ? 'selected' : ''}>${escapeHtml(t('status_want_to_read'))}</option>
+                  <option value="finished" ${existingBook?.status === 'finished' ? 'selected' : ''}>${escapeHtml(t('status_finished'))}</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tpb-source">${escapeHtml(t('lbl_book_source'))}</label>
+                <select id="tpb-source" class="select">
+                  <option value="personal" ${!existingBook || existingBook.book_source === 'personal' ? 'selected' : ''}>${escapeHtml(t('src_personal'))}</option>
+                  <option value="school_library" ${existingBook?.book_source === 'school_library' ? 'selected' : ''}>${escapeHtml(t('src_school_library'))}</option>
+                </select>
+              </div>
+            </div>
+            ${renderPhotoCaptureMarkup({
+              prefix: 'tpb',
+              label: t('lbl_cover_photo'),
+              initialImage: existingBook?.cover_image || '',
+              captureMode: 'environment',
+            })}
+            <div style="display:flex;justify-content:flex-end;gap:10px;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(isEdit ? t('btn_save_changes') : t('btn_add_to_shelf'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          photoCtrl = bindPhotoCaptureControls(body, {
+            prefix: 'tpb',
+            initialImage: existingBook?.cover_image || '',
+            facingMode: 'environment',
+          });
+          const errBox = body.querySelector('#tpb-err');
+          body.querySelector('#t-pbook-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            const payload = {
+              title: body.querySelector('#tpb-title').value,
+              author: body.querySelector('#tpb-author').value,
+              genre: body.querySelector('#tpb-genre').value,
+              total_pages: Number.parseInt(body.querySelector('#tpb-total').value, 10),
+              current_page: Number.parseInt(body.querySelector('#tpb-current').value || '0', 10),
+              status: body.querySelector('#tpb-status').value,
+              book_source: body.querySelector('#tpb-source').value,
+              cover_color: selectedColor,
+              cover_image: photoCtrl.getPhoto(),
+            };
+            try {
+              const prevStatus = existingBook ? existingBook.status : '';
+              if (isEdit) {
+                await apiFetch(`/api/teacher/personal/books/${existingBook.id}`, {
+                  method: 'PATCH',
+                  body: payload,
+                });
+                showToast(t('toast_book_updated'));
+              } else {
+                await apiFetch('/api/teacher/personal/books', {
+                  method: 'POST',
+                  body: payload,
+                });
+                showToast(t('toast_book_added'));
+              }
+              if (payload.status === 'finished' && prevStatus !== 'finished') {
+                celebrateMilestone(t('celebrate_book_finished'));
+              }
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
+    function openPersonalLogModal(preselectedBookId = null) {
+      const myBooks = data.my_books || [];
+      if (!myBooks.length) {
+        showToast(t('toast_need_book_first'), true);
+        openPersonalBookModal();
+        return;
+      }
+      const defaultBook =
+        myBooks.find((b) => b.id === preselectedBookId) ||
+        myBooks.find((b) => b.status === 'reading') ||
+        myBooks[0];
+
+      openModal({
+        title: t('modal_log_reading'),
+        bodyHtml: `
+          <form id="t-plog-form" class="form-grid">
+            <div id="tpl-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="tpl-book">${escapeHtml(t('lbl_book'))}</label>
+              <select id="tpl-book" class="select">
+                ${myBooks
+                  .map(
+                    (b) => `
+                  <option value="${b.id}" ${b.id === defaultBook.id ? 'selected' : ''}>
+                    ${escapeHtml(t('option_currently_page', { title: b.title, cur: b.current_page, total: b.total_pages }))}
+                  </option>
+                `
+                  )
+                  .join('')}
+              </select>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tpl-page">${escapeHtml(t('lbl_page_reached'))}</label>
+                <input id="tpl-page" class="input" type="number" min="0" max="${defaultBook.total_pages}" required value="${defaultBook.current_page}" />
+              </div>
+              <div class="field">
+                <label for="tpl-date">${escapeHtml(t('lbl_date'))}</label>
+                <input id="tpl-date" class="input" type="date" required value="${todayISO()}" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="tpl-tag">${escapeHtml(t('lbl_entry_tag'))}</label>
+              <select id="tpl-tag" class="select">
+                ${TAG_OPTIONS.map((tag) => `<option value="${escapeHtml(tag)}">${escapeHtml(translateTag(tag))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="tpl-reflection">${escapeHtml(t('lbl_reflection_prompt'))}</label>
+              <textarea id="tpl-reflection" class="textarea" placeholder="${escapeHtml(t('ph_reflection'))}"></textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-accent">${escapeHtml(t('btn_save_entry'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const bookSelect = body.querySelector('#tpl-book');
+          const pageInput = body.querySelector('#tpl-page');
+          bookSelect.addEventListener('change', () => {
+            const chosen = myBooks.find((b) => b.id === Number(bookSelect.value));
+            if (chosen) {
+              pageInput.max = chosen.total_pages;
+              pageInput.value = chosen.current_page;
+            }
+          });
+          const errBox = body.querySelector('#tpl-err');
+          body.querySelector('#t-plog-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              const bid = Number(bookSelect.value);
+              const bObj = myBooks.find((b) => b.id === bid);
+              const pageToNum = Number.parseInt(pageInput.value, 10);
+              const willFinish = bObj && bObj.status !== 'finished' && pageToNum >= bObj.total_pages;
+              await apiFetch('/api/teacher/personal/logs', {
+                method: 'POST',
+                body: {
+                  book_id: bid,
+                  page_to: pageToNum,
+                  log_date: body.querySelector('#tpl-date').value,
+                  tag: body.querySelector('#tpl-tag').value,
+                  reflection: body.querySelector('#tpl-reflection').value,
+                },
+              });
+              if (willFinish) {
+                celebrateMilestone(t('celebrate_book_finished'));
+              } else {
+                showToast(t('toast_log_saved'));
+              }
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
+    function openPersonalGoalModal() {
+      const curGoal = Number(data.teacher?.monthly_goal_pages || user.monthly_goal_pages) || 200;
+      openModal({
+        title: t('goal_modal_title'),
+        bodyHtml: `
+          <form id="t-goal-form" class="form-grid">
+            <div id="tg-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="tg-pages-input">${escapeHtml(t('goal_input_lbl'))}</label>
+              <input id="tg-pages-input" class="input" type="number" min="50" max="5000" step="10" required value="${curGoal}" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const errBox = body.querySelector('#tg-err');
+          body.querySelector('#t-goal-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              const goalVal = Number.parseInt(body.querySelector('#tg-pages-input').value, 10);
+              const res = await apiFetch('/api/teacher/personal/goal', {
+                method: 'PATCH',
+                body: { monthly_goal_pages: goalVal },
+              });
+              user.monthly_goal_pages = res.monthly_goal_pages;
+              showToast(t('goal_saved_toast'));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
     function draw() {
       const { grade_class, summary, students, cart, cart_books, sessions, appreciation } = data;
+      const myStats = data.my_stats || {
+        streak_days: 0,
+        books_finished: 0,
+        total_pages_logged: 0,
+        pages_this_month: 0,
+        weekly_activity: [],
+        badges: [],
+        medal_summary: null,
+        medal: null,
+      };
+      const myBooks = data.my_books || [];
+      const myLogs = data.my_logs || [];
+      const teacherFeed = data.teacher_feed || [];
+      const userWithMedal = {
+        ...user,
+        medal: data.teacher?.medal || myStats.medal || null,
+      };
 
       const navItems = [
         { id: 'selasa', icon: 'bookOpen', label: t('t_tab_selasa') },
+        { id: 'my-reading', icon: 'award', label: t('t_tab_my_reading') },
+        { id: 'teacher-feed', icon: 'message', label: t('t_tab_teacher_feed'), badge: teacherFeed.length },
         { id: 'cart', icon: 'cart', label: t('nav_cart_short'), badge: cart_books.length },
         { id: 'students', icon: 'users', label: t('nav_students_short'), badge: students.length },
         { id: 'wall', icon: 'tv', label: t('t_tab_wall') },
       ];
       const featureItems = [
         { id: 'session', icon: 'megaphone', label: t('nav_teacher_session'), accent: true },
+        { id: 'log-personal', icon: 'book', label: t('btn_log_reading') },
         { id: 'add-student', icon: 'plus', label: t('nav_add_student') },
       ];
 
       const roleText = t('role_teacher_prefix', { cls: grade_class || '-' });
       const topClassReaders = (appreciation?.top_readers || []).slice(0, 3);
+      const myGoalPages = Number(data.teacher?.monthly_goal_pages || user.monthly_goal_pages) || 200;
+      const myMonthPages = Number(myStats.pages_this_month) || 0;
+      const myMonthPct = Math.min(100, Math.round((myMonthPages / Math.max(1, myGoalPages)) * 100));
+
       const rightRailHtml = `
-        ${renderRightProfileCard(user, roleText, [
+        ${renderRightProfileCard(userWithMedal, roleText, [
           { value: summary.total_students, label: t('nav_students_short') },
-          { value: summary.cart_book_count, label: t('nav_cart_short') },
+          { value: `${myStats.streak_days}h`, label: t('kpi_streak') },
         ])}
+        ${renderRightProgressCard({
+          title: t('t_rail_my_progress'),
+          subtitle: t('goal_progress_text', { done: myMonthPages, target: myGoalPages, pct: myMonthPct }),
+          value: myMonthPages,
+          max: myGoalPages,
+          barLabel: `${myStats.books_finished} ${t('kpi_books_finished')} · ${myStats.total_pages_logged} ${t('th_pages')}`,
+          actionHtml: `<button type="button" class="btn btn-ghost btn-sm" id="btn-t-edit-goal">${escapeHtml(t('goal_edit_btn'))}</button>`,
+        })}
         ${renderRightProgressCard({
           title: t('rail_class_progress'),
           subtitle: t('rail_checked_today', {
@@ -567,7 +871,7 @@ window.RabbitTeacherView = (() => {
                   <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 13) : `#${idx + 1}`}</span>
                   ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                   <div class="rail-mini-info">
-                    <strong>${escapeHtml(r.full_name)}</strong>
+                    <strong>${escapeHtml(r.full_name)} ${renderMedalBadge(r.medal, 'sm')}</strong>
                     <small>${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</small>
                   </div>
                 </div>
@@ -721,6 +1025,219 @@ window.RabbitTeacherView = (() => {
               }
             </section>
           `
+              : activeTab === 'my-reading'
+                ? `
+            <section style="display:grid;gap:20px;">
+              <div class="card card-pad">
+                <div class="section-header" style="margin-bottom:8px;">
+                  <div>
+                    <h2 class="section-title section-heading-row">${svgIcon('award', 19)} <span>${escapeHtml(t('t_my_reading_title'))}</span></h2>
+                    <p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('t_my_reading_sub'))}</p>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-accent btn-sm" id="btn-t-log-personal">${svgIcon('bookOpen', 15)} <span>${escapeHtml(t('btn_log_reading'))}</span></button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-t-add-personal">${escapeHtml(t('btn_add_book'))}</button>
+                  </div>
+                </div>
+                <div class="habit-visuals" style="margin-top:12px;">
+                  ${renderWeeklyBarChart(myStats.weekly_activity || [])}
+                  <div class="habit-days">
+                    ${(myStats.weekly_activity || [])
+                      .map(
+                        (d) => `
+                      <div class="habit-day" title="${escapeHtml(d.date)}: ${d.pages}">
+                        <div class="habit-dot ${d.logged ? 'active' : ''} ${d.isToday ? 'today' : ''}">
+                          ${d.logged ? (d.pages > 0 ? `+${d.pages}` : '✓') : '·'}
+                        </div>
+                        <span class="habit-day-label">${escapeHtml(translateDay(d.label))}</span>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                </div>
+              </div>
+
+              ${renderTieredBadgesSection({
+                title: t('badges_title'),
+                badges: myStats.badges || [],
+                medalSummary: myStats.medal_summary || null,
+                isClan: false,
+              })}
+
+              <div class="student-layout">
+                <section>
+                  <div class="section-header">
+                    <h2 class="section-title">${escapeHtml(t('shelf_title', { count: myBooks.length }))}</h2>
+                  </div>
+                  ${
+                    myBooks.length === 0
+                      ? `<div class="card empty-state"><h4>${escapeHtml(t('empty_shelf_title'))}</h4><p>${escapeHtml(t('empty_shelf_desc'))}</p></div>`
+                      : `
+                    <div class="book-list">
+                      ${myBooks
+                        .map((b) => {
+                          const pct = Math.min(100, Math.round((b.current_page / b.total_pages) * 100));
+                          return `
+                            <article class="card book-card">
+                              <div class="book-spine" style="background:${escapeHtml(b.cover_color)}"></div>
+                              <div class="book-body">
+                                <div class="book-card-row">
+                                  ${renderBookThumb(b.cover_image, b.title, false)}
+                                  <div style="flex:1;min-width:0;">
+                                    <div class="book-top">
+                                      <div>
+                                        <div class="book-title">${escapeHtml(b.title)}</div>
+                                        <div class="book-author">${b.author ? `${escapeHtml(b.author)} · ` : ''}${escapeHtml(b.genre)}</div>
+                                      </div>
+                                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                        ${renderSourceBadge(b.book_source)}
+                                        <span class="badge ${b.status === 'finished' ? 'badge-success' : 'badge-orange'}">${escapeHtml(t(`status_${b.status}`))}</span>
+                                      </div>
+                                    </div>
+                                    <div class="progress-wrap">
+                                      <div class="progress-meta">
+                                        <span>${escapeHtml(t('page_of_total', { cur: b.current_page, total: b.total_pages }))}</span>
+                                        <span>${pct}%</span>
+                                      </div>
+                                      <div class="progress-track">
+                                        <div class="progress-fill ${b.status === 'finished' ? 'finished' : ''}" style="width:${pct}%"></div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                                <div class="book-actions">
+                                  <button type="button" class="btn btn-accent btn-sm" data-tp-log-book="${b.id}">${escapeHtml(t('btn_log_card'))}</button>
+                                  <div style="display:flex;gap:6px;">
+                                    <button type="button" class="btn btn-ghost btn-sm" data-tp-edit-book="${b.id}">${escapeHtml(t('btn_edit'))}</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" data-tp-del-book="${b.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                                  </div>
+                                </div>
+                              </div>
+                            </article>
+                          `;
+                        })
+                        .join('')}
+                    </div>
+                  `
+                  }
+                </section>
+
+                <section>
+                  <div class="section-header">
+                    <h2 class="section-title">${escapeHtml(t('journal_title', { count: myLogs.length }))}</h2>
+                  </div>
+                  ${
+                    myLogs.length === 0
+                      ? `<div class="card empty-state"><h4>${escapeHtml(t('empty_journal_title'))}</h4><p>${escapeHtml(t('empty_journal_desc'))}</p></div>`
+                      : `
+                    <div class="journal-list">
+                      ${myLogs
+                        .map(
+                          (l) => `
+                        <article class="card journal-card">
+                          <div class="book-card-row">
+                            ${renderBookThumb(l.book_cover_image, l.book_title, true)}
+                            <div style="flex:1;min-width:0;">
+                              <div class="journal-head">
+                                <div>
+                                  <div class="journal-book">${escapeHtml(l.book_title)}</div>
+                                  <div class="journal-meta">
+                                    <span>${escapeHtml(formatDate(l.log_date))}</span>
+                                    <span>·</span>
+                                    <span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
+                                    <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>
+                                  </div>
+                                </div>
+                                <button type="button" class="btn btn-ghost btn-sm" data-tp-del-log="${l.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                              </div>
+                              <p class="journal-reflection">${escapeHtml(l.reflection || t('no_written_note'))}</p>
+                              ${renderPeerCommentBox(l, userWithMedal, l.peer_comment_by === user.id)}
+                            </div>
+                          </div>
+                        </article>
+                      `
+                        )
+                        .join('')}
+                    </div>
+                  `
+                  }
+                </section>
+              </div>
+            </section>
+          `
+              : activeTab === 'teacher-feed'
+                ? `
+            <section>
+              <div class="section-header">
+                <div>
+                  <h2 class="section-title section-heading-row">${svgIcon('message', 19)} <span>${escapeHtml(t('t_teacher_feed_title'))}</span></h2>
+                  <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('t_teacher_feed_sub'))}</p>
+                </div>
+              </div>
+              ${
+                teacherFeed.length === 0
+                  ? `<div class="card empty-state"><p>${escapeHtml(t('t_teacher_feed_empty'))}</p></div>`
+                  : `
+                <div class="feed-grid">
+                  ${teacherFeed
+                    .map((p) => {
+                      const isOwn = Number(p.user_id) === Number(user.id);
+                      const isMyComment = Number(p.peer_comment_by) === Number(user.id);
+                      const hasOtherComment = Boolean(p.peer_comment) && !isMyComment;
+                      const pct = p.book_total_pages
+                        ? Math.min(100, Math.round((p.book_current_page / p.book_total_pages) * 100))
+                        : 0;
+                      return `
+                        <article class="card journal-card">
+                          <div class="book-card-row">
+                            ${renderBookThumb(p.book_cover_image, p.book_title, false)}
+                            <div style="flex:1;min-width:0;">
+                              <div class="journal-head">
+                                <div class="student-cell">
+                                  ${renderAvatarDot(p.student_name, p.student_color, p.student_avatar_image)}
+                                  <div>
+                                    <div>
+                                      <strong>${escapeHtml(p.student_name)}</strong>
+                                      ${renderMedalBadge(p.student_medal, 'sm')}
+                                      <span class="badge badge-orange" style="margin-left:4px;">${escapeHtml(t('role_teacher_prefix', { cls: p.student_class }))}</span>
+                                    </div>
+                                    <div class="journal-meta">
+                                      <span style="font-weight:700;color:var(--primary);">${escapeHtml(p.book_title)}</span>
+                                      ${p.book_author ? `<span>(${escapeHtml(p.book_author)})</span>` : ''}
+                                      ${renderSourceBadge(p.book_source)}
+                                      <span>·</span>
+                                      <span>${escapeHtml(formatDate(p.log_date))}</span>
+                                      <span>·</span>
+                                      <span>${escapeHtml(t('pages_jump', { from: p.page_from, to: p.page_to, read: p.pages_read }))} (${pct}%)</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <div style="flex-shrink:0;">
+                                  ${
+                                    isOwn
+                                      ? ''
+                                      : isMyComment
+                                        ? `<button type="button" class="btn btn-secondary btn-sm" data-t-peer-comment="${p.id}">${escapeHtml(t('btn_edit_my_comment'))}</button>`
+                                        : hasOtherComment
+                                          ? `<span class="badge badge-neutral">${escapeHtml(t('badge_comment_taken'))}</span>`
+                                          : `<button type="button" class="btn btn-accent btn-sm" data-t-peer-comment="${p.id}">${escapeHtml(t('btn_add_peer_comment'))}</button>`
+                                  }
+                                </div>
+                              </div>
+                              <p class="journal-reflection">${escapeHtml(p.reflection || t('logged_no_note'))}</p>
+                              ${renderPeerCommentBox(p, userWithMedal, isMyComment)}
+                            </div>
+                          </div>
+                        </article>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              `
+              }
+            </section>
+          `
               : activeTab === 'cart'
                 ? `
             <section>
@@ -820,7 +1337,7 @@ window.RabbitTeacherView = (() => {
                         <td>
                           <div class="student-cell">
                             ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
-                            <strong>${escapeHtml(s.full_name)}</strong>
+                            <strong>${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</strong>
                           </div>
                         </td>
                         <td>${s.latest_log ? `${escapeHtml(s.latest_log.mood_reaction || '')} ${escapeHtml(s.latest_log.book_title)}` : '-'}</td>
@@ -899,7 +1416,7 @@ window.RabbitTeacherView = (() => {
                         <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 14) : `#${idx + 1}`}</span>
                         ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                         <div style="flex:1;">
-                          <div style="font-weight:700;">${escapeHtml(r.full_name)}</div>
+                          <div style="font-weight:700;">${escapeHtml(r.full_name)} ${renderMedalBadge(r.medal, 'sm')}</div>
                           <div style="font-size:0.82rem;color:var(--text-muted);">${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</div>
                         </div>
                       </div>
@@ -929,7 +1446,7 @@ window.RabbitTeacherView = (() => {
       `;
 
       root.innerHTML = renderAppShell({
-        user,
+        user: userWithMedal,
         clubInfo,
         greetingTitle: t('t_banner_title', { cls: grade_class }),
         greetingSub: `${roleText} · ${clubInfo.school_name}`,
@@ -948,12 +1465,14 @@ window.RabbitTeacherView = (() => {
         },
         onAction: (actionId) => {
           if (actionId === 'session') openSessionModal();
+          if (actionId === 'log-personal') openPersonalLogModal();
           if (actionId === 'add-student') openAddStudentModal();
         },
       });
 
       root.querySelector('#btn-t-session').addEventListener('click', openSessionModal);
       root.querySelector('#btn-t-add-student').addEventListener('click', openAddStudentModal);
+      root.querySelector('#btn-t-edit-goal')?.addEventListener('click', openPersonalGoalModal);
 
       if (activeTab === 'selasa') {
         root.querySelectorAll('[data-checkin-student]').forEach((btn) => {
@@ -966,6 +1485,80 @@ window.RabbitTeacherView = (() => {
           listSelector: '.journal-list',
           itemSelector: '.journal-card',
           stateKey: 'teacher_sessions',
+        });
+      }
+
+      if (activeTab === 'my-reading') {
+        root.querySelector('#btn-t-log-personal')?.addEventListener('click', () => openPersonalLogModal());
+        root.querySelector('#btn-t-add-personal')?.addEventListener('click', () => openPersonalBookModal());
+
+        root.querySelectorAll('[data-tp-log-book]').forEach((btn) => {
+          btn.addEventListener('click', () => openPersonalLogModal(Number(btn.dataset.tpLogBook)));
+        });
+        root.querySelectorAll('[data-tp-edit-book]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const bk = (data.my_books || []).find((b) => b.id === Number(btn.dataset.tpEditBook));
+            if (bk) openPersonalBookModal(bk);
+          });
+        });
+        root.querySelectorAll('[data-tp-del-book]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.dataset.tpDelBook);
+            const bk = (data.my_books || []).find((b) => b.id === id);
+            if (!confirm(t('confirm_delete_book', { title: bk?.title || '' }))) return;
+            try {
+              await apiFetch(`/api/teacher/personal/books/${id}`, { method: 'DELETE' });
+              showToast(t('toast_book_removed'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+        root.querySelectorAll('[data-tp-del-log]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!confirm(t('confirm_delete_log'))) return;
+            try {
+              await apiFetch(`/api/teacher/personal/logs/${btn.dataset.tpDelLog}`, { method: 'DELETE' });
+              showToast(t('toast_log_deleted'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+        initLazyReflections(root, {
+          listSelector: '.journal-list',
+          itemSelector: '.journal-card',
+          stateKey: 'teacher_personal_journal',
+        });
+      }
+
+      if (activeTab === 'teacher-feed') {
+        root.querySelectorAll('[data-t-peer-comment]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const post = (data.teacher_feed || []).find((p) => p.id === Number(btn.dataset.tPeerComment));
+            if (post) openPeerCommentModal(post, load);
+          });
+        });
+        root.querySelectorAll('[data-delete-peer-comment]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!confirm(t('confirm_delete_comment'))) return;
+            try {
+              await apiFetch(`/api/club/posts/${btn.dataset.deletePeerComment}/comment`, {
+                method: 'DELETE',
+              });
+              showToast(t('toast_comment_deleted'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+        initLazyReflections(root, {
+          listSelector: '.feed-grid',
+          itemSelector: '.journal-card',
+          stateKey: 'teacher_peer_feed',
         });
       }
 

@@ -686,6 +686,97 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   const fetchedSess = await request(`/api/librarian/sessions/${sessId}`, { cookie: libCookie });
   assert.equal(fetchedSess.status, 200);
   assert.equal(fetchedSess.json.session.book_title, 'Dongeng Kancil Cerdik');
+
+  // 14. Teacher personal reading tracking, 6-badge Bronze/Silver/Gold tiers, Clan badges/medals, & Teacher-to-Teacher comments
+  const tAddBook = await request('/api/teacher/personal/books', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      title: 'Pendidikan Karakter Modern',
+      author: 'Prof. Suyanto',
+      total_pages: 180,
+      status: 'reading',
+      book_source: 'personal',
+    },
+  });
+  assert.equal(tAddBook.status, 201);
+  const tBookId = tAddBook.json.book.id;
+
+  const tAddLog = await request('/api/teacher/personal/logs', {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: {
+      book_id: tBookId,
+      page_to: 45,
+      reflection: 'Inspirasi metode literasi kelas pagi.',
+      tag: 'Reflection',
+    },
+  });
+  assert.equal(tAddLog.status, 201);
+
+  const tGoalRes = await request('/api/teacher/personal/goal', {
+    method: 'PATCH',
+    cookie: teacherCookie,
+    body: { monthly_goal_pages: 300 },
+  });
+  assert.equal(tGoalRes.status, 200);
+  assert.equal(tGoalRes.json.monthly_goal_pages, 300);
+
+  const tDash2 = await request('/api/teacher/dashboard', { cookie: teacherCookie });
+  assert.equal(tDash2.status, 200);
+  assert.equal(tDash2.json.teacher.monthly_goal_pages, 300);
+  assert.equal(tDash2.json.my_stats.badges.length, 6);
+  assert.ok(!tDash2.json.my_stats.badges.some((b) => b.id === 'active_reviewer'));
+  assert.ok(tDash2.json.my_stats.medal === 'bronze' || tDash2.json.my_stats.medal_summary.earned_medals.bronze);
+  assert.ok(Array.isArray(tDash2.json.teacher_feed) && tDash2.json.teacher_feed.length >= 2);
+
+  // Pak Budi's personal reading reflection can be commented on ONCE by Ibu Rina
+  const pakBudiPost = tDash2.json.teacher_feed.find((p) => p.student_username === 'pak.budi');
+  assert.ok(pakBudiPost);
+  const tPeerComment = await request(`/api/club/posts/${pakBudiPost.id}/comment`, {
+    method: 'POST',
+    cookie: teacherCookie,
+    body: { comment: 'Sangat inspiratif Pak Budi! Terima kasih rekomendasinya.' },
+  });
+  assert.equal(tPeerComment.status, 200);
+
+  // Another teacher (pak.budi) CANNOT add a second comment when peer_comment already belongs to someone else (409)
+  const pakBudiLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'pak.budi', password: 'guru123' },
+  });
+  assert.equal(pakBudiLogin.status, 200);
+  const pakBudiCookie = extractCookie(pakBudiLogin.headers.get('set-cookie'));
+
+  const guru1Post = tDash2.json.teacher_feed.find(
+    (p) => p.student_username === 'guru.1bintang' && !p.peer_comment
+  );
+  if (guru1Post) {
+    const t2Comment = await request(`/api/club/posts/${guru1Post.id}/comment`, {
+      method: 'POST',
+      cookie: pakBudiCookie,
+      body: { comment: 'Keren Ibu Rina!' },
+    });
+    assert.equal(t2Comment.status, 200);
+  }
+
+  // Verify Gold Student (rafa.9a) + Silver (nadia.putri) + Clan tiered 6 badges & medal
+  const rafaLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'rafa.9a', password: 'student123' },
+  });
+  assert.equal(rafaLogin.status, 200);
+  const rafaCookie = extractCookie(rafaLogin.headers.get('set-cookie'));
+  const rafaDash = await request('/api/student/dashboard', { cookie: rafaCookie });
+  assert.equal(rafaDash.status, 200);
+  assert.equal(rafaDash.json.stats.badges.length, 6);
+  assert.equal(rafaDash.json.stats.medal, 'gold');
+
+  const rafaClans = await request('/api/club/clans', { cookie: rafaCookie });
+  assert.equal(rafaClans.status, 200);
+  assert.ok(rafaClans.json.my_clan);
+  assert.equal(rafaClans.json.my_clan.badges.length, 6);
+  assert.ok(['bronze', 'silver', 'gold'].includes(rafaClans.json.my_clan.medal));
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

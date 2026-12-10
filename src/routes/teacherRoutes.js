@@ -2,8 +2,9 @@ const express = require('express');
 const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, todayISO, recordActivity } = require('../db');
-const { computeStudentStats } = require('../stats');
+const { computeStudentStats, getUserMedalsMap } = require('../stats');
 const { getElementaryClassLeaderboard } = require('../gamification');
+const { attachPersonalReadingRoutes } = require('./personalRoutes');
 
 const ALLOWED_SESSION_TYPES = new Set(['storytelling', 'read_together']);
 const ALLOWED_MOODS = new Set(['', '😍 5★', '😊 4★', '😐 3★', '😢 2★', '😞 1★', '🤩', '😊', '🤔', '👍']);
@@ -178,7 +179,69 @@ function createTeacherRoutes(db, authMiddleware) {
     const totalPagesClass = studentRoster.reduce((acc, s) => acc + s.stats.total_pages_logged, 0);
     const totalBooksFinished = studentRoster.reduce((acc, s) => acc + s.stats.books_finished, 0);
     const totalLogsClass = studentRoster.reduce((acc, s) => acc + s.stats.total_logs, 0);
-    const topReaders = [...studentRoster]
+    const [medalsMap, myStats, myBooks, myLogs, rawTeacherFeed] = await Promise.all([
+      getUserMedalsMap(db),
+      computeStudentStats(db, req.user.id),
+      db.all(
+        `SELECT b.*,
+                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count
+         FROM books b
+         WHERE b.user_id = ?
+         ORDER BY CASE b.status WHEN 'reading' THEN 0 WHEN 'want_to_read' THEN 1 ELSE 2 END, b.updated_at DESC, b.id DESC`,
+        req.user.id
+      ),
+      db.all(
+        `SELECT l.*,
+                b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages,
+                b.cover_color AS book_cover_color, b.cover_image AS book_cover_image,
+                p.full_name AS peer_comment_author, p.grade_class AS peer_comment_class
+         FROM reading_logs l
+         JOIN books b ON b.id = l.book_id
+         LEFT JOIN users p ON p.id = l.peer_comment_by
+         WHERE l.user_id = ?
+         ORDER BY l.log_date DESC, l.id DESC
+         LIMIT 100`,
+        req.user.id
+      ),
+      db.all(
+        `SELECT l.*,
+                'teacher_personal' AS feed_type,
+                u.full_name AS student_name,
+                u.username AS student_username,
+                u.grade_class AS student_class,
+                u.avatar_color AS student_color,
+                u.avatar_image AS student_avatar_image,
+                b.title AS book_title,
+                b.author AS book_author,
+                b.total_pages AS book_total_pages,
+                b.current_page AS book_current_page,
+                b.cover_color AS book_cover_color,
+                b.cover_image AS book_cover_image,
+                b.book_source AS book_source,
+                p.full_name AS peer_comment_author,
+                p.grade_class AS peer_comment_class
+         FROM reading_logs l
+         JOIN users u ON u.id = l.user_id
+         JOIN books b ON b.id = l.book_id
+         LEFT JOIN users p ON p.id = l.peer_comment_by
+         WHERE u.role = 'teacher'
+         ORDER BY l.log_date DESC, l.id DESC
+         LIMIT 50`
+      ),
+    ]);
+
+    const teacherFeed = rawTeacherFeed.map((post) => ({
+      ...post,
+      student_medal: medalsMap.get(Number(post.user_id)) || null,
+      peer_comment_author_medal: post.peer_comment_by ? medalsMap.get(Number(post.peer_comment_by)) || null : null,
+    }));
+
+    const studentRosterWithMedals = studentRoster.map((s) => ({
+      ...s,
+      medal: s.stats?.medal || medalsMap.get(Number(s.id)) || null,
+    }));
+
+    const topReaders = [...studentRosterWithMedals]
       .sort((a, b) => b.stats.total_logs - a.stats.total_logs || b.stats.total_pages_logged - a.stats.total_pages_logged)
       .slice(0, 5)
       .map((s) => ({
@@ -186,6 +249,7 @@ function createTeacherRoutes(db, authMiddleware) {
         full_name: s.full_name,
         avatar_color: s.avatar_color,
         avatar_image: s.avatar_image || '',
+        medal: s.medal || null,
         total_logs: s.stats.total_logs,
         books_finished: s.stats.books_finished,
         total_pages_logged: s.stats.total_pages_logged,
@@ -197,11 +261,15 @@ function createTeacherRoutes(db, authMiddleware) {
     );
 
     res.json({
-      teacher: req.user,
+      teacher: {
+        ...req.user,
+        monthly_goal_pages: Number(req.user.monthly_goal_pages) || 200,
+        medal: myStats.medal || null,
+      },
       grade_class: gradeClass,
       summary: {
-        total_students: studentRoster.length,
-        logged_today_count: studentRoster.filter((s) => s.logged_today).length,
+        total_students: studentRosterWithMedals.length,
+        logged_today_count: studentRosterWithMedals.filter((s) => s.logged_today).length,
         total_sessions: sessions.length,
         total_pages: totalPagesClass,
         total_books_finished: totalBooksFinished,
@@ -209,7 +277,7 @@ function createTeacherRoutes(db, authMiddleware) {
         cart_book_count: cartBooks.length,
         my_class_rank: myClassRank ? myClassRank.rank : null,
       },
-      students: studentRoster,
+      students: studentRosterWithMedals,
       cart,
       cart_books: cartBooks,
       sessions,
@@ -218,8 +286,14 @@ function createTeacherRoutes(db, authMiddleware) {
         top_readers: topReaders,
       },
       elementary_rankings: elemBoard,
+      my_stats: myStats,
+      my_books: myBooks,
+      my_logs: myLogs,
+      teacher_feed: teacherFeed,
     });
   });
+
+  attachPersonalReadingRoutes(router, db, '/personal');
 
   // Add a student to the teacher's class
   router.post('/students', async (req, res) => {

@@ -1670,6 +1670,137 @@ window.RabbitUI = (() => {
     }
   }
 
+  function renderMedalBadge(medal, size = 'sm', withText = false) {
+    if (!medal || (medal !== 'bronze' && medal !== 'silver' && medal !== 'gold')) return '';
+    const { t } = window.RabbitI18n;
+    const label = t(`medal_${medal}`);
+    const px = size === 'lg' ? 30 : size === 'md' ? 23 : 19;
+    const palette =
+      medal === 'gold'
+        ? { outer: '#C58600', light: '#FFE787', mid: '#F6BA19', dark: '#C88400', star: '#FFF9D6', ribbonA: '#0E6042', ribbonB: '#1AA06E' }
+        : medal === 'silver'
+          ? { outer: '#6D7E8F', light: '#F4F8FC', mid: '#C5D2DF', dark: '#7D8E9F', star: '#FFFFFF', ribbonA: '#147A55', ribbonB: '#2E9870' }
+          : { outer: '#8E4E1A', light: '#F3B47C', mid: '#CD7F32', dark: '#9A541C', star: '#FFE8D2', ribbonA: '#147A55', ribbonB: '#D96B27' };
+    const gradId = `rabbit-mdl-${medal}-${size}`;
+    const svg = `
+      <svg width="${px}" height="${px}" viewBox="0 0 28 32" fill="none" xmlns="http://www.w3.org/2000/svg" class="medal-svg">
+        <defs>
+          <linearGradient id="${gradId}" x1="4" y1="8" x2="24" y2="30" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="${palette.light}"/>
+            <stop offset="52%" stop-color="${palette.mid}"/>
+            <stop offset="100%" stop-color="${palette.dark}"/>
+          </linearGradient>
+        </defs>
+        <path d="M8 1L12.5 11H8.2L4.2 1H8Z" fill="${palette.ribbonA}"/>
+        <path d="M20 1L15.5 11H19.8L23.8 1H20Z" fill="${palette.ribbonB}"/>
+        <path d="M12.5 1L14 10L15.5 1H12.5Z" fill="#FFF7EB"/>
+        <circle cx="14" cy="19.5" r="10" fill="url(#${gradId})" stroke="${palette.outer}" stroke-width="1.4"/>
+        <circle cx="14" cy="19.5" r="7.2" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="1"/>
+        <path d="M14 14.3L15.5 17.5L19 18L16.4 20.4L17 23.8L14 22.1L11 23.8L11.6 20.4L9 18L12.5 17.5L14 14.3Z" fill="${palette.star}"/>
+      </svg>
+    `;
+    return `<span class="medal-badge medal-${medal}${withText ? ' with-text' : ''}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${svg}${withText ? `<span>${escapeHtml(label)}</span>` : ''}</span>`;
+  }
+
+  function renderBadgeArtwork(badgeId) {
+    const icons = {
+      finisher: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="m10 10 2 2 4-4"/>',
+      streak: '<path d="M12 2c1.5 3 4.5 5 4.5 9a4.5 4.5 0 1 1-9 0c0-2 .9-3.8 2.2-5.2-.1 1.6.9 2.7 2.3 2.7 0-2.1 0-4.2 0-6.5z"/><path d="M8 20h8"/>',
+      pages: '<path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z"/><path d="M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/><path d="M5 9h3M16 9h3M5 13h3M16 13h3"/>',
+      sessions: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="m9 15 2 2 4-4"/>',
+      bookshelf: '<path d="M4 19h16"/><rect x="5" y="6" width="4" height="13" rx="1"/><rect x="10" y="4" width="4" height="15" rx="1"/><rect x="15" y="7" width="4" height="12" rx="1"/>',
+      monthly: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 7v5l3 2"/>',
+      clan_members: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1.5a4.5 4.5 0 0 1 9 0V20"/><circle cx="16.5" cy="9" r="2.8"/><path d="M15 15.5a4 4 0 0 1 6 3.5v1"/>',
+      clan_pages: '<path d="M4 17V7l8-4 8 4v10l-8 4-8-4z"/><path d="M12 11v10"/><path d="M4 7l8 4 8-4"/>',
+      clan_books: '<path d="M12 2 15 8l6 1-4.4 4.2L17.8 20 12 16.8 6.2 20l1.2-6.8L3 9l6-1z"/>',
+      clan_sessions: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+      clan_active: '<path d="M12 3l7 4v5c0 4.5-3 8.2-7 9.5-4-1.3-7-5-7-9.5V7l7-4z"/><path d="m9.5 12.2 1.8 1.8 3.5-3.8"/>',
+      clan_social: '<path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/><path d="M8.5 10h7M8.5 13h4.5"/>',
+    };
+    const path = icons[badgeId] || icons.finisher;
+    return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+  }
+
+  function renderTieredBadgesSection({ title, badges = [], medalSummary = null, isClan = false }) {
+    if (!badges || !badges.length) return '';
+    const { t } = window.RabbitI18n;
+    const summary = medalSummary || {
+      highest_medal: null,
+      current_tier: 'bronze',
+      earned_medals: { bronze: false, silver: false, gold: false },
+      unlocked_in_tier: badges.filter((b) => b.unlocked).length,
+      total_badges: badges.length,
+    };
+    const tierHintKey = summary.earned_medals?.gold
+      ? 'tier_all_gold_done'
+      : `tier_next_hint_${summary.current_tier || 'bronze'}`;
+    const unlockedCount = badges.filter((b) => b.unlocked).length;
+    const prefix = isClan ? 'cbadge_' : 'badge_';
+
+    return `
+      <section class="card card-pad badges-panel">
+        <div class="section-header" style="margin-bottom:10px;">
+          <div>
+            <h2 class="section-title section-heading-row">
+              ${svgIcon('award', 19)}
+              <span>${escapeHtml(title)}</span>
+              ${summary.highest_medal ? renderMedalBadge(summary.highest_medal, 'md') : ''}
+            </h2>
+            <p style="font-size:0.84rem;color:var(--text-muted);margin-top:3px;">${escapeHtml(t(tierHintKey))}</p>
+          </div>
+          <div class="badges-head-pills">
+            <span class="badge tier-pill tier-${escapeHtml(summary.current_tier || 'bronze')}">${escapeHtml(t(`tier_${summary.current_tier || 'bronze'}`))}</span>
+            <span class="badge badge-green">${escapeHtml(t('badges_unlocked_count', { unlocked: unlockedCount, total: badges.length }))}</span>
+          </div>
+        </div>
+
+        <div class="medal-shelf">
+          ${['bronze', 'silver', 'gold']
+            .map((lvl) => {
+              const hasIt = Boolean(summary.earned_medals && summary.earned_medals[lvl]);
+              return `
+                <div class="medal-shelf-chip ${hasIt ? 'earned' : 'locked'}">
+                  ${renderMedalBadge(lvl, 'md', true)}
+                  ${!hasIt ? `<span class="medal-shelf-lock" title="${escapeHtml(t('badge_locked_label'))}">${svgIcon('lock', 12)}</span>` : '<span class="medal-shelf-check">✓</span>'}
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+
+        <div class="badges-grid">
+          ${badges
+            .map((b) => {
+              const titleText = t(`${prefix}${b.id}_title`);
+              const descText = t(`${prefix}${b.id}_desc`, { target: b.target });
+              const pct = Math.min(100, Math.round(((Number(b.progress) || 0) / Math.max(1, b.target)) * 100));
+              return `
+                <div class="badge-tile ${b.unlocked ? 'unlocked' : 'locked'} tier-${escapeHtml(b.tier || summary.current_tier || 'bronze')}">
+                  <div class="badge-tile-icon-wrap">
+                    <span class="badge-tile-icon">${renderBadgeArtwork(b.id)}</span>
+                    ${
+                      !b.unlocked
+                        ? `<span class="badge-lock-overlay" title="${escapeHtml(t('badge_locked_label'))}" aria-label="${escapeHtml(t('badge_locked_label'))}">${svgIcon('lock', 16)}</span>`
+                        : `<span class="badge-unlocked-check" aria-hidden="true">✓</span>`
+                    }
+                  </div>
+                  <div style="flex:1;min-width:0;">
+                    <div class="badge-tile-title">${escapeHtml(titleText)}</div>
+                    <div class="badge-tile-desc">${escapeHtml(descText)}</div>
+                    <div class="badge-tile-meter">
+                      <div class="badge-tile-bar"><span style="width:${pct}%"></span></div>
+                      <span class="badge-tile-progress">${b.progress}/${b.target}</span>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+    `;
+  }
+
   function renderRightProfileCard(user, roleLabel, metrics = []) {
     const { t } = window.RabbitI18n;
     const bg = escapeHtml(user.avatar_color || '#147A55');
@@ -1690,7 +1821,7 @@ window.RabbitUI = (() => {
             ${avatarHtml}
           </div>
         </div>
-        <div class="rail-profile-name">${escapeHtml(user.full_name)}</div>
+        <div class="rail-profile-name">${escapeHtml(user.full_name)} ${renderMedalBadge(user.medal, 'md')}</div>
         <div class="rail-profile-role">${escapeHtml(roleLabel)}</div>
         ${
           metrics.length
@@ -1938,6 +2069,7 @@ window.RabbitUI = (() => {
               >
                 ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
                 <span class="user-chip-name">${escapeHtml(user.full_name)}</span>
+                ${renderMedalBadge(user.medal, 'sm')}
                 <span class="badge ${user.role === 'librarian' ? 'badge-green' : 'badge-orange'} user-chip-role">
                   ${escapeHtml(roleLabel)}
                 </span>
@@ -2127,6 +2259,7 @@ window.RabbitUI = (() => {
                 <div style="flex:1;min-width:0;">
                   <div class="rank-name-row">
                     <strong>${escapeHtml(r.full_name)}</strong>
+                    ${renderMedalBadge(r.medal, 'sm')}
                     <span class="badge badge-neutral">${escapeHtml(t('role_class_prefix', { cls: r.grade_class || '-' }))}</span>
                     ${
                       r.clan_name
@@ -2182,6 +2315,7 @@ window.RabbitUI = (() => {
                       <div class="clan-name-line">
                         <span class="clan-rank-tag">${medalForRank(c.rank)}</span>
                         <strong>${escapeHtml(c.name)}</strong>
+                        ${renderMedalBadge(c.medal, 'md')}
                         ${isMine ? `<span class="badge badge-success">✓ Klan</span>` : ''}
                       </div>
                       <div class="clan-sub-line">
@@ -2285,6 +2419,9 @@ window.RabbitUI = (() => {
     bindTopbarEvents,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderMedalBadge,
+    renderBadgeArtwork,
+    renderTieredBadgesSection,
     renderHeroIllustration,
     renderWeeklyBarChart,
     celebrateMilestone,
