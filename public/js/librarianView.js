@@ -1267,30 +1267,50 @@ window.RabbitLibrarianView = (() => {
       });
     }
 
-    function openClassLibraryVisitModal(gradeClass) {
-      const clsEntry = (classDirectory || []).find(
-        (c) => String(c.grade_class || '').toLowerCase() === String(gradeClass || '').toLowerCase()
-      );
-      const clsStudentsCount =
-        selectedClassDetail &&
-        String(selectedClassDetail.grade_class || '').toLowerCase() === String(gradeClass || '').toLowerCase()
-          ? (selectedClassDetail.students || []).length
-          : clsEntry
-            ? clsEntry.student_count || 0
-            : 0;
+    function openClassLibraryVisitModal(initialGradeClass = '') {
+      const classPool =
+        classDirectory && classDirectory.length > 0
+          ? classDirectory
+          : (overview?.classes || []).map((name) => ({ grade_class: name, student_count: 0 }));
+      let selectedCls =
+        initialGradeClass ||
+        (classPool[0] && classPool[0].grade_class) ||
+        '';
+
+      const getClassMeta = (clsName) => {
+        const clsEntry = (classDirectory || []).find(
+          (c) => String(c.grade_class || '').toLowerCase() === String(clsName || '').toLowerCase()
+        );
+        const count =
+          selectedClassDetail &&
+          String(selectedClassDetail.grade_class || '').toLowerCase() === String(clsName || '').toLowerCase()
+            ? (selectedClassDetail.students || []).length
+            : clsEntry
+              ? clsEntry.student_count || 0
+              : (overview?.students || []).filter(
+                  (st) => String(st.grade_class || '').toLowerCase() === String(clsName || '').toLowerCase()
+                ).length;
+        return { count };
+      };
+
       const teacherPool =
         (selectedClassDetail && selectedClassDetail.all_teachers) ||
         classDirTeachers ||
         (settings && settings.teachers) ||
         [];
-      const homeroomMatch = teacherPool.find(
-        (tc) => String(tc.grade_class || '').toLowerCase() === String(gradeClass || '').toLowerCase()
-      );
+      const findHomeroom = (clsName) =>
+        teacherPool.find(
+          (tc) => String(tc.grade_class || '').toLowerCase() === String(clsName || '').toLowerCase()
+        );
+      const homeroomMatch = findHomeroom(selectedCls);
+      const initialMeta = getClassMeta(selectedCls);
       let photoCtrl = null;
       const isId = window.RabbitI18n.getLang() === 'id';
 
       openModal({
-        title: t('lib_visit_modal_title', { cls: gradeClass }),
+        title: initialGradeClass
+          ? t('lib_visit_modal_title', { cls: initialGradeClass })
+          : t('lib_visit_btn'),
         wide: true,
         onClose: () => {
           if (photoCtrl) photoCtrl.stopStream();
@@ -1298,9 +1318,25 @@ window.RabbitLibrarianView = (() => {
         bodyHtml: `
           <form id="lib-class-visit-form" class="form-grid">
             <div id="lv-err" class="form-error" style="display:none"></div>
-            <div class="callout-info" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;font-size:0.86rem;color:#14532d;">
-              ${escapeHtml(t('lib_visit_hint', { count: clsStudentsCount }))}
+            <div id="lv-hint-box" class="callout-info" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;font-size:0.86rem;color:#14532d;">
+              ${escapeHtml(t('lib_visit_hint', { count: initialMeta.count }))}
             </div>
+            ${
+              !initialGradeClass
+                ? `
+              <div class="field">
+                <label for="lv-class">${escapeHtml(t('lib_visit_lbl_class'))}</label>
+                <select id="lv-class" class="select" required>
+                  ${classPool
+                    .map(
+                      (c) => `<option value="${escapeHtml(c.grade_class)}" ${String(c.grade_class).toLowerCase() === String(selectedCls).toLowerCase() ? 'selected' : ''}>${escapeHtml(t('role_class_prefix', { cls: c.grade_class }))} (${c.student_count || getClassMeta(c.grade_class).count} siswa)</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+            `
+                : ''
+            }
             <div class="form-row-2">
               <div class="field">
                 <label for="lv-teacher">${escapeHtml(t('lib_visit_lbl_teacher'))}</label>
@@ -1338,14 +1374,30 @@ window.RabbitLibrarianView = (() => {
         onMount: (body, close) => {
           photoCtrl = bindPhotoCaptureControls(body, { prefix: 'lv-photo' });
           const errBox = body.querySelector('#lv-err');
+          const clsSelect = body.querySelector('#lv-class');
+          const teacherSelect = body.querySelector('#lv-teacher');
+          const hintBox = body.querySelector('#lv-hint-box');
+
+          clsSelect?.addEventListener('change', () => {
+            selectedCls = clsSelect.value;
+            const meta = getClassMeta(selectedCls);
+            if (hintBox) hintBox.textContent = t('lib_visit_hint', { count: meta.count });
+            const matchedTc = findHomeroom(selectedCls);
+            if (teacherSelect) {
+              teacherSelect.value = matchedTc ? String(matchedTc.id) : '';
+            }
+          });
+
           body.querySelector('#lib-class-visit-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             errBox.style.display = 'none';
+            const targetClass = clsSelect ? clsSelect.value : initialGradeClass;
+            if (!targetClass) return;
             const shouldOpenReceipt = Boolean(body.querySelector('#lv-open-receipt')?.checked);
             try {
               const teacherVal = body.querySelector('#lv-teacher').value;
               const res = await apiFetch(
-                `/api/librarian/classes/${encodeURIComponent(gradeClass)}/library-visit`,
+                `/api/librarian/classes/${encodeURIComponent(targetClass)}/library-visit`,
                 {
                   method: 'POST',
                   body: {
@@ -1356,9 +1408,9 @@ window.RabbitLibrarianView = (() => {
                   },
                 }
               );
-              showToast(t('lib_visit_toast_saved', { cls: gradeClass, count: res.attendees_recorded || 0 }));
+              showToast(t('lib_visit_toast_saved', { cls: targetClass, count: res.attendees_recorded || 0 }));
               close();
-              if (selectedClassName && selectedClassName.toLowerCase() === gradeClass.toLowerCase()) {
+              if (selectedClassName && selectedClassName.toLowerCase() === targetClass.toLowerCase()) {
                 selectedClassDetail = await apiFetch(
                   `/api/librarian/classes/${encodeURIComponent(selectedClassName)}`
                 );
@@ -1417,7 +1469,7 @@ window.RabbitLibrarianView = (() => {
         { id: 'settings', icon: 'settings', label: t('tab_settings') },
       ];
       const featureItems = [
-        { id: 'log-library-reading', icon: 'bookOpen', label: t('btn_log_library_reading'), accent: true },
+        { id: 'class-library-visit', icon: 'school', label: t('lib_visit_btn'), accent: true },
         { id: 'export-xlsx', icon: 'download', label: t('btn_export_excel') },
         { id: 'export-csv', icon: 'file', label: t('btn_export_csv') },
       ];
@@ -1475,7 +1527,7 @@ window.RabbitLibrarianView = (() => {
               <p>${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</p>
             </div>
             <div class="hero-cta">
-              <button type="button" class="btn btn-accent" id="btn-log-library-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_library_reading'))}</span></button>
+              <button type="button" class="btn btn-accent" id="btn-hero-library-visit">${svgIcon('school', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span></button>
               <button type="button" class="btn btn-secondary" id="btn-open-export-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></button>
               <button type="button" class="btn btn-secondary" id="btn-open-export-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></button>
             </div>
@@ -1507,6 +1559,16 @@ window.RabbitLibrarianView = (() => {
           ${
             activeTab === 'roster'
               ? `
+            <div class="section-header" style="margin-bottom:10px;gap:12px;flex-wrap:wrap;">
+              <div>
+                <h2 class="section-title section-heading-row">${svgIcon('users', 20)} <span>${escapeHtml(t('lib_roster_title'))}</span></h2>
+                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('lib_roster_sub'))}</p>
+              </div>
+              <button type="button" class="btn btn-accent" id="btn-roster-log-reading">
+                ${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('lib_roster_log_btn'))}</span>
+              </button>
+            </div>
+
             <div class="filter-bar">
               <input id="roster-search" class="input" type="search" placeholder="${escapeHtml(t('ph_search_students'))}" value="${escapeHtml(searchQuery)}" />
               <select id="roster-class" class="select">
@@ -1588,10 +1650,15 @@ window.RabbitLibrarianView = (() => {
                             <td style="font-size:0.85rem;color:var(--text-muted);">
                               ${s.stats.last_log_date ? escapeHtml(formatDate(s.stats.last_log_date)) : escapeHtml(t('never'))}
                             </td>
-                            <td style="text-align:right;">
-                              <button type="button" class="btn btn-secondary btn-sm" data-view-student="${s.id}">
-                                ${escapeHtml(t('btn_view_journal'))}
-                              </button>
+                            <td style="text-align:right;white-space:nowrap;">
+                              <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                                <button type="button" class="btn btn-primary btn-sm" data-roster-log-student="${s.id}">
+                                  ${svgIcon('bookOpen', 13)} <span>${escapeHtml(t('lib_roster_row_log_btn'))}</span>
+                                </button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-view-student="${s.id}">
+                                  ${escapeHtml(t('btn_view_journal'))}
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         `;
@@ -1810,11 +1877,14 @@ window.RabbitLibrarianView = (() => {
 
                     return `
                       <section>
-                        <div class="section-header" style="margin-bottom:10px;">
+                        <div class="section-header" style="margin-bottom:10px;gap:12px;flex-wrap:wrap;">
                           <div>
                             <h2 class="section-title section-heading-row">${svgIcon('school', 20)} <span>${escapeHtml(t('lib_classes_title'))}</span></h2>
                             <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('lib_classes_sub'))}</p>
                           </div>
+                          <button type="button" class="btn btn-accent" id="btn-classes-record-visit">
+                            ${svgIcon('award', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span>
+                          </button>
                         </div>
 
                         <div class="filter-bar">
@@ -2409,7 +2479,7 @@ window.RabbitLibrarianView = (() => {
           draw();
         },
         onAction: (actionId) => {
-          if (actionId === 'log-library-reading') openLibraryReadingModal();
+          if (actionId === 'class-library-visit') openClassLibraryVisitModal(selectedClassName || '');
           if (actionId === 'export-xlsx') openExportModal('xlsx');
           if (actionId === 'export-csv') openExportModal('csv');
         },
@@ -2468,12 +2538,18 @@ window.RabbitLibrarianView = (() => {
       });
 
       root
-        .querySelector('#btn-log-library-reading')
-        .addEventListener('click', () => openLibraryReadingModal());
+        .querySelector('#btn-hero-library-visit')
+        ?.addEventListener('click', () => openClassLibraryVisitModal(selectedClassName || ''));
       root.querySelector('#btn-open-export-xlsx')?.addEventListener('click', () => openExportModal('xlsx'));
       root.querySelector('#btn-open-export-csv')?.addEventListener('click', () => openExportModal('csv'));
 
       if (activeTab === 'roster') {
+        root
+          .querySelector('#btn-roster-log-reading')
+          ?.addEventListener('click', () => openLibraryReadingModal());
+        root.querySelectorAll('[data-roster-log-student]').forEach((btn) => {
+          btn.addEventListener('click', () => openLibraryReadingModal(Number(btn.dataset.rosterLogStudent)));
+        });
         const searchEl = root.querySelector('#roster-search');
         searchEl.addEventListener('input', (e) => {
           searchQuery = e.target.value;
@@ -2521,6 +2597,10 @@ window.RabbitLibrarianView = (() => {
         root.querySelector('#lib-classes-level')?.addEventListener('change', (e) => {
           classLevelFilter = e.target.value;
           draw();
+        });
+
+        root.querySelector('#btn-classes-record-visit')?.addEventListener('click', () => {
+          openClassLibraryVisitModal('');
         });
 
         root.querySelectorAll('[data-quick-visit]').forEach((btn) => {

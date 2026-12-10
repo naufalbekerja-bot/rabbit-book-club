@@ -729,6 +729,11 @@ window.RabbitI18n = (() => {
       t_filter_logs_appreciated: 'Appreciated / Replied Only',
       t_badge_librarian_appreciated: 'Librarian Appreciated',
       t_badge_peer_replied: 'Teacher Reply',
+      lib_visit_lbl_class: 'Class',
+      lib_roster_title: 'Student Roster & Individual Library Logs',
+      lib_roster_sub: 'Record individual books read by a student in the library or open their reading journal.',
+      lib_roster_log_btn: '+ Log Student Book Reading',
+      lib_roster_row_log_btn: '+ Log Book',
     },
 
     id: {
@@ -1456,6 +1461,11 @@ window.RabbitI18n = (() => {
       t_filter_logs_appreciated: 'Ada Apresiasi / Balasan',
       t_badge_librarian_appreciated: 'Diapresiasi Pustakawan',
       t_badge_peer_replied: 'Balasan Guru',
+      lib_visit_lbl_class: 'Pilih Kelas',
+      lib_roster_title: 'Daftar Siswa & Catatan Bacaan Individu',
+      lib_roster_sub: 'Catat buku yang dibaca tiap siswa secara individu di perpustakaan atau buka jurnal membacanya.',
+      lib_roster_log_btn: '+ Catat Bacaan Siswa',
+      lib_roster_row_log_btn: '+ Catat Buku',
     },
   };
 
