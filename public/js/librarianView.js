@@ -2969,34 +2969,6 @@ window.RabbitLibrarianView = (() => {
                     </label>
                   </div>
                   <div id="import-classes-preview"></div>
-
-                  <details style="margin-top:14px;">
-                    <summary style="cursor:pointer;font-size:0.85rem;color:var(--text-muted);font-weight:600;">${escapeHtml(t('settings_promote_title'))}</summary>
-                    <form id="promote-class-form" class="form-grid" style="margin-top:10px;">
-                      <div id="pm-err" class="form-error" style="display:none"></div>
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="pm-from">${escapeHtml(t('settings_promote_from'))}</label>
-                          <select id="pm-from" class="select" required>
-                            ${classes
-                              .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(t('role_class_prefix', { cls: c }))}</option>`)
-                              .join('')}
-                          </select>
-                        </div>
-                        <div class="field">
-                          <label for="pm-to">${escapeHtml(t('settings_promote_to'))}</label>
-                          <input id="pm-to" class="input" type="text" required maxlength="40" placeholder="e.g. 2 Bintang / 8A" />
-                        </div>
-                      </div>
-                      <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--text-muted);cursor:pointer;">
-                        <input type="checkbox" id="pm-teachers" />
-                        <span>${escapeHtml(t('settings_promote_teachers'))}</span>
-                      </label>
-                      <div>
-                        <button type="submit" class="btn btn-secondary btn-sm">${escapeHtml(t('settings_promote_btn'))}</button>
-                      </div>
-                    </form>
-                  </details>
                 </div>
               </section>
 
@@ -3595,37 +3567,6 @@ window.RabbitLibrarianView = (() => {
             }
           };
           reader.readAsDataURL(file);
-        });
-
-        root.querySelector('#promote-class-form')?.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const pmErr = root.querySelector('#pm-err');
-          if (pmErr) pmErr.style.display = 'none';
-          const fromCls = root.querySelector('#pm-from')?.value || '';
-          const toCls = root.querySelector('#pm-to')?.value.trim() || '';
-          const updateTeachers = Boolean(root.querySelector('#pm-teachers')?.checked);
-          if (!confirm(t('settings_promote_confirm', { from: fromCls, to: toCls }))) return;
-          try {
-            const res = await apiFetch('/api/librarian/classes/promote', {
-              method: 'POST',
-              body: { from_class: fromCls, to_class: toCls, update_teachers: updateTeachers },
-            });
-            showToast(
-              t('settings_promote_toast', {
-                count: res.moved_students || 0,
-                from: fromCls,
-                to: toCls,
-              })
-            );
-            await load();
-          } catch (err) {
-            if (pmErr) {
-              pmErr.textContent = err.message;
-              pmErr.style.display = 'block';
-            } else {
-              showToast(err.message, true);
-            }
-          }
         });
 
         root.querySelector('#btn-load-demo-nov').addEventListener('click', async () => {
