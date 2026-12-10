@@ -89,17 +89,10 @@ window.RabbitAuthView = (() => {
                       <label for="reg-email">${escapeHtml(t('lbl_email_opt'))}</label>
                       <input id="reg-email" class="input" type="email" placeholder="${escapeHtml(t('ph_email_opt'))}" />
                     </div>
-                    <div class="form-row-2">
-                      <div class="field">
-                        <label for="reg-pw">${escapeHtml(t('lbl_password'))}</label>
-                        <input id="reg-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6'))}" />
-                      </div>
-                      <div class="field">
-                        <label for="reg-code">${escapeHtml(t('lbl_club_code'))}</label>
-                        <input id="reg-code" class="input" type="text" required placeholder="${escapeHtml(t('ph_club_code'))}" />
-                      </div>
+                    <div class="field">
+                      <label for="reg-pw">${escapeHtml(t('lbl_password'))}</label>
+                      <input id="reg-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6'))}" />
                     </div>
-                    <span class="field-hint">${t('signup_code_hint')}</span>
                     <button type="submit" class="btn btn-accent" style="width:100%;margin-top:4px;">
                       ${escapeHtml(t('btn_create_student'))}
                     </button>
@@ -179,7 +172,6 @@ window.RabbitAuthView = (() => {
                 grade_class: root.querySelector('#reg-class').value,
                 email: root.querySelector('#reg-email').value,
                 password: root.querySelector('#reg-pw').value,
-                club_code: root.querySelector('#reg-code').value,
               },
             });
             showToast(t('toast_welcome_club'));

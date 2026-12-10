@@ -3391,30 +3391,55 @@ textarea {
   flex-shrink: 0;
 }
 
+.rank-accordion-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px 5px 12px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  border: 1px solid #c3e4d2;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.rank-accordion-trigger:hover .rank-accordion-pill {
+  background: #d7f1e3;
+  border-color: #9dd4b7;
+}
+
 .rank-accordion-state {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: var(--primary);
+  line-height: 1;
 }
 
 .rank-accordion-chevron {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  background: var(--surface-muted);
-  color: var(--text);
+  background: #ffffff;
+  color: var(--primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.05rem;
-  line-height: 1;
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease;
+  box-shadow: 0 1px 3px rgba(20, 122, 85, 0.14);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, color 0.2s ease;
+}
+
+.rank-accordion.is-open .rank-accordion-pill {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.rank-accordion.is-open .rank-accordion-state {
+  color: #ffffff;
 }
 
 .rank-accordion.is-open .rank-accordion-chevron {
   transform: rotate(180deg);
-  background: var(--primary);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
 }
 
 .rank-accordion-panel {
@@ -4138,4 +4163,98 @@ body.has-live-ticker .global-loader {
   .badges-grid {
     grid-template-columns: 1fr;
   }
+  .class-dir-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Librarian Class Directory Cards & Detail Rows */
+.class-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(295px, 1fr));
+  gap: 14px;
+}
+
+.class-dir-card {
+  width: 100%;
+  text-align: left;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.class-dir-card.is-inactive {
+  border-left-color: #d9822b;
+}
+
+.class-dir-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: #b4dfc7;
+}
+
+.class-dir-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.class-dir-name {
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.class-dir-teacher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.class-dir-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.class-dir-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.class-dir-open {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.class-student-btn {
+  width: 100%;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.class-student-btn:hover {
+  background: var(--primary-soft);
 }

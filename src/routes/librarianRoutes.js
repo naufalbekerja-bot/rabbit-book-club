@@ -9,6 +9,8 @@ const {
   getElementaryClassLeaderboard,
   getAllClassesStudentRankings,
   removeMemberFromClan,
+  getTeacherClassSet,
+  isElementaryClass,
 } = require('../gamification');
 
 const ALLOWED_REACTIONS = new Set(['', '👏', '⭐', '💡', '📖', '🎉']);
@@ -100,7 +102,7 @@ function createLibrarianRoutes(db, authMiddleware) {
        LEFT JOIN users p ON p.id = l.peer_comment_by
        WHERE u.role = 'student' AND l.activity_mode != 'storytelling'
        ORDER BY l.log_date DESC, l.id DESC
-       LIMIT 30`
+       LIMIT 50`
     );
 
     const teacherSessions = await db.all(
@@ -119,12 +121,12 @@ function createLibrarianRoutes(db, authMiddleware) {
        FROM classroom_sessions s
        LEFT JOIN users t ON t.id = s.teacher_id
        ORDER BY s.session_date DESC, s.id DESC
-       LIMIT 15`
+       LIMIT 30`
     );
 
     const recentLogs = [...studentLogs, ...teacherSessions]
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
-      .slice(0, 35);
+      .slice(0, 60);
 
     const [schoolRank, clanRank, sdRank, classBreakdown, allClanMembers] = await Promise.all([
       getSchoolLeaderboards(db, { period, limit: 10 }),
@@ -925,6 +927,278 @@ function createLibrarianRoutes(db, authMiddleware) {
     const nextSeen = Math.min(latestId, Math.max(0, requestedId));
     await setSetting(db, seenKey, String(nextSeen));
     return res.json({ ok: true, seen_id: nextSeen, unread_count: 0 });
+  });
+
+  // Single teacher session formatted for immediate librarian appreciation modal
+  router.get('/sessions/:sessionId', async (req, res) => {
+    const sessionId = Number.parseInt(req.params.sessionId, 10);
+    const row = await db.get(
+      `SELECT s.*,
+              'teacher_session' AS feed_type,
+              s.session_date AS log_date,
+              COALESCE(t.full_name, 'Guru Kelas') AS student_name,
+              COALESCE(t.username, 'teacher') AS student_username,
+              s.grade_class AS student_class,
+              COALESCE(t.avatar_color, '#1F4D3A') AS student_color,
+              s.cover_color AS book_cover_color,
+              s.cover_image AS book_cover_image,
+              'school_library' AS book_source,
+              s.notes AS reflection,
+              'Storytelling / Read Aloud' AS tag
+       FROM classroom_sessions s
+       LEFT JOIN users t ON t.id = s.teacher_id
+       WHERE s.id = ?`,
+      sessionId
+    );
+    if (!row) {
+      return res.status(404).json({ error: 'Classroom session not found.' });
+    }
+    return res.json({ session: row });
+  });
+
+  // Class directory & activity monitor (SD Wali Kelas + SMP/SMA active students & Clans)
+  router.get('/classes', async (_req, res) => {
+    const today = todayISO();
+    const weekStart = shiftDateISO(today, -6);
+
+    const [teachers, students, sessionStats, weekLogsRows, teacherClassSet] = await Promise.all([
+      db.all(
+        `SELECT id, username, full_name, grade_class, avatar_color, avatar_image
+         FROM users
+         WHERE role = 'teacher' AND TRIM(grade_class) != ''
+         ORDER BY LOWER(full_name) ASC`
+      ),
+      db.all(
+        `SELECT id, full_name, grade_class
+         FROM users
+         WHERE role = 'student' AND TRIM(grade_class) != ''`
+      ),
+      db.all(
+        `SELECT LOWER(TRIM(grade_class)) AS cls_key,
+                MAX(TRIM(grade_class)) AS cls_name,
+                COUNT(*) AS sessions_total,
+                SUM(CASE WHEN session_date >= ? THEN 1 ELSE 0 END) AS sessions_week,
+                MAX(session_date) AS last_session_date
+         FROM classroom_sessions
+         WHERE TRIM(grade_class) != ''
+         GROUP BY LOWER(TRIM(grade_class))`,
+        weekStart
+      ),
+      db.all(
+        `SELECT LOWER(TRIM(u.grade_class)) AS cls_key,
+                COUNT(*) AS logs_week,
+                COALESCE(SUM(l.pages_read), 0) AS pages_week,
+                COUNT(DISTINCT l.user_id) AS active_students_week,
+                MAX(l.log_date) AS last_log_date
+         FROM reading_logs l
+         JOIN users u ON u.id = l.user_id
+         WHERE u.role = 'student' AND TRIM(u.grade_class) != '' AND l.log_date >= ?
+         GROUP BY LOWER(TRIM(u.grade_class))`,
+        weekStart
+      ),
+      getTeacherClassSet(db),
+    ]);
+
+    const allTimeLastLogRows = await db.all(
+      `SELECT LOWER(TRIM(u.grade_class)) AS cls_key, MAX(l.log_date) AS last_log_all
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       WHERE u.role = 'student' AND TRIM(u.grade_class) != ''
+       GROUP BY LOWER(TRIM(u.grade_class))`
+    );
+
+    const classMap = new Map();
+    const ensureClass = (rawName) => {
+      const clean = String(rawName || '').trim();
+      if (!clean) return null;
+      const key = clean.toLowerCase();
+      if (!classMap.has(key)) {
+        classMap.set(key, {
+          grade_class: clean,
+          is_elementary: isElementaryClass(clean, teacherClassSet),
+          teachers: [],
+          student_count: 0,
+          active_students_week: 0,
+          logs_week: 0,
+          pages_week: 0,
+          sessions_total: 0,
+          sessions_week: 0,
+          last_session_date: null,
+          last_log_date: null,
+        });
+      }
+      return classMap.get(key);
+    };
+
+    for (const tc of teachers) {
+      const entry = ensureClass(tc.grade_class);
+      if (entry) entry.teachers.push(tc);
+    }
+    for (const st of students) {
+      const entry = ensureClass(st.grade_class);
+      if (entry) entry.student_count += 1;
+    }
+    for (const sr of sessionStats) {
+      const entry = ensureClass(sr.cls_name);
+      if (entry) {
+        entry.sessions_total = Number(sr.sessions_total) || 0;
+        entry.sessions_week = Number(sr.sessions_week) || 0;
+        entry.last_session_date = sr.last_session_date || null;
+      }
+    }
+    const lastLogMap = new Map(allTimeLastLogRows.map((r) => [r.cls_key, r.last_log_all || null]));
+    const weekLogMap = new Map(weekLogsRows.map((r) => [r.cls_key, r]));
+
+    for (const [key, entry] of classMap.entries()) {
+      const wl = weekLogMap.get(key);
+      if (wl) {
+        entry.logs_week = Number(wl.logs_week) || 0;
+        entry.pages_week = Number(wl.pages_week) || 0;
+        entry.active_students_week = Number(wl.active_students_week) || 0;
+      }
+      entry.last_log_date = lastLogMap.get(key) || null;
+      const candidates = [entry.last_session_date, entry.last_log_date].filter(Boolean).sort();
+      entry.last_activity_date = candidates.length ? candidates[candidates.length - 1] : null;
+      entry.is_active = entry.logs_week > 0 || entry.sessions_week > 0;
+    }
+
+    const gradeRank = (clsName, isElem) => {
+      const m = String(clsName).match(/\d+/);
+      const num = m ? Number.parseInt(m[0], 10) : (isElem ? 1 : 99);
+      return (isElem ? 0 : 1000) + num;
+    };
+
+    const classesList = Array.from(classMap.values()).sort(
+      (a, b) =>
+        gradeRank(a.grade_class, a.is_elementary) - gradeRank(b.grade_class, b.is_elementary) ||
+        a.grade_class.localeCompare(b.grade_class)
+    );
+
+    return res.json({ classes: classesList });
+  });
+
+  // Class detail drilldown: SD Selter sessions + student reading progress; SMP/SMA active students + Clans
+  router.get('/classes/:gradeClass', async (req, res) => {
+    const rawClass = decodeURIComponent(req.params.gradeClass || '').trim();
+    if (!rawClass) {
+      return res.status(400).json({ error: 'Class name is required.' });
+    }
+    const teacherClassSet = await getTeacherClassSet(db);
+
+    const [teachers, studentsRaw, sessions, carts, clanRows] = await Promise.all([
+      db.all(
+        `SELECT id, username, full_name, grade_class, avatar_color, avatar_image
+         FROM users
+         WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?)
+         ORDER BY LOWER(full_name) ASC`,
+        rawClass
+      ),
+      db.all(
+        `SELECT id, username, email, full_name, grade_class, avatar_color, avatar_image, created_at
+         FROM users
+         WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)
+         ORDER BY LOWER(full_name) ASC`,
+        rawClass
+      ),
+      db.all(
+        `SELECT s.*,
+                'teacher_session' AS feed_type,
+                s.session_date AS log_date,
+                COALESCE(t.full_name, 'Guru Kelas') AS student_name,
+                COALESCE(t.username, 'teacher') AS student_username,
+                s.grade_class AS student_class,
+                COALESCE(t.avatar_color, '#1F4D3A') AS student_color,
+                s.cover_color AS book_cover_color,
+                s.cover_image AS book_cover_image,
+                'school_library' AS book_source,
+                s.notes AS reflection,
+                'Storytelling / Read Aloud' AS tag
+         FROM classroom_sessions s
+         LEFT JOIN users t ON t.id = s.teacher_id
+         WHERE LOWER(TRIM(s.grade_class)) = LOWER(?)
+         ORDER BY s.session_date DESC, s.id DESC
+         LIMIT 50`,
+        rawClass
+      ),
+      db.all(
+        `SELECT c.*, (SELECT COUNT(*) FROM cart_books cb WHERE cb.cart_id = c.id) AS book_count
+         FROM book_carts c
+         WHERE LOWER(TRIM(c.assigned_class)) = LOWER(?)
+         ORDER BY c.id ASC`,
+        rawClass
+      ),
+      db.all(
+        `SELECT cm.user_id, cm.role AS clan_role, c.id AS clan_id, c.name AS clan_name, c.badge_color AS clan_badge_color
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id`
+      ),
+    ]);
+
+    const clanByUser = new Map(clanRows.map((r) => [Number(r.user_id), r]));
+
+    const canonicalName =
+      (teachers[0] && teachers[0].grade_class) ||
+      (studentsRaw[0] && studentsRaw[0].grade_class) ||
+      (sessions[0] && sessions[0].grade_class) ||
+      rawClass;
+
+    const isElementary = isElementaryClass(canonicalName, teacherClassSet);
+
+    const students = await Promise.all(
+      studentsRaw.map(async (st) => {
+        const [stats, currentBook] = await Promise.all([
+          computeStudentStats(db, st.id),
+          db.get(
+            `SELECT id, title, author, total_pages, current_page, status, cover_color, cover_image
+             FROM books
+             WHERE user_id = ?
+             ORDER BY CASE status WHEN 'reading' THEN 0 WHEN 'finished' THEN 1 ELSE 2 END, updated_at DESC, id DESC
+             LIMIT 1`,
+            st.id
+          ),
+        ]);
+        const clanInfo = clanByUser.get(Number(st.id)) || null;
+        return {
+          ...st,
+          stats,
+          current_book: currentBook || null,
+          clan: clanInfo
+            ? {
+                id: clanInfo.clan_id,
+                name: clanInfo.clan_name,
+                badge_color: clanInfo.clan_badge_color,
+                role: clanInfo.clan_role,
+              }
+            : null,
+        };
+      })
+    );
+
+    const recentLogs = await db.all(
+      `SELECT l.*,
+              'student_log' AS feed_type,
+              u.full_name AS student_name, u.username AS student_username, u.grade_class AS student_class,
+              u.avatar_color AS student_color, u.avatar_image AS student_avatar_image,
+              b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages,
+              b.cover_color AS book_cover_color, b.cover_image AS book_cover_image, b.book_source AS book_source
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       JOIN books b ON b.id = l.book_id
+       WHERE u.role = 'student' AND LOWER(TRIM(u.grade_class)) = LOWER(?) AND l.activity_mode != 'storytelling'
+       ORDER BY l.log_date DESC, l.id DESC
+       LIMIT 35`,
+      rawClass
+    );
+
+    return res.json({
+      grade_class: canonicalName,
+      is_elementary: isElementary,
+      teachers,
+      carts: carts.map((c) => ({ ...c, book_count: Number(c.book_count) || 0 })),
+      sessions,
+      students,
+      recent_logs: recentLogs,
+    });
   });
 
   return router;

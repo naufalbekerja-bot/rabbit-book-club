@@ -152,9 +152,15 @@ window.RabbitLibrarianView = (() => {
   }
 
   function render(root, user, clubInfo, onLogout) {
-    let activeTab = sessionStorage.getItem('rabbit_librarian_tab') || 'roster'; // 'roster' | 'feed' | 'rankings' | 'settings'
+    let activeTab = sessionStorage.getItem('rabbit_librarian_tab') || 'roster'; // 'roster' | 'classes' | 'feed' | 'rankings' | 'settings'
     let overview = null;
     let settings = null;
+    let classDirectory = [];
+    let classSearchQuery = '';
+    let classLevelFilter = 'all';
+    let selectedClassName = '';
+    let selectedClassDetail = null;
+    let teacherSearchQuery = '';
     let searchQuery = '';
     let classFilter = 'all';
     let activityFilter = 'all';
@@ -189,8 +195,10 @@ window.RabbitLibrarianView = (() => {
             </div>
             <div class="rank-accordion-right">
               ${countBadge ? `<span class="badge badge-neutral">${escapeHtml(countBadge)}</span>` : ''}
-              <span class="rank-accordion-state" data-acc-state="${escapeHtml(id)}">${escapeHtml(isOpen ? t('acc_close_hint') : t('acc_open_hint'))}</span>
-              <span class="rank-accordion-chevron" aria-hidden="true">⌄</span>
+              <span class="rank-accordion-pill">
+                <span class="rank-accordion-state" data-acc-state="${escapeHtml(id)}">${escapeHtml(isOpen ? t('acc_close_hint') : t('acc_open_hint'))}</span>
+                <span class="rank-accordion-chevron" aria-hidden="true">${svgIcon('chevronDown', 15)}</span>
+              </span>
             </div>
           </button>
           <div class="rank-accordion-panel">
@@ -205,13 +213,35 @@ window.RabbitLibrarianView = (() => {
     }
 
     async function load() {
-      const [ov, st] = await Promise.all([
+      const [ov, st, clsRes] = await Promise.all([
         apiFetch(`/api/librarian/overview?period=${encodeURIComponent(rankPeriod)}`),
         apiFetch('/api/librarian/settings'),
+        apiFetch('/api/librarian/classes'),
       ]);
       overview = ov;
       settings = st;
+      classDirectory = clsRes.classes || [];
+      if (selectedClassName) {
+        try {
+          selectedClassDetail = await apiFetch(`/api/librarian/classes/${encodeURIComponent(selectedClassName)}`);
+        } catch {
+          selectedClassName = '';
+          selectedClassDetail = null;
+        }
+      }
       draw();
+    }
+
+    async function openClassDetail(gradeClass) {
+      try {
+        selectedClassName = gradeClass;
+        selectedClassDetail = await apiFetch(`/api/librarian/classes/${encodeURIComponent(gradeClass)}`);
+        activeTab = 'classes';
+        sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+        draw();
+      } catch (err) {
+        showToast(err.message, true);
+      }
     }
 
     function openRenameClanModal(clan) {
@@ -1296,6 +1326,7 @@ window.RabbitLibrarianView = (() => {
 
       const navItems = [
         { id: 'roster', icon: 'users', label: t('nav_roster_short'), badge: overview.students.length },
+        { id: 'classes', icon: 'school', label: t('nav_classes_short'), badge: classDirectory.length },
         { id: 'feed', icon: 'message', label: t('nav_lib_feed_short'), badge: recent_logs.length },
         { id: 'rankings', icon: 'trophy', label: t('lib_tab_rankings') },
         { id: 'settings', icon: 'settings', label: t('tab_settings') },
@@ -1356,12 +1387,7 @@ window.RabbitLibrarianView = (() => {
             ${renderHeroIllustration()}
             <div>
               <h1>${escapeHtml(t('lib_banner_title', { club: settings.club_name }))}</h1>
-              <p>
-                ${escapeHtml(settings.school_name)} · ${escapeHtml(t('lib_join_code_label'))}
-                <strong style="background:rgba(255,255,255,0.16);padding:2px 8px;border-radius:6px;">
-                  ${escapeHtml(settings.club_code)}
-                </strong>
-              </p>
+              <p>${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</p>
             </div>
             <div class="hero-cta">
               <button type="button" class="btn btn-accent" id="btn-log-library-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_library_reading'))}</span></button>
@@ -1492,6 +1518,215 @@ window.RabbitLibrarianView = (() => {
               }
             </div>
           `
+              : activeTab === 'classes'
+                ? (() => {
+                    if (selectedClassName && selectedClassDetail) {
+                      const d = selectedClassDetail;
+                      return `
+                        <section style="display:grid;gap:18px;">
+                          <div>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-class-back">← ${escapeHtml(t('lib_classes_back'))}</button>
+                          </div>
+
+                          <div class="card card-pad class-detail-head">
+                            <div class="section-header" style="margin-bottom:8px;">
+                              <div>
+                                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                  <h2 class="section-title">${escapeHtml(t('role_class_prefix', { cls: d.grade_class }))}</h2>
+                                  <span class="badge ${d.is_elementary ? 'badge-orange' : 'badge-green'}">${escapeHtml(d.is_elementary ? t('lib_class_sd_tag') : t('lib_class_sec_tag'))}</span>
+                                </div>
+                                ${
+                                  d.teachers && d.teachers.length
+                                    ? `<p style="margin-top:6px;font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('lib_classes_homeroom'))} <strong>${escapeHtml(d.teachers.map((tc) => tc.full_name).join(', '))}</strong></p>`
+                                    : d.is_elementary
+                                      ? `<p style="margin-top:6px;font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('lib_classes_no_teacher'))}</p>`
+                                      : ''
+                                }
+                              </div>
+                              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                <span class="badge badge-neutral">${escapeHtml(t('lib_classes_students_title', { count: (d.students || []).length }))}</span>
+                                ${(d.carts || []).map((ct) => `<span class="badge badge-library">${escapeHtml(ct.name)} (${ct.book_count})</span>`).join('')}
+                              </div>
+                            </div>
+                          </div>
+
+                          ${
+                            d.is_elementary
+                              ? `
+                            <div class="card card-pad">
+                              <h3 class="section-title section-heading-row" style="margin-bottom:14px;">${svgIcon('megaphone', 18)} <span>${escapeHtml(t('lib_classes_sd_sessions_title'))}</span></h3>
+                              ${
+                                (d.sessions || []).length === 0
+                                  ? `<p style="color:var(--text-muted);font-size:0.9rem;">${escapeHtml(t('lib_classes_sd_sessions_empty'))}</p>`
+                                  : `
+                                <div class="journal-list">
+                                  ${d.sessions
+                                    .map(
+                                      (s) => `
+                                    <article class="card journal-card">
+                                      <div class="book-card-row">
+                                        ${renderBookThumb(s.cover_image, s.book_title, true)}
+                                        <div style="flex:1;min-width:0;">
+                                          <div class="journal-head">
+                                            <div>
+                                              <div class="journal-book">${escapeHtml(s.book_title)}${s.book_author ? ` · ${escapeHtml(s.book_author)}` : ''}</div>
+                                              <div class="journal-meta">
+                                                <span>${escapeHtml(formatDate(s.log_date))}</span>
+                                                <span>·</span>
+                                                <span>${escapeHtml(s.student_name)}</span>
+                                                <span class="badge badge-orange">${escapeHtml(t('t_badge_teacher_readaloud', { count: s.present_count || 0 }))}</span>
+                                              </div>
+                                            </div>
+                                            <button type="button" class="btn btn-secondary btn-sm" data-class-session-fb="${s.id}">
+                                              ${escapeHtml(s.librarian_note || s.librarian_reaction ? t('btn_edit_note') : t('btn_encourage'))}
+                                            </button>
+                                          </div>
+                                          <p class="journal-reflection">${escapeHtml(s.reflection || t('logged_no_note'))}</p>
+                                          ${
+                                            s.librarian_note || s.librarian_reaction
+                                              ? `
+                                            <div class="librarian-reply">
+                                              <div class="librarian-reply-label">${escapeHtml(s.librarian_reaction || '') || svgIcon('book', 14)} ${escapeHtml(t('librarian_note_label'))}</div>
+                                              <div>${escapeHtml(s.librarian_note)}</div>
+                                            </div>
+                                          `
+                                              : ''
+                                          }
+                                        </div>
+                                      </div>
+                                    </article>
+                                  `
+                                    )
+                                    .join('')}
+                                </div>
+                              `
+                              }
+                            </div>
+                          `
+                              : ''
+                          }
+
+                          <div class="card card-pad">
+                            <h3 class="section-title section-heading-row" style="margin-bottom:14px;">${svgIcon('users', 18)} <span>${escapeHtml(t('lib_classes_students_title', { count: (d.students || []).length }))}</span></h3>
+                            ${
+                              (d.students || []).length === 0
+                                ? `<p style="color:var(--text-muted);">${escapeHtml(t('lib_class_no_students'))}</p>`
+                                : `
+                              <div class="rank-list">
+                                ${d.students
+                                  .map((st) => {
+                                    const b = st.current_book;
+                                    const pct = b ? Math.min(100, Math.round((b.current_page / b.total_pages) * 100)) : 0;
+                                    return `
+                                      <button type="button" class="rank-row class-student-btn" data-class-view-student="${st.id}">
+                                        ${renderAvatarDot(st.full_name, st.avatar_color, st.avatar_image)}
+                                        <div style="flex:1;min-width:0;text-align:left;">
+                                          <div class="rank-name-row">
+                                            <strong>${escapeHtml(st.full_name)}</strong>
+                                            <span style="font-size:0.78rem;color:var(--text-muted);">@${escapeHtml(st.username)}</span>
+                                            ${
+                                              !d.is_elementary
+                                                ? st.clan
+                                                  ? `<span class="badge" style="background:${escapeHtml(st.clan.badge_color || '#1F4D3A')}18;color:${escapeHtml(st.clan.badge_color || '#1F4D3A')};">${svgIcon('shield', 12)} ${escapeHtml(st.clan.name)}</span>`
+                                                  : `<span class="badge badge-neutral">${escapeHtml(t('lib_classes_no_clan'))}</span>`
+                                                : ''
+                                            }
+                                          </div>
+                                          <div class="clan-sub-line">
+                                            ${
+                                              b
+                                                ? `<span>${svgIcon('book', 12)} ${escapeHtml(b.title)} (${b.current_page}/${b.total_pages} · ${pct}%)</span>`
+                                                : `<span>${escapeHtml(t('no_books_yet'))}</span>`
+                                            }
+                                            <span>·</span>
+                                            <span>${escapeHtml(t('rank_unit_books', { count: st.stats.books_finished }))}</span>
+                                            <span>·</span>
+                                            <span>${escapeHtml(t('rank_unit_pages', { count: st.stats.total_pages_logged }))}</span>
+                                          </div>
+                                        </div>
+                                        <span class="btn btn-secondary btn-sm">${escapeHtml(t('btn_view_journal'))}</span>
+                                      </button>
+                                    `;
+                                  })
+                                  .join('')}
+                              </div>
+                            `
+                            }
+                          </div>
+                        </section>
+                      `;
+                    }
+
+                    const qCls = classSearchQuery.trim().toLowerCase();
+                    const visibleClasses = classDirectory.filter((c) => {
+                      if (classLevelFilter === 'sd' && !c.is_elementary) return false;
+                      if (classLevelFilter === 'sec' && c.is_elementary) return false;
+                      if (!qCls) return true;
+                      const tNames = (c.teachers || []).map((tc) => tc.full_name.toLowerCase()).join(' ');
+                      return c.grade_class.toLowerCase().includes(qCls) || tNames.includes(qCls);
+                    });
+
+                    return `
+                      <section>
+                        <div class="section-header" style="margin-bottom:10px;">
+                          <div>
+                            <h2 class="section-title section-heading-row">${svgIcon('school', 20)} <span>${escapeHtml(t('lib_classes_title'))}</span></h2>
+                            <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('lib_classes_sub'))}</p>
+                          </div>
+                        </div>
+
+                        <div class="filter-bar">
+                          <input id="lib-classes-search" class="input" type="search" placeholder="${escapeHtml(t('lib_classes_search_ph'))}" value="${escapeHtml(classSearchQuery)}" />
+                          <select id="lib-classes-level" class="select">
+                            <option value="all" ${classLevelFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('lib_classes_filter_all'))}</option>
+                            <option value="sd" ${classLevelFilter === 'sd' ? 'selected' : ''}>${escapeHtml(t('lib_classes_filter_sd'))}</option>
+                            <option value="sec" ${classLevelFilter === 'sec' ? 'selected' : ''}>${escapeHtml(t('lib_classes_filter_sec'))}</option>
+                          </select>
+                        </div>
+
+                        ${
+                          visibleClasses.length === 0
+                            ? `<div class="card empty-state"><p>${escapeHtml(t('lib_classes_empty'))}</p></div>`
+                            : `
+                          <div class="class-dir-grid">
+                            ${visibleClasses
+                              .map(
+                                (c) => `
+                              <button type="button" class="card class-dir-card ${c.is_active ? 'is-active' : 'is-inactive'}" data-open-class="${escapeHtml(c.grade_class)}">
+                                <div class="class-dir-top">
+                                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                    <strong class="class-dir-name">${escapeHtml(t('role_class_prefix', { cls: c.grade_class }))}</strong>
+                                    <span class="badge ${c.is_elementary ? 'badge-orange' : 'badge-green'}">${escapeHtml(c.is_elementary ? t('lib_class_sd_tag') : t('lib_class_sec_tag'))}</span>
+                                  </div>
+                                  <span class="badge ${c.is_active ? 'badge-success' : 'badge-neutral'}">
+                                    ${escapeHtml(c.is_active ? t('lib_classes_active_badge') : t('lib_classes_inactive_badge'))}
+                                  </span>
+                                </div>
+                                ${
+                                  c.is_elementary
+                                    ? `<div class="class-dir-teacher">${svgIcon('graduation', 14)} <span>${escapeHtml(c.teachers && c.teachers.length ? `${t('lib_classes_homeroom')} ${c.teachers.map((tc) => tc.full_name).join(', ')}` : t('lib_classes_no_teacher'))}</span></div>`
+                                    : ''
+                                }
+                                <div class="class-dir-metrics">
+                                  <span>${svgIcon('users', 13)} ${escapeHtml(t('lib_classes_active_students', { active: c.active_students_week, total: c.student_count }))}</span>
+                                  <span>·</span>
+                                  <span>${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: c.pages_week }))}</span>
+                                  ${c.is_elementary ? `<span>·</span><span>${escapeHtml(t('lib_classes_sessions_stat', { count: c.sessions_total }))}</span>` : ''}
+                                </div>
+                                <div class="class-dir-foot">
+                                  <span>${escapeHtml(t('lib_classes_last_activity'))} ${c.last_activity_date ? escapeHtml(formatDate(c.last_activity_date)) : escapeHtml(t('never'))}</span>
+                                  <span class="class-dir-open">${escapeHtml(t('btn_view_journal'))} →</span>
+                                </div>
+                              </button>
+                            `
+                              )
+                              .join('')}
+                          </div>
+                        `
+                        }
+                      </section>
+                    `;
+                  })()
               : activeTab === 'feed'
                 ? (() => {
                     const qFeed = feedSearchQuery.trim().toLowerCase();
@@ -1820,11 +2055,6 @@ window.RabbitLibrarianView = (() => {
                       <label for="set-club">${escapeHtml(t('lbl_club_name'))}</label>
                       <input id="set-club" class="input" type="text" required value="${escapeHtml(settings.club_name)}" />
                     </div>
-                    <div class="field">
-                      <label for="set-code">${escapeHtml(t('lbl_student_join_code'))}</label>
-                      <input id="set-code" class="input" type="text" required value="${escapeHtml(settings.club_code)}" />
-                      <span class="field-hint">${escapeHtml(t('hint_join_code'))}</span>
-                    </div>
                     <div>
                       <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_club_settings'))}</button>
                     </div>
@@ -1841,13 +2071,28 @@ window.RabbitLibrarianView = (() => {
               <section style="display:grid;gap:20px;">
                 <div class="card card-pad">
                   <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_teachers_title'))}</h2>
+                  <div style="margin-bottom:14px;">
+                    <input id="lib-teacher-search" class="input" type="search" placeholder="${escapeHtml(t('settings_teacher_search_ph'))}" value="${escapeHtml(teacherSearchQuery)}" />
+                  </div>
                   <div style="display:grid;gap:8px;margin-bottom:16px;">
-                    ${
-                      (settings.teachers || []).length === 0
-                        ? `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_no_teachers'))}</p>`
-                        : (settings.teachers || [])
-                            .map(
-                              (tc) => `
+                    ${(() => {
+                      const allTeachers = settings.teachers || [];
+                      const qTc = teacherSearchQuery.trim().toLowerCase();
+                      if (!qTc) {
+                        return `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_teacher_search_hint', { total: allTeachers.length }))}</p>`;
+                      }
+                      const matched = allTeachers.filter(
+                        (tc) =>
+                          String(tc.full_name || '').toLowerCase().includes(qTc) ||
+                          String(tc.username || '').toLowerCase().includes(qTc) ||
+                          String(tc.grade_class || '').toLowerCase().includes(qTc)
+                      );
+                      if (!matched.length) {
+                        return `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_teacher_no_match', { query: teacherSearchQuery }))}</p>`;
+                      }
+                      return matched
+                        .map(
+                          (tc) => `
                         <div class="settings-row-item" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;gap:8px;">
                           <div>
                             <strong>${escapeHtml(tc.full_name)}</strong>
@@ -1859,9 +2104,9 @@ window.RabbitLibrarianView = (() => {
                           </div>
                         </div>
                       `
-                            )
-                            .join('')
-                    }
+                        )
+                        .join('');
+                    })()}
                   </div>
 
                   <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_teacher_title'))}</h3>
@@ -1937,22 +2182,8 @@ window.RabbitLibrarianView = (() => {
                 </div>
 
                 <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_librarians_title'))}</h2>
-                  <div style="display:grid;gap:8px;margin-bottom:18px;">
-                    ${settings.librarians
-                      .map(
-                        (lib) => `
-                      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
-                        <div>
-                          <strong>${escapeHtml(lib.full_name)}</strong>
-                          <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(lib.username)}</div>
-                        </div>
-                        <span class="badge badge-green">${escapeHtml(t('role_librarian'))}</span>
-                      </div>
-                    `
-                      )
-                      .join('')}
-                  </div>
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_librarians_title'))}</h2>
+                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_lib_count_hint', { total: (settings.librarians || []).length }))}</p>
 
                   <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_lib_title'))}</h3>
                   <form id="add-librarian-form" class="form-grid">
@@ -2005,7 +2236,7 @@ window.RabbitLibrarianView = (() => {
           if (actionId === 'export-xlsx') openExportModal('xlsx');
           if (actionId === 'export-csv') openExportModal('csv');
         },
-        onNotifClick: (notif) => {
+        onNotifClick: async (notif) => {
           if (!notif) return;
           if (
             notif.event_type === 'clan_create' ||
@@ -2016,6 +2247,29 @@ window.RabbitLibrarianView = (() => {
             openRankSections.clans = true;
             sessionStorage.setItem('rabbit_librarian_tab', activeTab);
             draw();
+          } else if (notif.event_type === 'selasa_literasi') {
+            activeTab = 'feed';
+            sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+            draw();
+            let sessObj = recent_logs.find(
+              (l) =>
+                l.feed_type === 'teacher_session' &&
+                ((notif.target_id && Number(l.id) === Number(notif.target_id)) ||
+                  (l.book_title === notif.target_title && l.student_class === notif.actor_class))
+            );
+            if (!sessObj && notif.target_id) {
+              try {
+                const res = await apiFetch(`/api/librarian/sessions/${notif.target_id}`);
+                sessObj = res.session;
+              } catch {
+                // ignore
+              }
+            }
+            if (sessObj) {
+              openFeedbackModal(sessObj, load);
+            }
+          } else if (notif.event_type === 'teacher_checkin' && notif.target_id) {
+            openStudentDetail(Number(notif.target_id));
           } else if (notif.actor_user_id && notif.actor_role === 'student') {
             openStudentDetail(Number(notif.actor_user_id));
           } else {
@@ -2055,6 +2309,49 @@ window.RabbitLibrarianView = (() => {
 
         root.querySelectorAll('[data-view-student]').forEach((btn) => {
           btn.addEventListener('click', () => openStudentDetail(Number(btn.dataset.viewStudent)));
+        });
+      }
+
+      if (activeTab === 'classes') {
+        root.querySelector('#btn-class-back')?.addEventListener('click', () => {
+          selectedClassName = '';
+          selectedClassDetail = null;
+          draw();
+        });
+
+        const clsSearch = root.querySelector('#lib-classes-search');
+        clsSearch?.addEventListener('input', (e) => {
+          classSearchQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          draw();
+          const nextEl = root.querySelector('#lib-classes-search');
+          if (nextEl) {
+            nextEl.focus();
+            if (pos !== null) nextEl.setSelectionRange(pos, pos);
+          }
+        });
+
+        root.querySelector('#lib-classes-level')?.addEventListener('change', (e) => {
+          classLevelFilter = e.target.value;
+          draw();
+        });
+
+        root.querySelectorAll('[data-open-class]').forEach((btn) => {
+          btn.addEventListener('click', () => openClassDetail(btn.dataset.openClass));
+        });
+
+        root.querySelectorAll('[data-class-view-student]').forEach((btn) => {
+          btn.addEventListener('click', () => openStudentDetail(Number(btn.dataset.classViewStudent)));
+        });
+
+        root.querySelectorAll('[data-class-session-fb]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sId = Number(btn.dataset.classSessionFb);
+            const sess = (selectedClassDetail?.sessions || []).find((s) => Number(s.id) === sId);
+            if (sess) {
+              openFeedbackModal(sess, load);
+            }
+          });
         });
       }
 
@@ -2229,7 +2526,6 @@ window.RabbitLibrarianView = (() => {
               body: {
                 school_name: root.querySelector('#set-school').value,
                 club_name: root.querySelector('#set-club').value,
-                club_code: root.querySelector('#set-code').value,
               },
             });
             clubInfo.school_name = updated.school_name;
@@ -2238,6 +2534,18 @@ window.RabbitLibrarianView = (() => {
             await load();
           } catch (err) {
             showToast(err.message, true);
+          }
+        });
+
+        const tcSearchInput = root.querySelector('#lib-teacher-search');
+        tcSearchInput?.addEventListener('input', (e) => {
+          teacherSearchQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          draw();
+          const nextTc = root.querySelector('#lib-teacher-search');
+          if (nextTc) {
+            nextTc.focus();
+            if (pos !== null) nextTc.setSelectionRange(pos, pos);
           }
         });
 

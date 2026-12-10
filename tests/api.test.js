@@ -73,20 +73,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(info.json.club_name, 'Perpustakaan');
   assert.equal(info.json.club_code, undefined);
 
-  // 2. Student registration rejects wrong club code
-  const badReg = await request('/api/auth/register', {
-    method: 'POST',
-    body: {
-      full_name: 'Dewi Lestari',
-      username: 'dewi.lestari',
-      grade_class: '7A',
-      password: 'password123',
-      club_code: 'WRONGCODE',
-    },
-  });
-  assert.equal(badReg.status, 403);
-
-  // 3. Student registration succeeds with valid club code
+  // 2. Student registration works directly without a join code
   const goodReg = await request('/api/auth/register', {
     method: 'POST',
     body: {
@@ -94,7 +81,6 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       username: 'dewi.lestari',
       grade_class: '7A',
       password: 'password123',
-      club_code: 'fridaybook2026', // case-insensitive check
     },
   });
   assert.equal(goodReg.status, 201);
@@ -660,7 +646,6 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       username: 'sari.sd3a',
       grade_class: '3A',
       password: 'password123',
-      club_code: 'fridaybook2026',
     },
   });
   assert.equal(sdReg.status, 201);
@@ -676,6 +661,31 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     headers: { Cookie: libCookie },
   });
   assert.equal(filteredXlsx.status, 200);
+
+  // 13. Librarian Class Directory, SD detail (Selter + wali kelas), SMP/SMA detail (Klans), & session fetch for teacher notifications
+  const classesDir = await request('/api/librarian/classes', { cookie: libCookie });
+  assert.equal(classesDir.status, 200);
+  const class1Bintang = classesDir.json.classes.find((c) => c.grade_class === '1 Bintang');
+  assert.ok(class1Bintang);
+  assert.equal(class1Bintang.is_elementary, true);
+  assert.ok(class1Bintang.teachers.length >= 1);
+
+  const sdClassDetail = await request(`/api/librarian/classes/${encodeURIComponent('1 Bintang')}`, {
+    cookie: libCookie,
+  });
+  assert.equal(sdClassDetail.status, 200);
+  assert.equal(sdClassDetail.json.is_elementary, true);
+  assert.ok(sdClassDetail.json.sessions.length >= 1);
+  assert.ok(sdClassDetail.json.students.length >= 1);
+
+  const smpClassDetail = await request('/api/librarian/classes/7A', { cookie: libCookie });
+  assert.equal(smpClassDetail.status, 200);
+  assert.equal(smpClassDetail.json.is_elementary, false);
+  assert.ok(smpClassDetail.json.students.some((s) => s.full_name === 'Dewi Lestari'));
+
+  const fetchedSess = await request(`/api/librarian/sessions/${sessId}`, { cookie: libCookie });
+  assert.equal(fetchedSess.status, 200);
+  assert.equal(fetchedSess.json.session.book_title, 'Dongeng Kancil Cerdik');
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

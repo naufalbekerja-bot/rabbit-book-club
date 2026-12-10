@@ -38,14 +38,12 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       email = '',
       grade_class = '',
       password = '',
-      club_code = '',
     } = req.body || {};
 
     const cleanName = String(full_name).trim();
     const cleanUsername = String(username).trim().toLowerCase();
     const cleanEmail = String(email).trim().toLowerCase();
     const cleanClass = String(grade_class).trim();
-    const cleanCode = String(club_code).trim();
 
     if (cleanName.length < 2 || cleanName.length > 80) {
       return res.status(400).json({ error: 'Please enter your full name (2–80 characters).' });
@@ -63,13 +61,6 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     }
     if (String(password).length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
-    }
-
-    const activeClubCode = await getSetting(db, 'club_code', 'FRIDAYBOOK2026');
-    if (cleanCode.toUpperCase() !== activeClubCode.toUpperCase()) {
-      return res.status(403).json({
-        error: 'Invalid registration code. Ask your Labschool Cibubur librarian for the current code.',
-      });
     }
 
     const existingUsername = await db.get(

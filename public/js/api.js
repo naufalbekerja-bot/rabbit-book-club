@@ -75,6 +75,7 @@ window.RabbitUI = (() => {
     minimize: '<path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>',
     filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
     calendar: '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+    chevronDown: '<polyline points="6 9 12 15 18 9"/>',
   };
 
   function svgIcon(name, size = 18) {
@@ -85,14 +86,32 @@ window.RabbitUI = (() => {
   function renderHeroIllustration() {
     return `
       <div class="hero-art" aria-hidden="true">
-        <svg viewBox="0 0 220 150" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="152" cy="74" r="56" fill="rgba(255,255,255,0.09)"/>
-          <circle cx="192" cy="36" r="24" fill="rgba(255,255,255,0.07)"/>
-          <path d="M74 108C74 92 89 83 114 87L146 92V44L116 40C91 36 74 46 74 63V108Z" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.34)" stroke-width="2.2" stroke-linejoin="round"/>
-          <path d="M218 108C218 92 203 83 178 87L146 92V44L176 40C201 36 218 46 218 63V108Z" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.34)" stroke-width="2.2" stroke-linejoin="round"/>
-          <path d="M92 56H128M92 67H124M162 56H198M162 67H194" stroke="rgba(255,255,255,0.38)" stroke-width="2" stroke-linecap="round"/>
-          <path d="M62 34L65 42L73 45L65 48L62 56L59 48L51 45L59 42L62 34Z" fill="rgba(255,255,255,0.42)"/>
-          <circle cx="104" cy="24" r="4" fill="rgba(255,255,255,0.35)"/>
+        <svg viewBox="0 0 210 155" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="138" cy="84" r="56" fill="rgba(255,255,255,0.08)" />
+          <circle cx="182" cy="40" r="22" fill="rgba(255,255,255,0.06)" />
+          <!-- Left & Right Rabbit Ears -->
+          <path d="M114 66C106 38 113 18 124 20C134 22 135 45 130 65" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.42)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M121 57C117 42 120 30 124 30" stroke="rgba(255,255,255,0.28)" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M144 65C145 41 154 21 165 24C175 27 171 50 158 68" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.42)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M153 58C155 43 160 33 163 34" stroke="rgba(255,255,255,0.28)" stroke-width="1.8" stroke-linecap="round" />
+          <!-- Soft Rabbit Head -->
+          <ellipse cx="138" cy="88" rx="30" ry="25" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.44)" stroke-width="2.2" />
+          <!-- Round Glasses -->
+          <circle cx="126" cy="85" r="8.5" fill="rgba(255,255,255,0.1)" stroke="rgba(255,255,255,0.52)" stroke-width="2" />
+          <circle cx="150" cy="85" r="8.5" fill="rgba(255,255,255,0.1)" stroke="rgba(255,255,255,0.52)" stroke-width="2" />
+          <path d="M134.5 85H141.5" stroke="rgba(255,255,255,0.52)" stroke-width="2" stroke-linecap="round" />
+          <!-- Smiling Eyes, Nose & Cheek -->
+          <path d="M123 85C124.5 83 127.5 83 129 85" stroke="rgba(255,255,255,0.72)" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M147 85C148.5 83 151.5 83 153 85" stroke="rgba(255,255,255,0.72)" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M136 93L138 95.5L140 93" stroke="rgba(255,255,255,0.68)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="117" cy="93" r="3" fill="rgba(255,255,255,0.22)" />
+          <circle cx="159" cy="93" r="3" fill="rgba(255,255,255,0.22)" />
+          <!-- Open Book in Paws -->
+          <path d="M100 132C100 118 116 111 138 118C160 111 176 118 176 132L172 148C156 142 144 143 138 148C132 143 120 142 104 148L100 132Z" fill="rgba(255,255,255,0.2)" stroke="rgba(255,255,255,0.46)" stroke-width="2.2" stroke-linejoin="round" />
+          <path d="M138 118V148" stroke="rgba(255,255,255,0.4)" stroke-width="1.8" stroke-linecap="round" />
+          <!-- Soft Sparkles -->
+          <path d="M72 42L74.5 48.5L81 51L74.5 53.5L72 60L69.5 53.5L63 51L69.5 48.5L72 42Z" fill="rgba(255,255,255,0.44)" />
+          <circle cx="92" cy="30" r="3.5" fill="rgba(255,255,255,0.34)" />
         </svg>
       </div>
     `;
