@@ -1871,6 +1871,112 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
     await setSetting(db, 'social_comments_migrated_v1', '1');
   }
 
+  async function claimMigrationOnce(migrationKey) {
+    const res = await db.run(
+      `INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING`,
+      migrationKey
+    );
+    return Number(res && res.changes) === 1;
+  }
+
+  // Real-user migrations (always run idempotently regardless of seedDemo flag)
+  // v2 migration: Ensure only username 'librarian' remains demo (fixes accounts named e.g. 'Pak Naufal' / 'labbi')
+  if (await claimMigrationOnce('demo_librarian_split_v2')) {
+    await db.run(
+      `UPDATE users
+       SET is_demo = 1, onboarding_seen = 1
+       WHERE role = 'librarian' AND LOWER(username) = 'librarian'`
+    );
+    await db.run(
+      `UPDATE users
+       SET is_demo = 0
+       WHERE role = 'librarian' AND LOWER(username) != 'librarian'`
+    );
+  }
+
+  // Backfill reading_logs for real users who entered current_page > 0 when adding a book
+  if (await claimMigrationOnce('backfill_book_progress_logs_v1')) {
+    const missingBooks = await db.all(
+      `SELECT b.id, b.user_id, b.current_page, b.status, b.started_at, b.created_at
+       FROM books b
+       JOIN users u ON u.id = b.user_id
+       WHERE COALESCE(u.is_demo, 0) = 0
+         AND b.current_page > 0
+         AND NOT EXISTS (SELECT 1 FROM reading_logs rl WHERE rl.book_id = b.id)`
+    );
+    for (const b of missingBooks) {
+      const rawStarted = String(b.started_at || '').trim();
+      let logDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStarted) ? rawStarted : '';
+      if (!logDate && b.created_at) {
+        const parsed = new Date(b.created_at);
+        if (!Number.isNaN(parsed.getTime())) logDate = parsed.toISOString().slice(0, 10);
+      }
+      if (!logDate) logDate = todayISO();
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+         VALUES (?, ?, ?, 0, ?, ?, '', ?, 'new_book')`,
+        b.user_id,
+        b.id,
+        logDate,
+        b.current_page,
+        b.current_page,
+        b.status === 'finished' ? 'Book Finished' : 'Reflection'
+      );
+    }
+  }
+
+  // Deduplicate accidental double book inserts / concurrent backfill reading_logs rows
+  if (await claimMigrationOnce('dedup_book_progress_logs_v1')) {
+    const parseDbTs = (val) => {
+      const s = String(val || '').trim();
+      if (!s) return NaN;
+      const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? `${s.replace(' ', 'T')}Z` : s;
+      return Date.parse(iso);
+    };
+
+    const realBooks = await db.all(
+      `SELECT b.id, b.user_id, b.title, b.total_pages, b.current_page, b.created_at
+       FROM books b
+       JOIN users u ON u.id = b.user_id
+       WHERE COALESCE(u.is_demo, 0) = 0
+       ORDER BY b.user_id ASC, LOWER(TRIM(b.title)) ASC, b.id ASC`
+    );
+    const seenBookByKey = new Map();
+    for (const b of realBooks) {
+      const bKey = `${b.user_id}|${String(b.title || '').trim().toLowerCase()}|${b.total_pages}|${b.current_page}`;
+      const ts = parseDbTs(b.created_at);
+      const prev = seenBookByKey.get(bKey);
+      if (prev && Number.isFinite(ts) && Number.isFinite(prev.ts) && Math.abs(ts - prev.ts) <= 60000) {
+        await db.run('DELETE FROM books WHERE id = ?', b.id);
+      } else {
+        seenBookByKey.set(bKey, { id: b.id, ts });
+      }
+    }
+
+    const realLogs = await db.all(
+      `SELECT l.id, l.user_id, l.book_id, l.log_date, l.page_from, l.page_to, l.pages_read, l.reflection, l.activity_mode
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       WHERE COALESCE(u.is_demo, 0) = 0
+         AND l.pages_read > 0
+         AND COALESCE(l.activity_mode, 'self') NOT IN ('storytelling', 'library_visit')
+       ORDER BY l.id ASC`
+    );
+    const seenLogKeys = new Set();
+    const dupLogIds = [];
+    for (const r of realLogs) {
+      const key = `${r.user_id}|${r.book_id}|${r.log_date}|${r.page_from}|${r.page_to}|${r.pages_read}|${String(r.reflection || '').trim()}`;
+      if (seenLogKeys.has(key)) {
+        dupLogIds.push(r.id);
+      } else {
+        seenLogKeys.add(key);
+      }
+    }
+    for (const dupId of dupLogIds) {
+      await db.run('DELETE FROM reading_logs WHERE id = ?', dupId);
+    }
+  }
+
   if (!seedDemo) return;
 
   // 2. Mark all seeded demo accounts, demo clans, and demo ticker events with is_demo = 1
@@ -1937,55 +2043,6 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
        WHERE teacher_id IN (SELECT id FROM users WHERE COALESCE(is_demo, 0) = 1)`
     );
     await setSetting(db, 'demo_librarian_split_v1', '1');
-  }
-
-  // 2c. v2 migration: Ensure only username 'librarian' remains demo (fixes accounts named e.g. 'Pak Naufal' / 'labbi')
-  const libSplitV2Flag = await getSetting(db, 'demo_librarian_split_v2', '');
-  if (!libSplitV2Flag) {
-    await db.run(
-      `UPDATE users
-       SET is_demo = 1, onboarding_seen = 1
-       WHERE role = 'librarian' AND LOWER(username) = 'librarian'`
-    );
-    await db.run(
-      `UPDATE users
-       SET is_demo = 0
-       WHERE role = 'librarian' AND LOWER(username) != 'librarian'`
-    );
-    await setSetting(db, 'demo_librarian_split_v2', '1');
-  }
-
-  // 2d. Backfill reading_logs for real users who entered current_page > 0 when adding a book
-  const backfillBookLogsFlag = await getSetting(db, 'backfill_book_progress_logs_v1', '');
-  if (!backfillBookLogsFlag) {
-    const missingBooks = await db.all(
-      `SELECT b.id, b.user_id, b.current_page, b.status, b.started_at, b.created_at
-       FROM books b
-       JOIN users u ON u.id = b.user_id
-       WHERE COALESCE(u.is_demo, 0) = 0
-         AND b.current_page > 0
-         AND NOT EXISTS (SELECT 1 FROM reading_logs rl WHERE rl.book_id = b.id)`
-    );
-    for (const b of missingBooks) {
-      const rawStarted = String(b.started_at || '').trim();
-      let logDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStarted) ? rawStarted : '';
-      if (!logDate && b.created_at) {
-        const parsed = new Date(b.created_at);
-        if (!Number.isNaN(parsed.getTime())) logDate = parsed.toISOString().slice(0, 10);
-      }
-      if (!logDate) logDate = todayISO();
-      await db.run(
-        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
-         VALUES (?, ?, ?, 0, ?, ?, '', ?, 'new_book')`,
-        b.user_id,
-        b.id,
-        logDate,
-        b.current_page,
-        b.current_page,
-        b.status === 'finished' ? 'Book Finished' : 'Reflection'
-      );
-    }
-    await setSetting(db, 'backfill_book_progress_logs_v1', '1');
   }
 
   // 3. Seed sample likes & 7 comments on a Penjelajah Kata demo log so showcase/presentation demonstrates +5 expand

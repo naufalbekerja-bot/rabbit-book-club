@@ -1399,3 +1399,96 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     server.close();
   }
 });
+
+test('Double-click idempotency guard and dedup_book_progress_logs_v1 cleanup remove double counts cleanly', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { initDatabase } = require('../src/db');
+
+  // 1. Rapid duplicate POST /api/student/books & concurrent POST /api/student/logs guard
+  const { server, db, request } = await startTestServer();
+  try {
+    const reg = await request('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Yaquuta Real',
+        username: 'yaquuta.real',
+        grade_class: '7A',
+        password: 'password123',
+      },
+    });
+    assert.equal(reg.status, 201);
+    const cookie = extractCookie(reg.headers.get('set-cookie'));
+
+    const firstBook = await request('/api/student/books', {
+      method: 'POST',
+      cookie,
+      body: { title: 'Bumi Manusia', total_pages: 535, current_page: 372, status: 'reading' },
+    });
+    assert.equal(firstBook.status, 201);
+
+    // Rapid second identical POST /books within 15s returns deduplicated existing book
+    const dupBook = await request('/api/student/books', {
+      method: 'POST',
+      cookie,
+      body: { title: 'Bumi Manusia', total_pages: 535, current_page: 372, status: 'reading' },
+    });
+    assert.equal(dupBook.status, 201);
+    assert.equal(dupBook.json.deduplicated, true);
+    assert.equal(dupBook.json.book.id, firstBook.json.book.id);
+
+    const dash = await request('/api/student/dashboard', { cookie });
+    assert.equal(dash.json.books.length, 1);
+    assert.equal(dash.json.logs.length, 1);
+    assert.equal(dash.json.stats.total_pages_logged, 372);
+  } finally {
+    server.close();
+  }
+
+  // 2. Startup dedup migration removes duplicate reading_logs and same-minute duplicate books
+  const tmpDbPath = path.join(os.tmpdir(), `rabbit-dedup-${Date.now()}.sqlite`);
+  try {
+    const db1 = await initDatabase({ dbPath: tmpDbPath, seedDemo: false });
+    const stuRes = await db1.run(
+      `INSERT INTO users (username, full_name, password_hash, role, grade_class, is_demo)
+       VALUES ('afiqa.dup', 'Afiqa Dup', 'hash', 'student', '7B', 0)`
+    );
+    const uid = stuRes.lastInsertRowid;
+    const b1 = await db1.run(
+      `INSERT INTO books (user_id, title, total_pages, current_page, status, started_at)
+       VALUES (?, 'Aksi Massa', 148, 105, 'reading', '2026-12-11')`,
+      uid
+    );
+    // Simulate concurrent backfill inserting 2 identical logs for the same book
+    await db1.run(
+      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+       VALUES (?, ?, '2026-12-11', 0, 105, 105, '', 'Reflection', 'new_book')`,
+      uid,
+      b1.lastInsertRowid
+    );
+    await db1.run(
+      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+       VALUES (?, ?, '2026-12-11', 0, 105, 105, '', 'Reflection', 'new_book')`,
+      uid,
+      b1.lastInsertRowid
+    );
+    // Reset dedup flag so next initDatabase executes dedup_book_progress_logs_v1 on these existing duplicate rows
+    await db1.run("DELETE FROM settings WHERE key = 'dedup_book_progress_logs_v1'");
+    await db1.close();
+
+    const db2 = await initDatabase({ dbPath: tmpDbPath, seedDemo: false });
+    const logsAfter = await db2.all('SELECT * FROM reading_logs WHERE user_id = ?', uid);
+    assert.equal(logsAfter.length, 1, 'Duplicate reading_logs row must be deleted');
+    assert.equal(logsAfter[0].pages_read, 105);
+    await db2.close();
+  } finally {
+    try {
+      for (const suffix of ['', '-wal', '-shm']) {
+        if (fs.existsSync(`${tmpDbPath}${suffix}`)) fs.rmSync(`${tmpDbPath}${suffix}`, { force: true });
+      }
+    } catch {
+      // Windows WAL file handle may release shortly after process exit
+    }
+  }
+});

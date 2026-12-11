@@ -472,8 +472,11 @@ window.RabbitStudentView = (() => {
           });
 
           const form = body.querySelector('#book-form');
+          const submitBtn = form.querySelector('button[type="submit"]');
           form.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (submitBtn?.disabled) return;
+            if (submitBtn) submitBtn.disabled = true;
             errBox.style.display = 'none';
             const payload = {
               title: body.querySelector('#b-title').value,
@@ -512,6 +515,7 @@ window.RabbitStudentView = (() => {
               close();
               await load();
             } catch (err) {
+              if (submitBtn) submitBtn.disabled = false;
               errBox.textContent = err.message;
               errBox.style.display = 'block';
             }
@@ -632,9 +636,12 @@ window.RabbitStudentView = (() => {
           });
 
           const form = body.querySelector('#log-form');
+          const submitBtn = form.querySelector('button[type="submit"]');
           const errBox = body.querySelector('#log-err');
           form.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (submitBtn?.disabled) return;
+            if (submitBtn) submitBtn.disabled = true;
             errBox.style.display = 'none';
             try {
               const selectedBookId = Number(bookSelect.value);
@@ -664,6 +671,7 @@ window.RabbitStudentView = (() => {
               close();
               await load();
             } catch (err) {
+              if (submitBtn) submitBtn.disabled = false;
               errBox.textContent = err.message;
               errBox.style.display = 'block';
             }

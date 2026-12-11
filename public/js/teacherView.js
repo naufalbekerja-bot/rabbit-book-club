@@ -919,8 +919,12 @@ window.RabbitTeacherView = (() => {
           statusSel.addEventListener('change', syncTeacherFinishedPages);
           totalIn.addEventListener('change', syncTeacherFinishedPages);
           const errBox = body.querySelector('#tpb-err');
-          body.querySelector('#t-pbook-form').addEventListener('submit', async (e) => {
+          const tBookForm = body.querySelector('#t-pbook-form');
+          const tBookSubmitBtn = tBookForm.querySelector('button[type="submit"]');
+          tBookForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (tBookSubmitBtn?.disabled) return;
+            if (tBookSubmitBtn) tBookSubmitBtn.disabled = true;
             errBox.style.display = 'none';
             const payload = {
               title: body.querySelector('#tpb-title').value,
@@ -956,6 +960,7 @@ window.RabbitTeacherView = (() => {
               close();
               await load();
             } catch (err) {
+              if (tBookSubmitBtn) tBookSubmitBtn.disabled = false;
               errBox.textContent = err.message;
               errBox.style.display = 'block';
             }
@@ -1034,8 +1039,12 @@ window.RabbitTeacherView = (() => {
             }
           });
           const errBox = body.querySelector('#tpl-err');
-          body.querySelector('#t-plog-form').addEventListener('submit', async (e) => {
+          const tLogForm = body.querySelector('#t-plog-form');
+          const tLogSubmitBtn = tLogForm.querySelector('button[type="submit"]');
+          tLogForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (tLogSubmitBtn?.disabled) return;
+            if (tLogSubmitBtn) tLogSubmitBtn.disabled = true;
             errBox.style.display = 'none';
             try {
               const bid = Number(bookSelect.value);
@@ -1061,6 +1070,7 @@ window.RabbitTeacherView = (() => {
               close();
               await load();
             } catch (err) {
+              if (tLogSubmitBtn) tLogSubmitBtn.disabled = false;
               errBox.textContent = err.message;
               errBox.style.display = 'block';
             }

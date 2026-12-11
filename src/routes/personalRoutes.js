@@ -160,6 +160,31 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
     const startedAt = finalStatus === 'want_to_read' ? null : today;
     const finishedAt = finalStatus === 'finished' ? today : null;
 
+    // Idempotency guard against accidental double-clicks or retries within 15 seconds
+    const recentDup = await db.get(
+      `SELECT * FROM books
+       WHERE user_id = ? AND LOWER(TRIM(title)) = LOWER(?) AND total_pages = ? AND current_page = ?
+       ORDER BY id DESC LIMIT 1`,
+      req.user.id,
+      cleanTitle,
+      totalPagesNum,
+      currentPageNum
+    );
+    if (recentDup) {
+      const rawTs = String(recentDup.created_at || '').trim();
+      const isoTs = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(rawTs)
+        ? `${rawTs.replace(' ', 'T')}Z`
+        : rawTs;
+      const dupAgeMs = Date.now() - Date.parse(isoTs);
+      if (Number.isFinite(dupAgeMs) && dupAgeMs >= 0 && dupAgeMs <= 15000) {
+        const existingLog = await db.get(
+          'SELECT * FROM reading_logs WHERE book_id = ? ORDER BY id ASC LIMIT 1',
+          recentDup.id
+        );
+        return res.status(201).json({ book: recentDup, initial_log: existingLog || null, deduplicated: true });
+      }
+    }
+
     const result = await db.run(
       `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, rating, started_at, finished_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -425,24 +450,35 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
         ? parsedLogRating
         : Number(book.rating) || 0;
 
-    await db.run(
-      `UPDATE books
-       SET current_page = ?,
-           status = ?,
-           rating = ?,
-           started_at = CASE WHEN started_at IS NULL OR ? < started_at THEN ? ELSE started_at END,
-           finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE finished_at END,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      newCurrent,
-      newStatus,
-      updatedRating,
-      cleanDate,
-      cleanDate,
-      newStatus,
-      cleanDate,
-      bookId
-    );
+    const bookUpdateSql =
+      pagesRead > 0
+        ? `UPDATE books
+           SET current_page = ?,
+               status = ?,
+               rating = ?,
+               started_at = CASE WHEN started_at IS NULL OR ? < started_at THEN ? ELSE started_at END,
+               finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE finished_at END,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND current_page = ?`
+        : `UPDATE books
+           SET current_page = ?,
+               status = ?,
+               rating = ?,
+               started_at = CASE WHEN started_at IS NULL OR ? < started_at THEN ? ELSE started_at END,
+               finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE finished_at END,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`;
+    const bookUpdateParams =
+      pagesRead > 0
+        ? [newCurrent, newStatus, updatedRating, cleanDate, cleanDate, newStatus, cleanDate, bookId, pageFrom]
+        : [newCurrent, newStatus, updatedRating, cleanDate, cleanDate, newStatus, cleanDate, bookId];
+
+    const updBook = await db.run(bookUpdateSql, ...bookUpdateParams);
+    if (pagesRead > 0 && Number(updBook && updBook.changes) === 0) {
+      return res.status(409).json({
+        error: 'Reading progress was already saved. Please refresh your shelf.',
+      });
+    }
 
     const log = await recordBookProgressLog(db, {
       user: req.user,
