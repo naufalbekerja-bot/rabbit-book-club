@@ -935,9 +935,10 @@ function createClubRoutes(db, authMiddleware) {
         `SELECT l.id, l.librarian_note, l.librarian_reaction, COALESCE(l.reviewed_at, l.created_at) AS ts, b.title AS book_title
          FROM reading_logs l
          JOIN books b ON b.id = l.book_id
-         WHERE l.user_id = ? AND (TRIM(l.librarian_note) != '' OR TRIM(l.librarian_reaction) != '')
+         WHERE l.user_id = ? AND COALESCE(l.reviewed_by, 0) != ? AND (TRIM(l.librarian_note) != '' OR TRIM(l.librarian_reaction) != '')
          ORDER BY COALESCE(l.reviewed_at, l.created_at) DESC, l.id DESC
          LIMIT 8`,
+        uid,
         uid
       ),
       db.all(
@@ -1073,10 +1074,11 @@ function createClubRoutes(db, authMiddleware) {
         db.all(
           `SELECT id, grade_class, visit_date, visit_time, student_count, created_at AS ts
            FROM class_library_visits
-           WHERE LOWER(TRIM(grade_class)) = LOWER(?) OR teacher_id = ?
+           WHERE (LOWER(TRIM(grade_class)) = LOWER(?) OR teacher_id = ?) AND COALESCE(recorded_by, 0) != ?
            ORDER BY visit_date DESC, id DESC
            LIMIT 5`,
           req.user.grade_class || '',
+          uid,
           uid
         ),
       ]);

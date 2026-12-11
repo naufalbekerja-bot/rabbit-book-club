@@ -1375,6 +1375,34 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
       'Initial pages entered during Add Book must appear in Umpan Progres'
     );
 
+    // Self-action notification rule: when Indira likes Raka's log, ONLY Raka gets notified (not Indira herself)
+    const rakaLogForLike = indiraOverview.json.recent_logs.find(
+      (l) => l.student_username === 'raka.real.smp' && l.feed_type === 'student_log'
+    );
+    assert.ok(rakaLogForLike);
+    const indiraLike = await request(`/api/club/activities/reading_log/${rakaLogForLike.id}/like`, {
+      method: 'POST',
+      cookie: indiraCookie,
+    });
+    assert.equal(indiraLike.status, 200);
+    assert.equal(indiraLike.json.liked, true);
+
+    const indiraNotifs = await request('/api/librarian/notifications', { cookie: indiraCookie });
+    assert.equal(indiraNotifs.status, 200);
+    assert.ok(
+      !indiraNotifs.json.notifications.some(
+        (n) => n.event_type === 'activity_like' && Number(n.actor_user_id) === Number(indiraLogin.json.user.id)
+      ),
+      'Actor (Indira) must NOT receive her own like notification'
+    );
+
+    const rakaNotifs = await request('/api/club/notifications', { cookie: smpCookie });
+    assert.equal(rakaNotifs.status, 200);
+    assert.ok(
+      rakaNotifs.json.notifications.some((n) => n.event_type === 'activity_like'),
+      'Target post owner (Raka) MUST receive the like notification'
+    );
+
     // 4. Indira Excel export splits students cleanly into Siswa SD / Siswa SMP / Siswa SMA sheets
     const xlsxRes = await fetch(`${baseUrl}/api/librarian/export.xlsx`, {
       headers: { Cookie: indiraCookie },

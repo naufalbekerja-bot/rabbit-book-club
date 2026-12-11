@@ -1443,17 +1443,20 @@ function createLibrarianRoutes(db, authMiddleware) {
     return res.json({ ok: true, ...outcome });
   });
 
-  // Librarian notifications feed + unread dot tracking
+  // Librarian notifications feed + unread dot tracking (excludes actions performed by the viewer themself)
   router.get('/notifications', async (req, res) => {
     const showDemo = canSeeDemoData(req.user);
-    const seenKey = `librarian_notif_seen_${req.user.id}`;
+    const uid = Number(req.user.id);
+    const seenKey = `librarian_notif_seen_${uid}`;
     const seenId = Number.parseInt(await getSetting(db, seenKey, '0'), 10) || 0;
     const rows = await db.all(
       `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_id, target_title, message_id, message_en, created_at
        FROM activity_events
-       ${showDemo ? '' : 'WHERE COALESCE(is_demo, 0) = 0'}
+       WHERE COALESCE(actor_user_id, 0) != ?
+         ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
        ORDER BY id DESC
-       LIMIT 30`
+       LIMIT 30`,
+      uid
     );
     const latestId = rows.length ? Number(rows[0].id) : seenId;
     const notifications = rows.map((r) => ({
@@ -1472,9 +1475,14 @@ function createLibrarianRoutes(db, authMiddleware) {
 
   router.post('/notifications/read', async (req, res) => {
     const showDemo = canSeeDemoData(req.user);
-    const seenKey = `librarian_notif_seen_${req.user.id}`;
+    const uid = Number(req.user.id);
+    const seenKey = `librarian_notif_seen_${uid}`;
     const maxRow = await db.get(
-      `SELECT MAX(id) AS latest_id FROM activity_events ${showDemo ? '' : 'WHERE COALESCE(is_demo, 0) = 0'}`
+      `SELECT MAX(id) AS latest_id
+       FROM activity_events
+       WHERE COALESCE(actor_user_id, 0) != ?
+         ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`,
+      uid
     );
     const latestId = Number(maxRow && maxRow.latest_id) || 0;
     const requestedId = Number.parseInt((req.body && req.body.last_id) || '0', 10) || latestId;
