@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const ExcelJS = require('exceljs');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity } = require('../db');
+const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts } = require('../db');
 const { computeStudentStats, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
@@ -130,7 +130,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     );
 
     const medalsMap = await getUserMedalsMap(db);
-    const recentLogs = [...studentLogs, ...teacherSessions]
+    const mergedRecentLogs = [...studentLogs, ...teacherSessions]
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
       .slice(0, 60)
       .map((l) => ({
@@ -139,12 +139,13 @@ function createLibrarianRoutes(db, authMiddleware) {
           ? medalsMap.get(Number(l.teacher_id)) || null
           : medalsMap.get(Number(l.user_id)) || null,
       }));
+    const recentLogs = await attachSocialToPosts(db, mergedRecentLogs, req.user);
 
     const [schoolRank, clanRank, sdRank, classBreakdown, allClanMembers] = await Promise.all([
-      getSchoolLeaderboards(db, { period, limit: 10 }),
-      getClanLeaderboards(db, period),
-      getElementaryClassLeaderboard(db, period),
-      getAllClassesStudentRankings(db, period),
+      getSchoolLeaderboards(db, { period, limit: 10, viewerUser: req.user }),
+      getClanLeaderboards(db, period, req.user),
+      getElementaryClassLeaderboard(db, period, req.user),
+      getAllClassesStudentRankings(db, period, req.user),
       db.all(
         `SELECT cm.clan_id, cm.role AS clan_role, cm.joined_at,
                 u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color, u.avatar_image
@@ -187,6 +188,7 @@ function createLibrarianRoutes(db, authMiddleware) {
         school_top_points: schoolRank.top_by_points,
         clan_rankings: clanRank.clans,
         elementary_classes: sdRank.classes,
+        elementary_by_grade: sdRank.by_grade || [],
         class_rankings: classBreakdown.classes,
         teacher_rankings: (await getTeacherLeaderboards(db, period)).teachers,
       },

@@ -1,5 +1,5 @@
 const express = require('express');
-const { validateImageDataUrl, recordActivity } = require('../db');
+const { validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts } = require('../db');
 const { getUserMedalsMap } = require('../stats');
 const {
   CLAN_BADGE_COLORS,
@@ -23,7 +23,7 @@ function createClubRoutes(db, authMiddleware) {
       res.status(403).json({ error: 'Only student accounts can join or manage a Klan.' });
       return false;
     }
-    const teacherClassSet = await getTeacherClassSet(db);
+    const teacherClassSet = await getTeacherClassSet(db, req.user);
     if (isElementaryClass(req.user.grade_class, teacherClassSet)) {
       res.status(403).json({ error: 'Klan is only available for SMP & SMA student accounts.' });
       return false;
@@ -33,6 +33,8 @@ function createClubRoutes(db, authMiddleware) {
 
   router.get('/feed', async (req, res) => {
     const isStudent = req.user.role === 'student';
+    const showDemo = canSeeDemoData(req.user);
+    const demoUserFilter = showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0';
     const myClan = isStudent ? await getStudentClanMembership(db, req.user.id) : null;
 
     if (isStudent) {
@@ -65,6 +67,7 @@ function createClubRoutes(db, authMiddleware) {
            WHERE u.role = 'student'
              AND cm.clan_id = ?
              AND l.activity_mode != 'storytelling'
+             ${demoUserFilter}
            ORDER BY l.log_date DESC, l.id DESC
            LIMIT 50`,
           myClan.id
@@ -102,16 +105,22 @@ function createClubRoutes(db, authMiddleware) {
       }
 
       const medalsMap = await getUserMedalsMap(db);
-      return res.json({
-        posts: studentPosts.map((p) => ({
+      const enriched = await attachSocialToPosts(
+        db,
+        studentPosts.map((p) => ({
           ...p,
           student_medal: medalsMap.get(Number(p.user_id)) || null,
         })),
+        req.user
+      );
+      return res.json({
+        posts: enriched,
         in_clan: Boolean(myClan),
         clan: myClan,
       });
     }
 
+    const demoTeacherFilter = showDemo ? '' : 'AND COALESCE(t.is_demo, 0) = 0';
     const [studentPosts, teacherSessions] = await Promise.all([
       db.all(
         `SELECT l.*,
@@ -136,7 +145,7 @@ function createClubRoutes(db, authMiddleware) {
          JOIN users u ON u.id = l.user_id
          JOIN books b ON b.id = l.book_id
          LEFT JOIN users p ON p.id = l.peer_comment_by
-         WHERE u.role = 'student' AND l.activity_mode != 'storytelling'
+         WHERE u.role = 'student' AND l.activity_mode != 'storytelling' ${demoUserFilter}
          ORDER BY l.log_date DESC, l.id DESC
          LIMIT 50`
       ),
@@ -155,13 +164,14 @@ function createClubRoutes(db, authMiddleware) {
                 'Storytelling / Read Aloud' AS tag
          FROM classroom_sessions s
          LEFT JOIN users t ON t.id = s.teacher_id
+         WHERE 1=1 ${demoTeacherFilter}
          ORDER BY s.session_date DESC, s.id DESC
          LIMIT 20`
       ),
     ]);
 
     const medalsMap = await getUserMedalsMap(db);
-    const posts = [...studentPosts, ...teacherSessions]
+    const mergedPosts = [...studentPosts, ...teacherSessions]
       .sort((a, b) => String(b.log_date).localeCompare(String(a.log_date)) || b.id - a.id)
       .slice(0, 60)
       .map((p) => ({
@@ -170,27 +180,139 @@ function createClubRoutes(db, authMiddleware) {
           ? medalsMap.get(Number(p.teacher_id)) || null
           : medalsMap.get(Number(p.user_id)) || null,
       }));
+    const posts = await attachSocialToPosts(db, mergedPosts, req.user);
 
     return res.json({ posts, in_clan: false, clan: null });
   });
 
-  router.post('/posts/:logId/comment', async (req, res) => {
-    const logId = Number.parseInt(req.params.logId, 10);
-    const existing = await db.get('SELECT * FROM reading_logs WHERE id = ?', logId);
+  async function loadTargetActivity(targetType, targetId) {
+    if (targetType === 'teacher_session') {
+      return db.get(
+        `SELECT s.*,
+                'teacher_session' AS feed_type,
+                s.teacher_id AS owner_id,
+                u.role AS owner_role,
+                COALESCE(u.is_demo, 0) AS owner_is_demo,
+                s.book_title AS book_title
+         FROM classroom_sessions s
+         LEFT JOIN users u ON u.id = s.teacher_id
+         WHERE s.id = ?`,
+        targetId
+      );
+    }
+    return db.get(
+      `SELECT l.*,
+              'student_log' AS feed_type,
+              l.user_id AS owner_id,
+              u.role AS owner_role,
+              COALESCE(u.is_demo, 0) AS owner_is_demo,
+              b.title AS book_title
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       LEFT JOIN books b ON b.id = l.book_id
+       WHERE l.id = ?`,
+      targetId
+    );
+  }
+
+  async function handleLikeToggle(req, res, targetType, targetId) {
+    if (targetType !== 'reading_log' && targetType !== 'teacher_session') {
+      return res.status(400).json({ error: 'Invalid activity type.' });
+    }
+    const target = await loadTargetActivity(targetType, targetId);
+    if (!target) {
+      return res.status(404).json({ error: 'Activity not found.' });
+    }
+    if (!canSeeDemoData(req.user) && Number(target.owner_is_demo) === 1) {
+      return res.status(403).json({ error: 'Activity is not accessible.' });
+    }
+
+    if (targetType === 'reading_log' && req.user.role === 'student' && Number(target.owner_id) !== Number(req.user.id)) {
+      const [myMember, authorMember] = await Promise.all([
+        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id),
+        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', target.owner_id),
+      ]);
+      if (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id)) {
+        return res.status(403).json({ error: 'You can only like activities within your own Klan.' });
+      }
+    }
+
+    const existing = await db.get(
+      'SELECT id FROM activity_likes WHERE target_type = ? AND target_id = ? AND user_id = ?',
+      targetType,
+      targetId,
+      req.user.id
+    );
+
+    let liked = false;
+    if (existing) {
+      await db.run('DELETE FROM activity_likes WHERE id = ?', existing.id);
+      liked = false;
+    } else {
+      await db.run(
+        `INSERT INTO activity_likes (target_type, target_id, user_id)
+         VALUES (?, ?, ?)
+         ON CONFLICT(target_type, target_id, user_id) DO NOTHING`,
+        targetType,
+        targetId,
+        req.user.id
+      );
+      liked = true;
+      const bookTitle = target.book_title || 'aktivitas membaca';
+      if (Number(target.owner_id) !== Number(req.user.id)) {
+        await recordActivity(db, {
+          user: req.user,
+          eventType: 'activity_like',
+          targetId,
+          targetTitle: bookTitle,
+          messageId: `${req.user.full_name} menyukai aktivitas bacaan "${bookTitle}"`,
+          messageEn: `${req.user.full_name} liked reading activity "${bookTitle}"`,
+        });
+      }
+    }
+
+    const showDemo = canSeeDemoData(req.user);
+    const cntRow = await db.get(
+      `SELECT COUNT(*) AS cnt
+       FROM activity_likes al
+       JOIN users u ON u.id = al.user_id
+       WHERE al.target_type = ? AND al.target_id = ? ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}`,
+      targetType,
+      targetId
+    );
+    return res.json({
+      ok: true,
+      target_type: targetType,
+      target_id: targetId,
+      liked,
+      likes_count: Number(cntRow && cntRow.cnt) || 0,
+    });
+  }
+
+  async function handleCommentUpsert(req, res, targetType, targetId) {
+    if (targetType !== 'reading_log' && targetType !== 'teacher_session') {
+      return res.status(400).json({ error: 'Invalid activity type.' });
+    }
+    const existing = await loadTargetActivity(targetType, targetId);
     if (!existing) {
       return res.status(404).json({ error: 'Post not found.' });
     }
-
-    if (existing.user_id === req.user.id) {
+    if (!canSeeDemoData(req.user) && Number(existing.owner_is_demo) === 1) {
+      return res.status(403).json({ error: 'Post not accessible.' });
+    }
+    if (Number(existing.owner_id) === Number(req.user.id)) {
       return res.status(403).json({
         error: 'You cannot add a peer comment on your own post.',
       });
     }
 
     if (req.user.role === 'student') {
+      if (targetType !== 'reading_log') {
+        return res.status(403).json({ error: 'Students can only comment on peer reading posts.' });
+      }
       const [myMember, authorMember] = await Promise.all([
         db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id),
-        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', existing.user_id),
+        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', existing.owner_id),
       ]);
       if (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id)) {
         return res.status(403).json({
@@ -199,22 +321,9 @@ function createClubRoutes(db, authMiddleware) {
       }
     }
 
-    if (req.user.role === 'teacher') {
-      const authorRow = await db.get('SELECT role FROM users WHERE id = ?', existing.user_id);
-      if (!authorRow || authorRow.role !== 'teacher') {
-        return res.status(403).json({
-          error: 'Teachers can only leave peer comments on fellow teacher reflections.',
-        });
-      }
-    }
-
-    if (
-      existing.peer_comment &&
-      existing.peer_comment_by &&
-      existing.peer_comment_by !== req.user.id
-    ) {
-      return res.status(409).json({
-        error: 'Only 1 peer comment is allowed per post, and this post already has one.',
+    if (req.user.role === 'teacher' && targetType === 'reading_log' && existing.owner_role !== 'teacher') {
+      return res.status(403).json({
+        error: 'Teachers can only leave peer comments on fellow teacher reflections.',
       });
     }
 
@@ -227,73 +336,152 @@ function createClubRoutes(db, authMiddleware) {
     }
 
     await db.run(
-      `UPDATE reading_logs
-       SET peer_comment = ?, peer_comment_by = ?, peer_comment_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      cleanComment,
+      `INSERT INTO activity_comments (target_type, target_id, user_id, comment_text)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(target_type, target_id, user_id)
+       DO UPDATE SET comment_text = excluded.comment_text, updated_at = CURRENT_TIMESTAMP`,
+      targetType,
+      targetId,
       req.user.id,
-      logId
+      cleanComment
     );
 
-    const updated = await db.get(
-      `SELECT l.*,
-              p.full_name AS peer_comment_author,
-              p.grade_class AS peer_comment_class,
-              b.title AS book_title
-       FROM reading_logs l
-       LEFT JOIN users p ON p.id = l.peer_comment_by
-       LEFT JOIN books b ON b.id = l.book_id
-       WHERE l.id = ?`,
-      logId
-    );
+    if (targetType === 'reading_log' && (!existing.peer_comment || Number(existing.peer_comment_by) === Number(req.user.id))) {
+      await db.run(
+        `UPDATE reading_logs
+         SET peer_comment = ?, peer_comment_by = ?, peer_comment_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        cleanComment,
+        req.user.id,
+        targetId
+      );
+    }
 
-    const commentedTitle = (updated && updated.book_title) || 'buku teman';
+    const updatedRaw = await loadTargetActivity(targetType, targetId);
+    const [enriched] = await attachSocialToPosts(db, [updatedRaw], req.user);
+
+    const commentedTitle = (updatedRaw && updatedRaw.book_title) || 'buku teman';
     await recordActivity(db, {
       user: req.user,
       eventType: 'peer_comment',
+      targetId,
       targetTitle: commentedTitle,
       messageId: `${req.user.full_name} baru saja mengomentari review "${commentedTitle}"`,
       messageEn: `${req.user.full_name} just commented on a review of "${commentedTitle}"`,
     });
 
-    return res.json({ post: updated });
+    return res.json({
+      post: enriched,
+      comments: enriched.comments,
+      comments_count: enriched.comments_count,
+      my_comment: enriched.my_comment,
+    });
+  }
+
+  async function handleCommentDelete(req, res, targetType, targetId) {
+    if (targetType !== 'reading_log' && targetType !== 'teacher_session') {
+      return res.status(400).json({ error: 'Invalid activity type.' });
+    }
+    const existing = await loadTargetActivity(targetType, targetId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Post not found.' });
+    }
+
+    const mine = await db.get(
+      'SELECT * FROM activity_comments WHERE target_type = ? AND target_id = ? AND user_id = ?',
+      targetType,
+      targetId,
+      req.user.id
+    );
+    if (mine) {
+      await db.run('DELETE FROM activity_comments WHERE id = ?', mine.id);
+    } else if (req.user.role === 'librarian') {
+      const requestedId = Number.parseInt((req.query && req.query.commentId) || '0', 10);
+      if (requestedId > 0) {
+        await db.run(
+          'DELETE FROM activity_comments WHERE id = ? AND target_type = ? AND target_id = ?',
+          requestedId,
+          targetType,
+          targetId
+        );
+      } else if (existing.peer_comment) {
+        await db.run(
+          'DELETE FROM activity_comments WHERE target_type = ? AND target_id = ? AND user_id = ?',
+          targetType,
+          targetId,
+          existing.peer_comment_by
+        );
+      } else {
+        return res.status(404).json({ error: 'No comment to remove.' });
+      }
+    } else {
+      return res.status(404).json({ error: 'No comment to remove.' });
+    }
+
+    if (targetType === 'reading_log') {
+      const nextFallback = await db.get(
+        `SELECT user_id, comment_text, created_at
+         FROM activity_comments
+         WHERE target_type = 'reading_log' AND target_id = ?
+         ORDER BY id ASC LIMIT 1`,
+        targetId
+      );
+      if (nextFallback) {
+        await db.run(
+          `UPDATE reading_logs SET peer_comment = ?, peer_comment_by = ?, peer_comment_at = ? WHERE id = ?`,
+          nextFallback.comment_text,
+          nextFallback.user_id,
+          nextFallback.created_at,
+          targetId
+        );
+      } else {
+        await db.run(
+          `UPDATE reading_logs SET peer_comment = '', peer_comment_by = NULL, peer_comment_at = NULL WHERE id = ?`,
+          targetId
+        );
+      }
+    }
+
+    return res.json({ ok: true });
+  }
+
+  router.post('/activities/:targetType/:targetId/like', async (req, res) => {
+    const targetId = Number.parseInt(req.params.targetId, 10);
+    return handleLikeToggle(req, res, req.params.targetType, targetId);
+  });
+
+  router.post('/activities/:targetType/:targetId/comment', async (req, res) => {
+    const targetId = Number.parseInt(req.params.targetId, 10);
+    return handleCommentUpsert(req, res, req.params.targetType, targetId);
+  });
+
+  router.delete('/activities/:targetType/:targetId/comment', async (req, res) => {
+    const targetId = Number.parseInt(req.params.targetId, 10);
+    return handleCommentDelete(req, res, req.params.targetType, targetId);
+  });
+
+  router.post('/posts/:logId/comment', async (req, res) => {
+    const logId = Number.parseInt(req.params.logId, 10);
+    return handleCommentUpsert(req, res, 'reading_log', logId);
   });
 
   router.delete('/posts/:logId/comment', async (req, res) => {
     const logId = Number.parseInt(req.params.logId, 10);
-    const existing = await db.get('SELECT * FROM reading_logs WHERE id = ?', logId);
-    if (!existing) {
-      return res.status(404).json({ error: 'Post not found.' });
-    }
-    if (!existing.peer_comment) {
-      return res.status(404).json({ error: 'No comment to remove.' });
-    }
-    if (existing.peer_comment_by !== req.user.id && req.user.role !== 'librarian') {
-      return res.status(403).json({ error: 'You can only remove your own comment.' });
-    }
-
-    await db.run(
-      `UPDATE reading_logs
-       SET peer_comment = '', peer_comment_by = NULL, peer_comment_at = NULL
-       WHERE id = ?`,
-      logId
-    );
-
-    return res.json({ ok: true });
+    return handleCommentDelete(req, res, 'reading_log', logId);
   });
 
   // Leaderboards: School Top 10 (SMP/SMA), Inter-Clan, My Clan Members, Elementary Class Rankings
   router.get('/rankings', async (req, res) => {
     const period = req.query.period || 'month';
     const [teacherClassSet, schoolRank, clanRank, sdRank, myClan] = await Promise.all([
-      getTeacherClassSet(db),
-      getSchoolLeaderboards(db, { period, limit: 10 }),
-      getClanLeaderboards(db, period),
-      getElementaryClassLeaderboard(db, period),
+      getTeacherClassSet(db, req.user),
+      getSchoolLeaderboards(db, { period, limit: 10, viewerUser: req.user }),
+      getClanLeaderboards(db, period, req.user),
+      getElementaryClassLeaderboard(db, period, req.user),
       req.user.role === 'student' ? getStudentClanMembership(db, req.user.id) : null,
     ]);
 
-    const myClanRankings = myClan ? await getClanMemberLeaderboards(db, myClan.id, period) : null;
+    const myClanRankings = myClan ? await getClanMemberLeaderboards(db, myClan.id, period, req.user) : null;
     const isElementaryStudent =
       req.user.role === 'student' && isElementaryClass(req.user.grade_class, teacherClassSet);
 
@@ -304,6 +492,7 @@ function createClubRoutes(db, authMiddleware) {
       school_top_points: schoolRank.top_by_points,
       clan_rankings: clanRank.clans.map(({ invite_code, ...rest }) => rest),
       elementary_classes: sdRank.classes,
+      elementary_by_grade: sdRank.by_grade || [],
       my_clan_id: myClan ? Number(myClan.id) : null,
       my_clan_rankings: myClanRankings,
       is_elementary_student: isElementaryStudent,
@@ -313,12 +502,13 @@ function createClubRoutes(db, authMiddleware) {
   // Get current user's clan status + public directory of Klans
   router.get('/clans', async (req, res) => {
     const period = req.query.period || 'month';
-    const teacherClassSet = await getTeacherClassSet(db);
+    const showDemo = canSeeDemoData(req.user);
+    const teacherClassSet = await getTeacherClassSet(db, req.user);
     const isElementary =
       req.user.role === 'student' && isElementaryClass(req.user.grade_class, teacherClassSet);
 
     const [clanBoard, myClan, pendingMine, medalsMap] = await Promise.all([
-      getClanLeaderboards(db, period),
+      getClanLeaderboards(db, period, req.user),
       req.user.role === 'student' ? getStudentClanMembership(db, req.user.id) : null,
       req.user.role === 'student'
         ? db.all(
@@ -344,12 +534,12 @@ function createClubRoutes(db, authMiddleware) {
           badges: boardClan.badges || [],
         };
       }
-      myClanRankings = await getClanMemberLeaderboards(db, myClan.id, period);
+      myClanRankings = await getClanMemberLeaderboards(db, myClan.id, period, req.user);
       const rawMembers = await db.all(
         `SELECT u.id, u.username, u.full_name, u.grade_class, u.avatar_color, u.avatar_image, cm.role AS clan_role, cm.joined_at
          FROM clan_members cm
          JOIN users u ON u.id = cm.user_id
-         WHERE cm.clan_id = ?
+         WHERE cm.clan_id = ? ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
          ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`,
         myClan.id
       );
@@ -695,14 +885,16 @@ function createClubRoutes(db, authMiddleware) {
   router.get('/activity-stream', async (req, res) => {
     const sinceId = Math.max(0, Number.parseInt(req.query.sinceId, 10) || 0);
     const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 12));
+    const showDemo = canSeeDemoData(req.user);
 
     let events;
     const excludeTeacherPersonal = "NOT (actor_role = 'teacher' AND event_type IN ('add_book', 'reading_log', 'book_review'))";
+    const demoClause = showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0';
     if (sinceId > 0) {
       events = await db.all(
         `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
          FROM activity_events
-         WHERE id > ? AND ${excludeTeacherPersonal}
+         WHERE id > ? AND ${excludeTeacherPersonal} ${demoClause}
          ORDER BY id ASC
          LIMIT ?`,
         sinceId,
@@ -712,7 +904,7 @@ function createClubRoutes(db, authMiddleware) {
       const recentDesc = await db.all(
         `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_title, message_id, message_en, created_at
          FROM activity_events
-         WHERE ${excludeTeacherPersonal}
+         WHERE ${excludeTeacherPersonal} ${demoClause}
          ORDER BY id DESC
          LIMIT ?`,
         limit
@@ -720,7 +912,9 @@ function createClubRoutes(db, authMiddleware) {
       events = recentDesc.reverse();
     }
 
-    const maxRow = await db.get('SELECT MAX(id) AS latest_id FROM activity_events');
+    const maxRow = await db.get(
+      `SELECT MAX(id) AS latest_id FROM activity_events WHERE 1=1 ${demoClause}`
+    );
     return res.json({
       events,
       latest_id: Number(maxRow && maxRow.latest_id) || 0,

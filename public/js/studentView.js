@@ -14,10 +14,13 @@ window.RabbitStudentView = (() => {
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
+    renderActivitySocialSection,
+    bindActivitySocialEvents,
     renderPeriodFilterPills,
     renderDualStudentLeaderboards,
     renderClanLeaderboardCards,
     renderElementaryLeaderboardList,
+    renderElementaryGradeBoard,
     compressImageElement,
     compressImageFile,
     apiFetch,
@@ -69,6 +72,11 @@ window.RabbitStudentView = (() => {
     let feedQuery = '';
     let feedSourceFilter = 'all';
     let rankPeriod = 'month';
+    let sdBoardMode = 'all';
+    let sdSelectedGrade = (() => {
+      const m = String(user.grade_class || '').match(/^(?:kelas\s*|sd\s*)?([1-6])/i);
+      return m ? Number(m[1]) : 1;
+    })();
 
     function openForceClassUpdateModal(promptInfo) {
       if (document.querySelector('#stu-confirm-class-form')) return;
@@ -1077,7 +1085,7 @@ window.RabbitStudentView = (() => {
                                 : ''
                             }
 
-                            ${renderPeerCommentBox(l, user, l.peer_comment_by === user.id)}
+                            ${renderActivitySocialSection(l, userWithMedal, { allowComment: false })}
                           </div>
                         </div>
                       </article>
@@ -1136,9 +1144,6 @@ window.RabbitStudentView = (() => {
                   ${visibleFeed
                     .map((p) => {
                       const isTeacherSession = p.feed_type === 'teacher_session';
-                      const isOwnPost = isTeacherSession || p.user_id === user.id;
-                      const isMyComment = !isTeacherSession && p.peer_comment_by === user.id;
-                      const hasOtherComment = !isTeacherSession && Boolean(p.peer_comment) && !isMyComment;
                       const pct = p.book_total_pages
                         ? Math.min(100, Math.round((p.book_current_page / p.book_total_pages) * 100))
                         : 0;
@@ -1175,18 +1180,6 @@ window.RabbitStudentView = (() => {
                                     </div>
                                   </div>
                                 </div>
-
-                                <div style="flex-shrink:0;">
-                                  ${
-                                    isOwnPost
-                                      ? ''
-                                      : isMyComment
-                                        ? `<button type="button" class="btn btn-secondary btn-sm" data-peer-comment="${p.id}">${escapeHtml(t('btn_edit_my_comment'))}</button>`
-                                        : hasOtherComment
-                                          ? `<span class="badge badge-neutral">${escapeHtml(t('badge_comment_taken'))}</span>`
-                                          : `<button type="button" class="btn btn-accent btn-sm" data-peer-comment="${p.id}">${escapeHtml(t('btn_add_peer_comment'))}</button>`
-                                  }
-                                </div>
                               </div>
 
                               <p class="journal-reflection">${escapeHtml(p.reflection || t('logged_no_note'))}</p>
@@ -1202,7 +1195,7 @@ window.RabbitStudentView = (() => {
                                   : ''
                               }
 
-                              ${renderPeerCommentBox(p, user, isMyComment)}
+                              ${renderActivitySocialSection(p, userWithMedal, { allowComment: !isTeacherSession })}
                             </div>
                           </div>
                         </article>
@@ -1369,9 +1362,14 @@ window.RabbitStudentView = (() => {
                           </div>
                           ${
                             rk.is_elementary_student
-                              ? renderElementaryLeaderboardList({
+                              ? renderElementaryGradeBoard({
                                   classes: rk.elementary_classes || [],
+                                  byGrade: rk.elementary_by_grade || [],
                                   highlightClass: user.grade_class,
+                                  mode: sdBoardMode,
+                                  selectedGrade: sdSelectedGrade,
+                                  modeAttr: 'data-s-sd-mode',
+                                  gradeAttr: 'data-s-sd-grade',
                                 })
                               : renderDualStudentLeaderboards({
                                   topByPoints: rk.school_top_points || rk.school_top_pages || [],
@@ -1536,6 +1534,11 @@ window.RabbitStudentView = (() => {
           });
         });
 
+        bindActivitySocialEvents(root, {
+          currentUser: userWithMedal,
+          posts: state.logs,
+          onRefresh: load,
+        });
         initLazyReflections(root, {
           listSelector: '.journal-list',
           itemSelector: '.journal-card',
@@ -1578,26 +1581,10 @@ window.RabbitStudentView = (() => {
           nextEl.setSelectionRange(cursorPos, cursorPos);
         });
 
-        root.querySelectorAll('[data-peer-comment]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const post = state.feedPosts.find((p) => p.id === Number(btn.dataset.peerComment));
-            if (post) openPeerCommentModal(post, load);
-          });
-        });
-
-        root.querySelectorAll('[data-delete-peer-comment]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            if (!confirm(t('confirm_delete_comment'))) return;
-            try {
-              await apiFetch(`/api/club/posts/${btn.dataset.deletePeerComment}/comment`, {
-                method: 'DELETE',
-              });
-              showToast(t('toast_comment_deleted'));
-              await load();
-            } catch (err) {
-              showToast(err.message, true);
-            }
-          });
+        bindActivitySocialEvents(root, {
+          currentUser: userWithMedal,
+          posts: state.feedPosts,
+          onRefresh: load,
         });
 
         initLazyReflections(root, {
@@ -1612,6 +1599,18 @@ window.RabbitStudentView = (() => {
           btn.addEventListener('click', async () => {
             rankPeriod = btn.dataset.rankPeriod;
             await load();
+          });
+        });
+        root.querySelectorAll('[data-s-sd-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sdBoardMode = btn.dataset.sSdMode === 'grade' ? 'grade' : 'all';
+            draw();
+          });
+        });
+        root.querySelectorAll('[data-s-sd-grade]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sdSelectedGrade = Number(btn.dataset.sSdGrade) || 1;
+            draw();
           });
         });
       }

@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { todayISO } = require('./db');
+const { todayISO, canSeeDemoData } = require('./db');
 const { POINT_RULES, shiftDateISO, evaluateTieredBadges, getUserMedalsMap } = require('./stats');
 
 const CLAN_BADGE_COLORS = ['#1F4D3A', '#D96B27', '#2E6F95', '#7B4B94', '#B84A39', '#3A7D44', '#8C5E3C'];
@@ -30,13 +30,20 @@ function getPeriodBounds(rawPeriod = 'month') {
   return { period: 'all', startDate: null };
 }
 
-async function getTeacherClassSet(db) {
+async function getTeacherClassSet(db, viewerUser = null) {
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
   const rows = await db.all(
     `SELECT DISTINCT LOWER(TRIM(grade_class)) AS cls
      FROM users
-     WHERE role = 'teacher' AND TRIM(grade_class) != ''`
+     WHERE role = 'teacher' AND TRIM(grade_class) != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`
   );
   return new Set(rows.map((r) => r.cls).filter(Boolean));
+}
+
+function extractElementaryGradeNumber(gradeClass) {
+  const clean = String(gradeClass || '').trim();
+  const m = clean.match(/^(?:kelas\s*|sd\s*)?([1-6])(?!\d)/i);
+  return m ? Number.parseInt(m[1], 10) : null;
 }
 
 /**
@@ -81,14 +88,15 @@ async function getStudentClanMembership(db, userId) {
 /**
  * Batch-compute student reading totals for a period ('week' | 'month' | 'all').
  */
-async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
+async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month', viewerUser = null) {
   const { period, startDate } = getPeriodBounds(rawPeriod);
-  const teacherClassSet = await getTeacherClassSet(db);
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
+  const teacherClassSet = await getTeacherClassSet(db, viewerUser);
 
   const students = await db.all(
-    `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, created_at
+    `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, COALESCE(is_demo, 0) AS is_demo, created_at
      FROM users
-     WHERE role = 'student'
+     WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
      ORDER BY LOWER(full_name) ASC`
   );
 
@@ -130,7 +138,8 @@ async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month') {
     db.all(
       `SELECT cm.user_id, cm.clan_id, cm.role AS clan_role, c.name AS clan_name, c.badge_color AS clan_badge_color, c.avatar_image AS clan_avatar_image
        FROM clan_members cm
-       JOIN clans c ON c.id = cm.clan_id`
+       JOIN clans c ON c.id = cm.clan_id
+       ${showDemo ? '' : 'WHERE COALESCE(c.is_demo, 0) = 0'}`
     ),
     getUserMedalsMap(db),
   ]);
@@ -215,8 +224,8 @@ function rankStudentsByPages(list, limit = 10) {
     .map((s, idx) => ({ ...s, rank: idx + 1 }));
 }
 
-async function getSchoolLeaderboards(db, { period = 'month', limit = 10 } = {}) {
-  const metrics = await getAllStudentsPeriodMetrics(db, period);
+async function getSchoolLeaderboards(db, { period = 'month', limit = 10, viewerUser = null } = {}) {
+  const metrics = await getAllStudentsPeriodMetrics(db, period, viewerUser);
   const secondaryStudents = metrics.rows.filter((s) => !s.is_elementary);
 
   return {
@@ -228,8 +237,8 @@ async function getSchoolLeaderboards(db, { period = 'month', limit = 10 } = {}) 
   };
 }
 
-async function getClanMemberLeaderboards(db, clanId, period = 'month') {
-  const metrics = await getAllStudentsPeriodMetrics(db, period);
+async function getClanMemberLeaderboards(db, clanId, period = 'month', viewerUser = null) {
+  const metrics = await getAllStudentsPeriodMetrics(db, period, viewerUser);
   const members = metrics.rows.filter((s) => s.clan_id === Number(clanId));
   return {
     period: metrics.period,
@@ -239,22 +248,31 @@ async function getClanMemberLeaderboards(db, clanId, period = 'month') {
   };
 }
 
-async function getClanLeaderboards(db, rawPeriod = 'month') {
+async function getClanLeaderboards(db, rawPeriod = 'month', viewerUser = null) {
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
   const [metrics, allMetrics, clans, members, peerCommentRows] = await Promise.all([
-    getAllStudentsPeriodMetrics(db, rawPeriod),
-    rawPeriod === 'all' ? Promise.resolve(null) : getAllStudentsPeriodMetrics(db, 'all'),
+    getAllStudentsPeriodMetrics(db, rawPeriod, viewerUser),
+    rawPeriod === 'all' ? Promise.resolve(null) : getAllStudentsPeriodMetrics(db, 'all', viewerUser),
     db.all(
       `SELECT c.*, u.full_name AS leader_name
        FROM clans c
        LEFT JOIN users u ON u.id = c.leader_id
+       ${showDemo ? '' : 'WHERE COALESCE(c.is_demo, 0) = 0'}
        ORDER BY c.id ASC`
     ),
-    db.all('SELECT clan_id, user_id, role FROM clan_members'),
+    db.all(
+      `SELECT cm.clan_id, cm.user_id, cm.role
+       FROM clan_members cm
+       JOIN users cu ON cu.id = cm.user_id
+       ${showDemo ? '' : 'WHERE COALESCE(cu.is_demo, 0) = 0'}`
+    ),
     db.all(
       `SELECT cm.clan_id, COUNT(*) AS cnt
-       FROM reading_logs l
+       FROM activity_comments ac
+       JOIN reading_logs l ON l.id = ac.target_id AND ac.target_type = 'reading_log'
        JOIN clan_members cm ON cm.user_id = l.user_id
-       WHERE TRIM(l.peer_comment) != ''
+       JOIN users cu ON cu.id = ac.user_id
+       ${showDemo ? '' : 'WHERE COALESCE(cu.is_demo, 0) = 0'}
        GROUP BY cm.clan_id`
     ),
   ]);
@@ -347,29 +365,33 @@ async function getClanLeaderboards(db, rawPeriod = 'month') {
   return { period: metrics.period, clans: ranked };
 }
 
-async function getElementaryClassLeaderboard(db, rawPeriod = 'month') {
-  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod);
+async function getElementaryClassLeaderboard(db, rawPeriod = 'month', viewerUser = null) {
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
+  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod, viewerUser);
   const { startDate } = metrics;
 
   const [teachers, sessionRows] = await Promise.all([
     db.all(
       `SELECT full_name, grade_class
        FROM users
-       WHERE role = 'teacher' AND TRIM(grade_class) != ''
+       WHERE role = 'teacher' AND TRIM(grade_class) != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
        ORDER BY id ASC`
     ),
     startDate
       ? db.all(
-          `SELECT LOWER(TRIM(grade_class)) AS cls_key, grade_class, COUNT(*) AS sessions_count
-           FROM classroom_sessions
-           WHERE session_date >= ?
-           GROUP BY LOWER(TRIM(grade_class)), grade_class`,
+          `SELECT LOWER(TRIM(s.grade_class)) AS cls_key, s.grade_class, COUNT(*) AS sessions_count
+           FROM classroom_sessions s
+           LEFT JOIN users t ON t.id = s.teacher_id
+           WHERE s.session_date >= ? ${showDemo ? '' : 'AND COALESCE(t.is_demo, 0) = 0'}
+           GROUP BY LOWER(TRIM(s.grade_class)), s.grade_class`,
           startDate
         )
       : db.all(
-          `SELECT LOWER(TRIM(grade_class)) AS cls_key, grade_class, COUNT(*) AS sessions_count
-           FROM classroom_sessions
-           GROUP BY LOWER(TRIM(grade_class)), grade_class`
+          `SELECT LOWER(TRIM(s.grade_class)) AS cls_key, s.grade_class, COUNT(*) AS sessions_count
+           FROM classroom_sessions s
+           LEFT JOIN users t ON t.id = s.teacher_id
+           ${showDemo ? '' : 'WHERE COALESCE(t.is_demo, 0) = 0'}
+           GROUP BY LOWER(TRIM(s.grade_class)), s.grade_class`
         ),
   ]);
 
@@ -424,6 +446,7 @@ async function getElementaryClassLeaderboard(db, rawPeriod = 'month') {
   const ranked = Array.from(classMap.values())
     .map((b) => ({
       ...b,
+      grade_level: extractElementaryGradeNumber(b.grade_class),
       teacher_names: b.teachers.join(', ') || '-',
       avg_pages_per_student:
         b.total_students > 0 ? Math.round(b.total_pages / b.total_students) : 0,
@@ -441,7 +464,25 @@ async function getElementaryClassLeaderboard(db, rawPeriod = 'month') {
     )
     .map((b, idx) => ({ ...b, rank: idx + 1 }));
 
-  return { period: metrics.period, classes: ranked };
+  const gradeBuckets = new Map();
+  for (const c of ranked) {
+    const g = c.grade_level;
+    if (!g) continue;
+    if (!gradeBuckets.has(g)) gradeBuckets.set(g, []);
+    gradeBuckets.get(g).push(c);
+  }
+  const by_grade = Array.from(gradeBuckets.keys())
+    .sort((a, b) => a - b)
+    .map((grade) => ({
+      grade,
+      label: `Kelas ${grade}`,
+      classes: gradeBuckets.get(grade).map((cls, idx) => ({
+        ...cls,
+        grade_rank: idx + 1,
+      })),
+    }));
+
+  return { period: metrics.period, classes: ranked, by_grade };
 }
 
 /**
@@ -480,12 +521,13 @@ async function removeMemberFromClan(db, clanId, userId) {
 /**
  * Group all students by class and rank students inside each class by reading performance.
  */
-async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
-  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod);
+async function getAllClassesStudentRankings(db, rawPeriod = 'month', viewerUser = null) {
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
+  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod, viewerUser);
   const teachers = await db.all(
     `SELECT full_name, grade_class
      FROM users
-     WHERE role = 'teacher' AND TRIM(grade_class) != ''
+     WHERE role = 'teacher' AND TRIM(grade_class) != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
      ORDER BY id ASC`
   );
 
@@ -573,12 +615,13 @@ async function getAllClassesStudentRankings(db, rawPeriod = 'month') {
 /**
  * Rank all teachers by reading & library participation points.
  */
-async function getTeacherLeaderboards(db, rawPeriod = 'month') {
+async function getTeacherLeaderboards(db, rawPeriod = 'month', viewerUser = null) {
   const { period, startDate } = getPeriodBounds(rawPeriod);
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
   const teachers = await db.all(
     `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, created_at
      FROM users
-     WHERE role = 'teacher'
+     WHERE role = 'teacher' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
      ORDER BY LOWER(full_name) ASC`
   );
 

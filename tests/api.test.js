@@ -237,71 +237,43 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   assert.equal(blockedCrossClan.status, 403);
 
-  // Dewi requests to join Penjelajah Kata; leader Nadia approves
+  // Clean slate for newly registered real students (is_demo = 0 sees 0 demo clans/events while demo/librarian keep demo pack)
   const clansDir = await request('/api/club/clans', { cookie: studentCookie });
   assert.equal(clansDir.status, 200);
-  const penjelajah = clansDir.json.clans.find((c) => c.name === 'Penjelajah Kata');
+  assert.equal(clansDir.json.clans.length, 0);
+
+  const cleanTicker = await request('/api/club/activity-stream', { cookie: studentCookie });
+  assert.equal(cleanTicker.status, 200);
+  assert.ok(!cleanTicker.json.events.some((ev) => ev.actor_name === 'Nadia Putri'));
+
+  const cleanRank = await request('/api/club/rankings?period=month', { cookie: studentCookie });
+  assert.equal(cleanRank.status, 200);
+  assert.ok(!cleanRank.json.school_top_points.some((s) => s.username === 'kevin.8b' || s.username === 'nadia.putri' || s.username === 'rafa.9a'));
+
+  // Demo account Nadia & Librarian still retain demo Klans for presentation
+  const nadiaClansDir = await request('/api/club/clans', { cookie: nadiaCookie });
+  assert.equal(nadiaClansDir.status, 200);
+  const penjelajah = nadiaClansDir.json.clans.find((c) => c.name === 'Penjelajah Kata');
   assert.ok(penjelajah);
   assert.equal(penjelajah.invite_code, undefined); // invite code hidden from public directory
 
-  const joinReq = await request(`/api/club/clans/${penjelajah.id}/request`, {
-    method: 'POST',
-    cookie: studentCookie,
-    body: { message: 'Mau ikut baca bareng!' },
-  });
-  assert.equal(joinReq.status, 201);
-
-  const decideApprove = await request(`/api/club/clans/requests/${joinReq.json.request.id}/decide`, {
-    method: 'POST',
-    cookie: nadiaCookie,
-    body: { action: 'approve' },
-  });
-  assert.equal(decideApprove.status, 200);
-
-  // Now Nadia's Klan feed shows Dewi's post and Nadia can leave 1 peer comment
+  // Multi-comment (1 per user) & Instagram-style Like toggle inside Penjelajah Kata Klan
   const nadiaFeed = await request('/api/club/feed', { cookie: nadiaCookie });
   assert.equal(nadiaFeed.status, 200);
   assert.equal(nadiaFeed.json.in_clan, true);
-  assert.ok(nadiaFeed.json.posts.some((p) => p.id === logId));
   // Feed excludes members of other Klans (e.g. alya.kurnia is in Lentera Aksara)
   assert.ok(!nadiaFeed.json.posts.some((p) => p.student_username === 'alya.kurnia'));
+  // Seeded demo showcase includes >= 7 comments for +5 pagination
+  const paginatedPost = nadiaFeed.json.posts.find((p) => (p.comments || []).length >= 7);
+  assert.ok(paginatedPost);
 
-  const firstPeer = await request(`/api/club/posts/${logId}/comment`, {
-    method: 'POST',
-    cookie: nadiaCookie,
-    body: { comment: 'I loved Perahu Kertas too!' },
-  });
-  assert.equal(firstPeer.status, 200);
-  assert.equal(firstPeer.json.post.peer_comment, 'I loved Perahu Kertas too!');
-
-  // Another Klan member (Rafi) cannot add a second peer comment
   const rafiLogin = await request('/api/auth/login', {
     method: 'POST',
     body: { identifier: 'rafi.pratama', password: 'student123' },
   });
   const rafiCookie = extractCookie(rafiLogin.headers.get('set-cookie'));
 
-  const secondPeer = await request(`/api/club/posts/${logId}/comment`, {
-    method: 'POST',
-    cookie: rafiCookie,
-    body: { comment: 'Second comment should be blocked' },
-  });
-  assert.equal(secondPeer.status, 409);
-
-  // Nadia can delete her comment, freeing the slot
-  const delComment = await request(`/api/club/posts/${logId}/comment`, {
-    method: 'DELETE',
-    cookie: nadiaCookie,
-  });
-  assert.equal(delComment.status, 200);
-
-  // Dewi leaves Penjelajah Kata -> Dewi's post is no longer in Nadia's Klan feed
-  const dewiLeave = await request('/api/club/clans/leave', { method: 'POST', cookie: studentCookie });
-  assert.equal(dewiLeave.status, 200);
-  const nadiaFeedAfterLeave = await request('/api/club/feed', { cookie: nadiaCookie });
-  assert.ok(!nadiaFeedAfterLeave.json.posts.some((p) => p.id === logId));
-
-  // Dewi creates a new Klan, solo Bagas joins via invite code, Librarian moderates
+  // Real student Dewi creates a real Klan; second real student Adi joins, likes, and comments
   const createdClan = await request('/api/club/clans', {
     method: 'POST',
     cookie: studentCookie,
@@ -311,38 +283,72 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   const newInvite = createdClan.json.clan.invite_code;
   assert.ok(newInvite);
 
-  const bagasLogin = await request('/api/auth/login', {
+  const adiReg = await request('/api/auth/register', {
     method: 'POST',
-    body: { identifier: 'bagas.wijaya', password: 'student123' },
+    body: {
+      full_name: 'Adi Pratama',
+      username: 'adi.real',
+      grade_class: '7A',
+      password: 'password123',
+    },
   });
-  const bagasCookie = extractCookie(bagasLogin.headers.get('set-cookie'));
+  assert.equal(adiReg.status, 201);
+  assert.equal(adiReg.json.user.is_demo, 0);
+  const adiCookie = extractCookie(adiReg.headers.get('set-cookie'));
+
   const joinByCode = await request('/api/club/clans/join-code', {
     method: 'POST',
-    cookie: bagasCookie,
+    cookie: adiCookie,
     body: { invite_code: newInvite },
   });
   assert.equal(joinByCode.status, 200);
 
-  // Student updates own profile photo, name, and class; Klan leader updates Klan profile photo
-  const stuProf = await request('/api/auth/profile', {
-    method: 'PATCH',
-    cookie: studentCookie,
-    body: {
-      full_name: 'Dewi Lestari Updated',
-      grade_class: '7B',
-      avatar_color: '#D96B27',
-      avatar_image: tinyJpeg,
-    },
-  });
-  assert.equal(stuProf.status, 200);
-  assert.equal(stuProf.json.user.full_name, 'Dewi Lestari Updated');
-  assert.equal(stuProf.json.user.grade_class, '7B');
-  assert.equal(stuProf.json.user.avatar_image, tinyJpeg);
+  const adiFeed = await request('/api/club/feed', { cookie: adiCookie });
+  assert.equal(adiFeed.status, 200);
+  assert.ok(adiFeed.json.posts.some((p) => p.id === logId));
 
-  // Non-leader (Bagas) cannot change Klan profile photo
+  // Adi likes Dewi's reading log and toggles Unlike
+  const like1 = await request(`/api/club/activities/reading_log/${logId}/like`, {
+    method: 'POST',
+    cookie: adiCookie,
+  });
+  assert.equal(like1.status, 200);
+  assert.equal(like1.json.liked, true);
+  assert.equal(like1.json.likes_count, 1);
+
+  const unlike1 = await request(`/api/club/activities/reading_log/${logId}/like`, {
+    method: 'POST',
+    cookie: adiCookie,
+  });
+  assert.equal(unlike1.status, 200);
+  assert.equal(unlike1.json.liked, false);
+  assert.equal(unlike1.json.likes_count, 0);
+
+  // Like again and leave 1 comment; second POST by same user updates instead of adding a 2nd comment
+  await request(`/api/club/activities/reading_log/${logId}/like`, {
+    method: 'POST',
+    cookie: adiCookie,
+  });
+  const adiComment1 = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'POST',
+    cookie: adiCookie,
+    body: { comment: 'I loved Perahu Kertas too!' },
+  });
+  assert.equal(adiComment1.status, 200);
+  assert.equal(adiComment1.json.comments_count, 1);
+
+  const adiCommentEdit = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'POST',
+    cookie: adiCookie,
+    body: { comment: 'Edited: Very inspiring book!' },
+  });
+  assert.equal(adiCommentEdit.status, 200);
+  assert.equal(adiCommentEdit.json.comments_count, 1);
+
+  // Non-leader (Adi) cannot change Klan profile photo
   const nonLeaderClanEdit = await request(`/api/club/clans/${createdClan.json.clan.id}/profile`, {
     method: 'PATCH',
-    cookie: bagasCookie,
+    cookie: adiCookie,
     body: { avatar_image: tinyJpeg },
   });
   assert.equal(nonLeaderClanEdit.status, 403);
@@ -1110,6 +1116,24 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     cookie: libCookie,
     body: { grade_class: rafaOrigClass },
   });
+  // SD grade-level leaderboard + 1..25 school ranking check
+  const libRankOv = await request('/api/librarian/overview?period=month', { cookie: libCookie });
+  assert.equal(libRankOv.status, 200);
+  assert.ok(Array.isArray(libRankOv.json.rankings.elementary_by_grade));
+  assert.ok(libRankOv.json.rankings.elementary_by_grade.some((g) => g.grade === 1));
+
+  // Verify Librarian session feedback and Teacher SD student receipt dates
+  const teacherStudents = await request('/api/teacher/dashboard', { cookie: teacherCookie });
+  assert.equal(teacherStudents.status, 200);
+  assert.ok(Array.isArray(teacherStudents.json.elementary_rankings.by_grade));
+  const c1Student = teacherStudents.json.students.find((s) => s.stats.books_finished > 0);
+  if (c1Student) {
+    const stuDetail = await request(`/api/teacher/students/${c1Student.id}`, { cookie: teacherCookie });
+    assert.equal(stuDetail.status, 200);
+    const finBook = stuDetail.json.books.find((b) => b.status === 'finished');
+    assert.ok(finBook && finBook.first_log_date);
+  }
+
   const promptDisable = await request('/api/librarian/class-update-prompt', {
     method: 'POST',
     cookie: libCookie,

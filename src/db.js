@@ -113,7 +113,7 @@ function createPostgresAdapter(connectionString) {
     async run(sql, ...params) {
       let pgSql = toPgParams(sql).trim();
       const isInsertWithId =
-        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests|class_library_visits|class_library_visit_attendees)\b/i.test(pgSql) &&
+        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests|activity_events|activity_likes|activity_comments|class_library_visits|class_library_visit_attendees)\b/i.test(pgSql) &&
         !/\bRETURNING\b/i.test(pgSql);
       if (isInsertWithId) {
         pgSql = `${pgSql.replace(/;$/, '')} RETURNING id`;
@@ -154,6 +154,8 @@ async function initSqliteSchema(db) {
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       avatar_image TEXT NOT NULL DEFAULT '',
       monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
+      class_confirmed_epoch TEXT NOT NULL DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -250,6 +252,7 @@ async function initSqliteSchema(db) {
       avatar_image TEXT NOT NULL DEFAULT '',
       invite_code TEXT NOT NULL UNIQUE,
       leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -283,7 +286,28 @@ async function initSqliteSchema(db) {
       target_title TEXT NOT NULL DEFAULT '',
       message_id TEXT NOT NULL,
       message_en TEXT NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_likes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      target_type TEXT NOT NULL CHECK (target_type IN ('reading_log', 'teacher_session')),
+      target_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(target_type, target_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      target_type TEXT NOT NULL CHECK (target_type IN ('reading_log', 'teacher_session')),
+      target_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      comment_text TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(target_type, target_id, user_id)
     );
 
     CREATE TABLE IF NOT EXISTS class_library_visits (
@@ -317,6 +341,8 @@ async function initSqliteSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_activity_likes_target ON activity_likes(target_type, target_id);
+    CREATE INDEX IF NOT EXISTS idx_activity_comments_target ON activity_comments(target_type, target_id, id ASC);
     CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
     CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
   `);
@@ -428,6 +454,15 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('users', 'class_confirmed_epoch'))) {
     await db.exec("ALTER TABLE users ADD COLUMN class_confirmed_epoch TEXT NOT NULL DEFAULT '';");
   }
+  if (!(await hasCol('users', 'is_demo'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!(await hasCol('clans', 'is_demo'))) {
+    await db.exec('ALTER TABLE clans ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!(await hasCol('activity_events', 'is_demo'))) {
+    await db.exec('ALTER TABLE activity_events ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;');
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -449,6 +484,8 @@ async function initPostgresSchema(db) {
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       avatar_image TEXT NOT NULL DEFAULT '',
       monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
+      class_confirmed_epoch TEXT NOT NULL DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
@@ -545,6 +582,7 @@ async function initPostgresSchema(db) {
       avatar_image TEXT NOT NULL DEFAULT '',
       invite_code TEXT NOT NULL UNIQUE,
       leader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
       updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
@@ -578,7 +616,28 @@ async function initPostgresSchema(db) {
       target_title TEXT NOT NULL DEFAULT '',
       message_id TEXT NOT NULL,
       message_en TEXT NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_likes (
+      id SERIAL PRIMARY KEY,
+      target_type TEXT NOT NULL CHECK (target_type IN ('reading_log', 'teacher_session')),
+      target_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      UNIQUE(target_type, target_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_comments (
+      id SERIAL PRIMARY KEY,
+      target_type TEXT NOT NULL CHECK (target_type IN ('reading_log', 'teacher_session')),
+      target_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      comment_text TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      UNIQUE(target_type, target_id, user_id)
     );
 
     CREATE TABLE IF NOT EXISTS class_library_visits (
@@ -612,6 +671,8 @@ async function initPostgresSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clan_requests_clan ON clan_join_requests(clan_id, status);
     CREATE INDEX IF NOT EXISTS idx_clan_requests_user ON clan_join_requests(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_activity_likes_target ON activity_likes(target_type, target_id);
+    CREATE INDEX IF NOT EXISTS idx_activity_comments_target ON activity_comments(target_type, target_id, id ASC);
     CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
     CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
   `);
@@ -636,6 +697,9 @@ async function initPostgresSchema(db) {
     ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS activity_photo TEXT NOT NULL DEFAULT '';
     ALTER TABLE class_library_visits ADD COLUMN IF NOT EXISTS visit_time TEXT NOT NULL DEFAULT '';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS class_confirmed_epoch TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clans ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }
@@ -662,8 +726,13 @@ async function initDatabase(options = {}) {
     await seedIfEmpty(db);
     await ensureInitialActivityEvents(db);
   }
+  await ensureSocialAndDemoState(db, { seedDemo });
 
   return db;
+}
+
+function canSeeDemoData(user) {
+  return Boolean(user && (user.role === 'librarian' || Number(user.is_demo) === 1));
 }
 
 async function recordActivity(
@@ -675,12 +744,13 @@ async function recordActivity(
     const actorRole = (user && user.role) || 'student';
     const actorClass = (user && user.grade_class) || '';
     const actorId = user && user.id ? Number(user.id) : null;
+    const isDemo = user && Number(user.is_demo) === 1 ? 1 : 0;
     const cleanTargetId = targetId !== null && targetId !== undefined && Number.isFinite(Number(targetId))
       ? Number(targetId)
       : null;
     await db.run(
-      `INSERT INTO activity_events (actor_user_id, actor_name, actor_role, actor_class, event_type, target_id, target_title, message_id, message_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO activity_events (actor_user_id, actor_name, actor_role, actor_class, event_type, target_id, target_title, message_id, message_en, is_demo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       actorId,
       String(actorName).slice(0, 100),
       String(actorRole).slice(0, 30),
@@ -689,7 +759,8 @@ async function recordActivity(
       cleanTargetId,
       String(targetTitle || '').slice(0, 160),
       String(messageId || '').slice(0, 280),
-      String(messageEn || '').slice(0, 280)
+      String(messageEn || '').slice(0, 280),
+      isDemo
     );
   } catch (err) {
     console.error('Failed to record activity event:', err.message);
@@ -1766,6 +1837,230 @@ async function ensureGamificationShowcaseData(db) {
   await setSetting(db, 'gamification_showcase_v3', '1');
 }
 
+async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
+  // 1. Migrate any legacy single peer comments from reading_logs into activity_comments
+  const legacyFlag = await getSetting(db, 'social_comments_migrated_v1', '');
+  if (!legacyFlag) {
+    const legacyRows = await db.all(
+      `SELECT id, peer_comment_by, peer_comment, peer_comment_at
+       FROM reading_logs
+       WHERE peer_comment_by IS NOT NULL AND TRIM(peer_comment) != ''`
+    );
+    for (const r of legacyRows) {
+      await db.run(
+        `INSERT INTO activity_comments (target_type, target_id, user_id, comment_text, created_at)
+         VALUES ('reading_log', ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+         ON CONFLICT(target_type, target_id, user_id) DO NOTHING`,
+        r.id,
+        r.peer_comment_by,
+        String(r.peer_comment).trim().slice(0, 400),
+        r.peer_comment_at || null
+      );
+    }
+    await setSetting(db, 'social_comments_migrated_v1', '1');
+  }
+
+  if (!seedDemo) return;
+
+  // 2. Mark all seeded demo accounts, demo clans, and demo ticker events with is_demo = 1
+  const demoFlag = await getSetting(db, 'demo_isolation_v2', '');
+  if (!demoFlag) {
+    const c1 = buildClass1BintangDemo();
+    const c2 = buildClass2MatahariDemo();
+    const demoUsernames = Array.from(
+      new Set([
+        ...buildDemoStudents().map((s) => s.username.toLowerCase()),
+        ...c1.students.map((s) => s.username.toLowerCase()),
+        c1.teacher.username.toLowerCase(),
+        ...c2.students.map((s) => s.username.toLowerCase()),
+        c2.teacher.username.toLowerCase(),
+        'rafa.9a',
+        'kevin.8b',
+        'pak.budi',
+        'dina.9a',
+        'reno.8b',
+        'tasya.10a',
+        'sinta.11a',
+        'fajar.12a',
+      ])
+    );
+    for (const uname of demoUsernames) {
+      await db.run('UPDATE users SET is_demo = 1 WHERE LOWER(username) = ?', uname);
+    }
+
+    const demoClanNames = buildDemoClans().map((c) => c.name.toLowerCase());
+    for (const cname of demoClanNames) {
+      await db.run('UPDATE clans SET is_demo = 1 WHERE LOWER(name) = ?', cname);
+    }
+
+    await db.run(
+      `UPDATE activity_events
+       SET is_demo = 1
+       WHERE actor_user_id IN (SELECT id FROM users WHERE COALESCE(is_demo, 0) = 1)`
+    );
+    await setSetting(db, 'demo_isolation_v2', '1');
+  }
+
+  // 3. Seed sample likes & 7 comments on a Penjelajah Kata demo log so showcase/presentation demonstrates +5 expand
+  const socialShowcaseFlag = await getSetting(db, 'demo_social_showcase_v1', '');
+  if (!socialShowcaseFlag) {
+    const nadia = await db.get("SELECT id FROM users WHERE LOWER(username) = 'nadia.putri'");
+    if (nadia) {
+      const targetLog = await db.get(
+        `SELECT id FROM reading_logs
+         WHERE user_id = ? AND LENGTH(TRIM(reflection)) >= 15
+         ORDER BY log_date DESC, id DESC
+         LIMIT 1`,
+        nadia.id
+      );
+      if (targetLog) {
+        const clanCommenters = [
+          { uname: 'rafi.pratama', text: 'Keren banget ulasannya, Nadia! Bagian Klan Bulan bikin merinding.' },
+          { uname: 'bima.santoso', text: 'Setuju banget! Aku juga lagi lanjut baca seri Bumi nih.' },
+          { uname: 'raka.maulana', text: 'Ali memang jenius banget karakter favoritku.' },
+          { uname: 'kirana.dewi', text: 'Langsung masuk daftar bacaan minggu ini!' },
+          { uname: 'dina.9a', text: 'Semangat menamatkan seri berikutnya ya Nadia!' },
+          { uname: 'reno.8b', text: 'Plot twist-nya memang tidak ketebak dari awal.' },
+          { uname: 'tasya.10a', text: 'Jadi kangen baca Bumi lagi dari bab satu.' },
+        ];
+        for (const item of clanCommenters) {
+          const u = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', item.uname);
+          if (!u) continue;
+          await db.run(
+            `INSERT INTO activity_comments (target_type, target_id, user_id, comment_text)
+             VALUES ('reading_log', ?, ?, ?)
+             ON CONFLICT(target_type, target_id, user_id) DO NOTHING`,
+            targetLog.id,
+            u.id,
+            item.text
+          );
+          await db.run(
+            `INSERT INTO activity_likes (target_type, target_id, user_id)
+             VALUES ('reading_log', ?, ?)
+             ON CONFLICT(target_type, target_id, user_id) DO NOTHING`,
+            targetLog.id,
+            u.id
+          );
+        }
+      }
+    }
+    await setSetting(db, 'demo_social_showcase_v1', '1');
+  }
+}
+
+async function attachSocialToPosts(db, posts = [], viewerUser = null) {
+  if (!posts || posts.length === 0) return [];
+  const logIds = [];
+  const sessionIds = [];
+  for (const p of posts) {
+    const targetType = p.feed_type === 'teacher_session' ? 'teacher_session' : 'reading_log';
+    const pid = Number(p.id);
+    if (!Number.isFinite(pid)) continue;
+    if (targetType === 'teacher_session') sessionIds.push(pid);
+    else logIds.push(pid);
+  }
+
+  const showDemo = canSeeDemoData(viewerUser);
+  const viewerId = viewerUser && viewerUser.id ? Number(viewerUser.id) : 0;
+  const likesMap = new Map();
+  const likedByMeSet = new Set();
+  const commentsMap = new Map();
+
+  async function fetchSocialForType(targetType, ids) {
+    if (!ids.length) return;
+    const uniqueIds = Array.from(new Set(ids));
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const demoClause = showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0';
+
+    const [likeRows, commentRows] = await Promise.all([
+      db.all(
+        `SELECT l.target_id, l.user_id
+         FROM activity_likes l
+         JOIN users u ON u.id = l.user_id
+         WHERE l.target_type = ? AND l.target_id IN (${placeholders}) ${demoClause}`,
+        targetType,
+        ...uniqueIds
+      ),
+      db.all(
+        `SELECT c.id, c.target_id, c.user_id, c.comment_text, c.created_at, c.updated_at,
+                u.full_name AS author_name, u.grade_class AS author_class, u.role AS author_role,
+                u.avatar_color AS author_color, u.avatar_image AS author_avatar_image
+         FROM activity_comments c
+         JOIN users u ON u.id = c.user_id
+         WHERE c.target_type = ? AND c.target_id IN (${placeholders}) ${demoClause}
+         ORDER BY c.created_at ASC, c.id ASC`,
+        targetType,
+        ...uniqueIds
+      ),
+    ]);
+
+    for (const lr of likeRows) {
+      const key = `${targetType}:${lr.target_id}`;
+      likesMap.set(key, (likesMap.get(key) || 0) + 1);
+      if (viewerId && Number(lr.user_id) === viewerId) {
+        likedByMeSet.add(key);
+      }
+    }
+    for (const cr of commentRows) {
+      const key = `${targetType}:${cr.target_id}`;
+      if (!commentsMap.has(key)) commentsMap.set(key, []);
+      commentsMap.get(key).push({
+        id: Number(cr.id),
+        user_id: Number(cr.user_id),
+        author_name: cr.author_name,
+        author_class: cr.author_class || '',
+        author_role: cr.author_role || 'student',
+        author_color: cr.author_color || '#147A55',
+        author_avatar_image: cr.author_avatar_image || '',
+        comment_text: cr.comment_text,
+        created_at: cr.created_at,
+      });
+    }
+  }
+
+  await Promise.all([
+    fetchSocialForType('reading_log', logIds),
+    fetchSocialForType('teacher_session', sessionIds),
+  ]);
+
+  return posts.map((p) => {
+    const targetType = p.feed_type === 'teacher_session' ? 'teacher_session' : 'reading_log';
+    const key = `${targetType}:${p.id}`;
+    const list = commentsMap.get(key) ? [...commentsMap.get(key)] : [];
+    // Backward-compatibility if legacy peer_comment exists on reading_logs but wasn't in commentsMap
+    if (
+      targetType === 'reading_log' &&
+      list.length === 0 &&
+      p.peer_comment &&
+      p.peer_comment_by
+    ) {
+      list.push({
+        id: 0,
+        user_id: Number(p.peer_comment_by),
+        author_name: p.peer_comment_author || 'Anggota',
+        author_class: p.peer_comment_class || '',
+        author_role: 'student',
+        author_color: '#147A55',
+        author_avatar_image: '',
+        comment_text: p.peer_comment,
+        created_at: p.peer_comment_at || p.created_at,
+      });
+    }
+    const myComment = viewerId
+      ? list.find((c) => Number(c.user_id) === viewerId) || null
+      : null;
+    return {
+      ...p,
+      social_target_type: targetType,
+      likes_count: likesMap.get(key) || 0,
+      liked_by_me: likedByMeSet.has(key),
+      comments: list,
+      comments_count: list.length,
+      my_comment: myComment ? { id: myComment.id, comment_text: myComment.comment_text } : null,
+    };
+  });
+}
+
 function validateImageDataUrl(raw) {
   if (raw === undefined) return { provided: false, value: undefined };
   if (raw === null || raw === '') return { provided: true, value: '' };
@@ -1792,4 +2087,6 @@ module.exports = {
   todayISO,
   validateImageDataUrl,
   recordActivity,
+  canSeeDemoData,
+  attachSocialToPosts,
 };

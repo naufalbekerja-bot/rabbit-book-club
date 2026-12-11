@@ -14,6 +14,8 @@ window.RabbitLibrarianView = (() => {
     bindChildReactionPicker,
     renderSourceBadge,
     renderPeerCommentBox,
+    renderActivitySocialSection,
+    bindActivitySocialEvents,
     apiFetch,
     flashLoader,
     initLazyReflections,
@@ -21,6 +23,7 @@ window.RabbitLibrarianView = (() => {
     renderPeriodFilterPills,
     renderDualStudentLeaderboards,
     renderElementaryLeaderboardList,
+    renderElementaryGradeBoard,
     renderTeacherLeaderboardList,
     showToast,
     openModal,
@@ -173,6 +176,8 @@ window.RabbitLibrarianView = (() => {
     let feedRoleFilter = 'all';
     let rankPeriod = 'month';
     let selectedRankClass = '';
+    let sdBoardMode = 'all';
+    let sdSelectedGrade = 1;
     const openRankSections = {
       sd: false,
       inclass: false,
@@ -2644,7 +2649,7 @@ window.RabbitLibrarianView = (() => {
                         `
                             : ''
                         }
-                        ${renderPeerCommentBox(l, user, true)}
+                        ${renderActivitySocialSection(l, user)}
                       </div>
                     </div>
                   </article>
@@ -2668,8 +2673,13 @@ window.RabbitLibrarianView = (() => {
                         (overview.students || []).map((st) => [Number(st.id), st])
                       );
 
-                      const sdBodyHtml = renderElementaryLeaderboardList({
+                      const sdBodyHtml = renderElementaryGradeBoard({
                         classes: sdClasses,
+                        byGrade: rk.elementary_by_grade || [],
+                        mode: sdBoardMode,
+                        selectedGrade: sdSelectedGrade,
+                        modeAttr: 'data-lib-sd-mode',
+                        gradeAttr: 'data-lib-sd-grade',
                       });
 
                       const inClassBodyHtml = !activeClsObj
@@ -3367,19 +3377,10 @@ window.RabbitLibrarianView = (() => {
           });
         });
 
-        root.querySelectorAll('[data-delete-peer-comment]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            if (!confirm(t('confirm_delete_comment'))) return;
-            try {
-              await apiFetch(`/api/club/posts/${btn.dataset.deletePeerComment}/comment`, {
-                method: 'DELETE',
-              });
-              showToast(t('toast_comment_deleted'));
-              await load();
-            } catch (err) {
-              showToast(err.message, true);
-            }
-          });
+        bindActivitySocialEvents(root, {
+          currentUser: user,
+          posts: recent_logs,
+          onRefresh: load,
         });
 
         initLazyReflections(root, {
@@ -3390,6 +3391,18 @@ window.RabbitLibrarianView = (() => {
       }
 
       if (activeTab === 'rankings') {
+        root.querySelectorAll('[data-lib-sd-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sdBoardMode = btn.dataset.libSdMode === 'grade' ? 'grade' : 'all';
+            draw();
+          });
+        });
+        root.querySelectorAll('[data-lib-sd-grade]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sdSelectedGrade = Number(btn.dataset.libSdGrade) || 1;
+            draw();
+          });
+        });
         root.querySelectorAll('[data-rank-acc]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const id = btn.dataset.rankAcc;

@@ -1,6 +1,6 @@
 const express = require('express');
 const QRCode = require('qrcode');
-const { getSetting, recordActivity } = require('../db');
+const { getSetting, recordActivity, canSeeDemoData, attachSocialToPosts } = require('../db');
 const { computeStudentStats } = require('../stats');
 const { getTeacherClassSet, isElementaryClass } = require('../gamification');
 const { attachPersonalReadingRoutes } = require('./personalRoutes');
@@ -38,16 +38,23 @@ function createStudentRoutes(db, authMiddleware) {
         req.user.id
       ),
       computeStudentStats(db, req.user.id),
-      getTeacherClassSet(db),
+      getTeacherClassSet(db, req.user),
     ]);
 
+    const showDemo = canSeeDemoData(req.user);
+    const enrichedLogs = await attachSocialToPosts(db, logs, req.user);
     const isElementary = isElementaryClass(req.user.grade_class, teacherClassSet);
     const monthlyGoal = Number(req.user.monthly_goal_pages) || 200;
     const [promptEnabled, promptEpoch, allowedClassesRaw, secClassRows] = await Promise.all([
       getSetting(db, 'class_update_prompt_enabled', '0'),
       getSetting(db, 'class_update_prompt_epoch', ''),
       getSetting(db, 'class_update_allowed_classes', ''),
-      db.all("SELECT DISTINCT grade_class FROM users WHERE role = 'student' AND grade_class != '' ORDER BY grade_class ASC"),
+      db.all(
+        `SELECT DISTINCT grade_class
+         FROM users
+         WHERE role = 'student' AND grade_class != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
+         ORDER BY grade_class ASC`
+      ),
     ]);
 
     const configuredOptions = String(allowedClassesRaw || '')
@@ -79,12 +86,12 @@ function createStudentRoutes(db, authMiddleware) {
       },
       stats,
       books,
-      logs,
+      logs: enrichedLogs,
     });
   });
 
   router.post('/confirm-class', async (req, res) => {
-    const teacherClassSet = await getTeacherClassSet(db);
+    const teacherClassSet = await getTeacherClassSet(db, req.user);
     if (isElementaryClass(req.user.grade_class, teacherClassSet)) {
       return res.status(403).json({
         error: 'Self class updates are only enabled for SMP & SMA student accounts.',
@@ -127,7 +134,7 @@ function createStudentRoutes(db, authMiddleware) {
   attachPersonalReadingRoutes(router, db, '');
 
   router.get('/member-card', async (req, res) => {
-    const teacherClassSet = await getTeacherClassSet(db);
+    const teacherClassSet = await getTeacherClassSet(db, req.user);
     if (isElementaryClass(req.user.grade_class, teacherClassSet)) {
       return res.status(403).json({
         error: 'Digital library card and QR code are only available for SMP and SMA students.',

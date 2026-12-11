@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, todayISO, validateImageDataUrl, recordActivity } = require('../db');
+const { AVATAR_COLORS, todayISO, validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts } = require('../db');
 const { computeStudentStats, getUserMedalsMap } = require('../stats');
 const { getElementaryClassLeaderboard, getTeacherLeaderboards } = require('../gamification');
 const { attachPersonalReadingRoutes } = require('./personalRoutes');
@@ -97,11 +97,13 @@ function createTeacherRoutes(db, authMiddleware) {
     const gradeClass = req.user.grade_class || '1 Bintang';
     const period = req.query.period || 'month';
     const today = todayISO();
+    const showDemo = canSeeDemoData(req.user);
+    const demoUserClause = showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0';
 
     const students = await db.all(
       `SELECT id, username, full_name, grade_class, avatar_color, avatar_image, created_at
        FROM users
-       WHERE role = 'student' AND LOWER(grade_class) = LOWER(?)
+       WHERE role = 'student' AND LOWER(grade_class) = LOWER(?) ${demoUserClause}
        ORDER BY LOWER(full_name) ASC`,
       gradeClass
     );
@@ -157,9 +159,11 @@ function createTeacherRoutes(db, authMiddleware) {
     );
 
     const sessions = await db.all(
-      `SELECT * FROM classroom_sessions
-       WHERE LOWER(grade_class) = LOWER(?)
-       ORDER BY session_date DESC, id DESC
+      `SELECT s.*, 'teacher_session' AS feed_type
+       FROM classroom_sessions s
+       LEFT JOIN users t ON t.id = s.teacher_id
+       WHERE LOWER(s.grade_class) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(t.is_demo, 0) = 0'}
+       ORDER BY s.session_date DESC, s.id DESC
        LIMIT 30`,
       gradeClass
     );
@@ -169,7 +173,7 @@ function createTeacherRoutes(db, authMiddleware) {
        FROM reading_logs l
        JOIN users u ON u.id = l.user_id
        JOIN books b ON b.id = l.book_id
-       WHERE u.role = 'student' AND LOWER(u.grade_class) = LOWER(?)
+       WHERE u.role = 'student' AND LOWER(u.grade_class) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
        GROUP BY b.title, b.author, b.cover_image, b.cover_color
        ORDER BY read_count DESC, b.title ASC
        LIMIT 5`,
@@ -226,17 +230,25 @@ function createTeacherRoutes(db, authMiddleware) {
          JOIN users u ON u.id = l.user_id
          JOIN books b ON b.id = l.book_id
          LEFT JOIN users p ON p.id = l.peer_comment_by
-         WHERE u.role = 'teacher'
+         WHERE u.role = 'teacher' ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
          ORDER BY l.log_date DESC, l.id DESC
          LIMIT 50`
       ),
     ]);
 
-    const teacherFeed = rawTeacherFeed.map((post) => ({
-      ...post,
-      student_medal: medalsMap.get(Number(post.user_id)) || null,
-      peer_comment_author_medal: post.peer_comment_by ? medalsMap.get(Number(post.peer_comment_by)) || null : null,
-    }));
+    const [teacherFeed, myLogsEnriched, sessionsEnriched] = await Promise.all([
+      attachSocialToPosts(
+        db,
+        rawTeacherFeed.map((post) => ({
+          ...post,
+          student_medal: medalsMap.get(Number(post.user_id)) || null,
+          peer_comment_author_medal: post.peer_comment_by ? medalsMap.get(Number(post.peer_comment_by)) || null : null,
+        })),
+        req.user
+      ),
+      attachSocialToPosts(db, myLogs, req.user),
+      attachSocialToPosts(db, sessions, req.user),
+    ]);
 
     const studentRosterWithMedals = studentRoster.map((s) => ({
       ...s,
@@ -258,14 +270,14 @@ function createTeacherRoutes(db, authMiddleware) {
       }));
 
     const [elemBoard, teacherBoard, libraryVisits] = await Promise.all([
-      getElementaryClassLeaderboard(db, period),
-      getTeacherLeaderboards(db, period),
+      getElementaryClassLeaderboard(db, period, req.user),
+      getTeacherLeaderboards(db, period, req.user),
       db.all(
         `SELECT v.*, t.full_name AS teacher_name, u.full_name AS recorded_by_name
          FROM class_library_visits v
          LEFT JOIN users t ON t.id = v.teacher_id
          LEFT JOIN users u ON u.id = v.recorded_by
-         WHERE LOWER(TRIM(v.grade_class)) = LOWER(?) OR v.teacher_id = ?
+         WHERE (LOWER(TRIM(v.grade_class)) = LOWER(?) OR v.teacher_id = ?) ${showDemo ? '' : 'AND COALESCE(t.is_demo, 0) = 0'}
          ORDER BY v.visit_date DESC, v.id DESC
          LIMIT 25`,
         gradeClass,
@@ -286,7 +298,7 @@ function createTeacherRoutes(db, authMiddleware) {
       summary: {
         total_students: studentRosterWithMedals.length,
         logged_today_count: studentRosterWithMedals.filter((s) => s.logged_today).length,
-        total_sessions: sessions.length,
+        total_sessions: sessionsEnriched.length,
         total_pages: totalPagesClass,
         total_books_finished: totalBooksFinished,
         total_logs: totalLogsClass,
@@ -296,7 +308,7 @@ function createTeacherRoutes(db, authMiddleware) {
       students: studentRosterWithMedals,
       cart,
       cart_books: cartBooks,
-      sessions,
+      sessions: sessionsEnriched,
       library_visits: libraryVisits,
       appreciation: {
         top_books: topBooks.map((b) => ({ ...b, read_count: Number(b.read_count) || 0 })),
@@ -306,7 +318,7 @@ function createTeacherRoutes(db, authMiddleware) {
       teacher_rankings: teacherBoard,
       my_stats: myStats,
       my_books: myBooks,
-      my_logs: myLogs,
+      my_logs: myLogsEnriched,
       teacher_feed: teacherFeed,
     });
   });
@@ -358,9 +370,18 @@ function createTeacherRoutes(db, authMiddleware) {
 
     const [stats, books, logs] = await Promise.all([
       computeStudentStats(db, studentId),
-      db.all('SELECT * FROM books WHERE user_id = ? ORDER BY updated_at DESC, id DESC', studentId),
       db.all(
-        `SELECT l.*, b.title AS book_title, b.author AS book_author, b.cover_image AS book_cover_image
+        `SELECT b.*,
+                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count,
+                (SELECT MIN(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS first_log_date,
+                (SELECT MAX(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS last_log_date
+         FROM books b
+         WHERE b.user_id = ?
+         ORDER BY CASE b.status WHEN 'finished' THEN 0 WHEN 'reading' THEN 1 ELSE 2 END, b.updated_at DESC, b.id DESC`,
+        studentId
+      ),
+      db.all(
+        `SELECT l.*, b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_image AS book_cover_image
          FROM reading_logs l
          JOIN books b ON b.id = l.book_id
          WHERE l.user_id = ?

@@ -108,10 +108,11 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     );
 
     const newUser = await db.get(
-      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, created_at
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, COALESCE(is_demo, 0) AS is_demo, created_at
        FROM users WHERE id = ?`,
       result.lastInsertRowid
     );
+    if (newUser) newUser.is_demo = Number(newUser.is_demo) || 0;
 
     const token = createSessionToken(newUser, sessionSecret);
     setSessionCookie(res, token, req);
@@ -146,6 +147,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       avatar_color: userRow.avatar_color,
       avatar_image: userRow.avatar_image || '',
       monthly_goal_pages: Number(userRow.monthly_goal_pages) || 200,
+      is_demo: Number(userRow.is_demo) || 0,
       created_at: userRow.created_at,
     };
 

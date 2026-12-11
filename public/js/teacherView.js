@@ -15,13 +15,17 @@ window.RabbitTeacherView = (() => {
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
+    renderActivitySocialSection,
+    bindActivitySocialEvents,
     apiFetch,
     initLazyReflections,
     renderPeriodFilterPills,
     renderElementaryLeaderboardList,
+    renderElementaryGradeBoard,
     renderTeacherLeaderboardList,
     showToast,
     openModal,
+    openSubModal,
     renderRightProfileCard,
     renderRightProgressCard,
     renderMedalBadge,
@@ -48,6 +52,13 @@ window.RabbitTeacherView = (() => {
     let data = null;
     let activeTab = sessionStorage.getItem('rabbit_teacher_tab') || 'selasa'; // 'selasa' | 'cart' | 'students' | 'wall'
     let wallPeriod = 'month';
+    let sdBoardMode = 'grade';
+    let sdSelectedGrade = (() => {
+      const m = String(user.grade_class || '').match(/^(?:kelas\s*|sd\s*)?([1-6])/i);
+      return m ? Number(m[1]) : 1;
+    })();
+    let projectorActive = false;
+    let projectorStep = 0;
     let studentSearchQuery = '';
     let checkinSearchQuery = '';
     let checkinListOpen = true;
@@ -388,9 +399,15 @@ window.RabbitTeacherView = (() => {
               cart_books.length > 0
                 ? `
               <div class="field">
-                <label>${escapeHtml(t('t_lbl_tap_cart_book'))}</label>
-                <div class="cart-pick-grid">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+                  <label style="margin:0;">${escapeHtml(t('t_lbl_tap_cart_book'))}</label>
+                  <button type="button" class="btn btn-secondary btn-sm" id="tc-see-all-cart-books">
+                    ${svgIcon('bookOpen', 14)} <span>${escapeHtml(t('t_btn_see_all_cart_books', { count: cart_books.length }))}</span>
+                  </button>
+                </div>
+                <div class="cart-pick-grid" id="tc-cart-preview-grid">
                   ${cart_books
+                    .slice(0, 6)
                     .map(
                       (b) => `
                     <button type="button" class="cart-pick-card" data-pick-cart-book="${b.id}">
@@ -460,20 +477,85 @@ window.RabbitTeacherView = (() => {
             facingMode: 'environment',
           });
 
+          const applySelectedCartBook = (chosen) => {
+            if (!chosen) return;
+            selectedCartBookId = chosen.id;
+            customInput.value = chosen.title;
+            if (chosen.cover_image && !photoCtrl.getPhoto()) {
+              photoCtrl.setPhoto(chosen.cover_image);
+            }
+            body.querySelectorAll('[data-pick-cart-book]').forEach((b) => {
+              b.classList.toggle('selected', Number(b.dataset.pickCartBook) === Number(chosen.id));
+            });
+          };
+
           body.querySelectorAll('[data-pick-cart-book]').forEach((btn) => {
             btn.addEventListener('click', () => {
-              selectedCartBookId = Number(btn.dataset.pickCartBook);
-              const chosen = cart_books.find((b) => b.id === selectedCartBookId);
-              if (chosen) {
-                customInput.value = chosen.title;
-                if (chosen.cover_image && !photoCtrl.getPhoto()) {
-                  photoCtrl.setPhoto(chosen.cover_image);
-                }
-              }
-              body
-                .querySelectorAll('[data-pick-cart-book]')
-                .forEach((b) => b.classList.remove('selected'));
-              btn.classList.add('selected');
+              const chosen = cart_books.find((b) => b.id === Number(btn.dataset.pickCartBook));
+              applySelectedCartBook(chosen);
+            });
+          });
+
+          body.querySelector('#tc-see-all-cart-books')?.addEventListener('click', () => {
+            let modalCartQuery = '';
+            openSubModal({
+              title: t('t_modal_all_cart_books', { count: cart_books.length }),
+              bodyHtml: `
+                <div class="field">
+                  <input id="tc-all-cart-search" class="input" type="search" placeholder="${escapeHtml(t('t_ph_search_cart_books'))}" />
+                </div>
+                <div class="cart-modal-grid" id="tc-all-cart-grid"></div>
+              `,
+              onMount: (subBody, subClose) => {
+                const searchEl = subBody.querySelector('#tc-all-cart-search');
+                const gridEl = subBody.querySelector('#tc-all-cart-grid');
+
+                const renderGrid = () => {
+                  const q = modalCartQuery.trim().toLowerCase();
+                  const filtered = cart_books.filter((b) => {
+                    if (!q) return true;
+                    return (
+                      String(b.title || '').toLowerCase().includes(q) ||
+                      String(b.author || '').toLowerCase().includes(q)
+                    );
+                  });
+                  if (!filtered.length) {
+                    gridEl.innerHTML = `<p style="grid-column:1/-1;color:var(--text-muted);font-size:0.88rem;padding:10px 0;">${escapeHtml(t('rank_empty'))}</p>`;
+                    return;
+                  }
+                  gridEl.innerHTML = filtered
+                    .map(
+                      (b) => `
+                    <button type="button" class="cart-modal-book-btn ${Number(selectedCartBookId) === Number(b.id) ? 'selected' : ''}" data-pick-submodal-book="${b.id}">
+                      ${
+                        b.cover_image
+                          ? `<img src="${escapeHtml(b.cover_image)}" alt="${escapeHtml(b.title)}" class="cart-pick-img" />`
+                          : `<div class="cart-pick-placeholder" style="background:${escapeHtml(b.cover_color)}">📖</div>`
+                      }
+                      <span class="cart-pick-title">${escapeHtml(b.title)}</span>
+                      <span class="cart-modal-book-meta">${escapeHtml(b.author || b.genre || '')}${b.total_pages ? ` · ${b.total_pages}p` : ''}</span>
+                    </button>
+                  `
+                    )
+                    .join('');
+
+                  gridEl.querySelectorAll('[data-pick-submodal-book]').forEach((cardBtn) => {
+                    cardBtn.addEventListener('click', () => {
+                      const chosen = cart_books.find((bk) => bk.id === Number(cardBtn.dataset.pickSubmodalBook));
+                      applySelectedCartBook(chosen);
+                      subClose();
+                    });
+                  });
+                };
+
+                searchEl?.addEventListener('input', (e) => {
+                  modalCartQuery = e.target.value;
+                  renderGrid();
+                });
+
+                renderGrid();
+                setTimeout(() => searchEl?.focus(), 40);
+              },
             });
           });
 
@@ -588,6 +670,7 @@ window.RabbitTeacherView = (() => {
     async function openStudentHistoryModal(studentId) {
       try {
         const detail = await apiFetch(`/api/teacher/students/${studentId}`);
+        const finishedBooks = (detail.books || []).filter((b) => b.status === 'finished');
         openModal({
           title: `${detail.student.full_name} — ${detail.student.grade_class}`,
           wide: true,
@@ -610,6 +693,47 @@ window.RabbitTeacherView = (() => {
                 <div class="kpi-value">${detail.stats.streak_days}d</div>
               </div>
             </div>
+
+            <div class="student-receipt-bar">
+              <div style="flex:1;min-width:200px;">
+                <strong style="font-size:0.94rem;display:block;color:var(--primary);">${escapeHtml(t('t_stu_receipts_title'))}</strong>
+                <span style="font-size:0.79rem;color:var(--text-muted);">${escapeHtml(t('t_stu_receipts_sub'))}</span>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-t-stu-monthly-receipt">
+                ${svgIcon('file', 14)} <span>${escapeHtml(t('t_btn_monthly_receipt'))}</span>
+              </button>
+            </div>
+
+            <div style="margin-bottom:16px;">
+              <h4 style="margin-bottom:8px;font-size:0.92rem;">${escapeHtml(t('t_finished_books_receipt_list', { count: finishedBooks.length }))}</h4>
+              ${
+                finishedBooks.length === 0
+                  ? `<p style="color:var(--text-muted);font-size:0.84rem;">${escapeHtml(t('t_no_finished_books_receipt'))}</p>`
+                  : `
+                <div class="finished-receipt-grid">
+                  ${finishedBooks
+                    .map(
+                      (bk) => `
+                    <div class="finished-receipt-row">
+                      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+                        ${renderBookThumb(bk.cover_image, bk.title, true)}
+                        <div style="min-width:0;">
+                          <div style="font-weight:700;font-size:0.88rem;">${escapeHtml(bk.title)}</div>
+                          <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(bk.author || '')}${bk.finished_at ? ` · ${escapeHtml(formatDate(bk.finished_at))}` : ''}</div>
+                        </div>
+                      </div>
+                      <button type="button" class="btn btn-accent btn-sm" data-t-stu-book-receipt="${bk.id}">
+                        ${svgIcon('file', 13)} <span>${escapeHtml(t('t_btn_finished_receipt'))}</span>
+                      </button>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+              }
+            </div>
+
             <h4 style="margin-bottom:10px;">${escapeHtml(t('lbl_entries_count', { count: detail.logs.length }))}</h4>
             <div class="journal-list">
               ${
@@ -638,7 +762,33 @@ window.RabbitTeacherView = (() => {
               }
             </div>
           `,
-          onMount: (body) => {
+          onMount: (body, close) => {
+            body.querySelector('#btn-t-stu-monthly-receipt')?.addEventListener('click', () => {
+              close();
+              window.RabbitReceipts.openReceiptModal({
+                type: 'monthly',
+                user: detail.student,
+                books: detail.books,
+                logs: detail.logs,
+                stats: detail.stats,
+              });
+            });
+            body.querySelectorAll('[data-t-stu-book-receipt]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const bk = finishedBooks.find((b) => Number(b.id) === Number(btn.dataset.tStuBookReceipt));
+                if (bk) {
+                  close();
+                  window.RabbitReceipts.openReceiptModal({
+                    type: 'book',
+                    user: detail.student,
+                    book: bk,
+                    books: detail.books,
+                    logs: detail.logs,
+                    stats: detail.stats,
+                  });
+                }
+              });
+            });
             initLazyReflections(body, {
               listSelector: '.journal-list',
               itemSelector: '.journal-card',
@@ -1473,7 +1623,7 @@ window.RabbitTeacherView = (() => {
                               `
                                   : ''
                               }
-                              ${renderPeerCommentBox(l, userWithMedal, l.peer_comment_by === user.id)}
+                              ${renderActivitySocialSection(l, userWithMedal, { allowComment: false })}
                             </div>
                           </div>
                         </article>
@@ -1519,9 +1669,6 @@ window.RabbitTeacherView = (() => {
                 <div class="feed-grid">
                   ${teacherFeed
                     .map((p) => {
-                      const isOwn = Number(p.user_id) === Number(user.id);
-                      const isMyComment = Number(p.peer_comment_by) === Number(user.id);
-                      const hasOtherComment = Boolean(p.peer_comment) && !isMyComment;
                       const pct = p.book_total_pages
                         ? Math.min(100, Math.round((p.book_current_page / p.book_total_pages) * 100))
                         : 0;
@@ -1550,17 +1697,6 @@ window.RabbitTeacherView = (() => {
                                     </div>
                                   </div>
                                 </div>
-                                <div style="flex-shrink:0;">
-                                  ${
-                                    isOwn
-                                      ? ''
-                                      : isMyComment
-                                        ? `<button type="button" class="btn btn-secondary btn-sm" data-t-peer-comment="${p.id}">${escapeHtml(t('btn_edit_my_comment'))}</button>`
-                                        : hasOtherComment
-                                          ? `<span class="badge badge-neutral">${escapeHtml(t('badge_comment_taken'))}</span>`
-                                          : `<button type="button" class="btn btn-accent btn-sm" data-t-peer-comment="${p.id}">${escapeHtml(t('btn_add_peer_comment'))}</button>`
-                                  }
-                                </div>
                               </div>
                               <p class="journal-reflection">${escapeHtml(p.reflection || t('logged_no_note'))}</p>
                               ${
@@ -1573,7 +1709,7 @@ window.RabbitTeacherView = (() => {
                               `
                                   : ''
                               }
-                              ${renderPeerCommentBox(p, userWithMedal, isMyComment)}
+                              ${renderActivitySocialSection(p, userWithMedal)}
                             </div>
                           </div>
                         </article>
@@ -1755,8 +1891,38 @@ window.RabbitTeacherView = (() => {
             </section>
           `;
                     })()
-                  : `
-            <section class="wall-board card" id="wall-board-panel">
+                  : (() => {
+                      const topBooks = appreciation.top_books || [];
+                      const topReaders = appreciation.top_readers || [];
+                      const readerCount = topReaders.length;
+                      const podiumLimit = Math.min(3, readerCount);
+                      // Countdown reveal order: Juara 3 -> Juara 2 -> Juara 1, then #4..#5, then favorite books!
+                      const readerRevealOrder = (idx) => {
+                        if (idx < podiumLimit) return podiumLimit - 1 - idx;
+                        return idx;
+                      };
+                      const bookRevealOrder = (idx) => readerCount + idx;
+                      const totalSteps = readerCount + topBooks.length;
+                      const revealLabels = [];
+                      for (let r = podiumLimit - 1; r >= 0; r--) {
+                        revealLabels.push(`Juara #${r + 1} ${t('t_wall_top_readers')}`);
+                      }
+                      for (let r = podiumLimit; r < readerCount; r++) {
+                        revealLabels.push(`#${r + 1} ${t('t_wall_top_readers')}`);
+                      }
+                      for (let b = 0; b < topBooks.length; b++) {
+                        revealLabels.push(`#${b + 1} ${t('t_wall_fav_books')}`);
+                      }
+                      const nextLabel = revealLabels[projectorStep] || '';
+                      const stageMsg =
+                        projectorStep >= totalSteps
+                          ? t('wall_stage_done')
+                          : projectorStep === 0
+                            ? t('wall_stage_ready')
+                            : t('wall_stage_step', { step: projectorStep, total: totalSteps, label: nextLabel });
+
+                      return `
+            <section class="wall-board card ${projectorActive ? 'wall-projector-mode' : ''}" id="wall-board-panel">
               <div class="wall-head">
                 <div>
                   <span class="badge badge-orange" style="margin-bottom:8px;">${escapeHtml(clubInfo.school_name)} · ${escapeHtml(t('t_wall_badge'))}</span>
@@ -1775,7 +1941,25 @@ window.RabbitTeacherView = (() => {
                     </div>
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm wall-fullscreen-btn" id="btn-wall-fullscreen">
-                    ${svgIcon('maximize', 15)} <span>${escapeHtml(t('wall_fullscreen_btn'))}</span>
+                    ${svgIcon(projectorActive ? 'minimize' : 'maximize', 15)} <span>${escapeHtml(t(projectorActive ? 'wall_exit_fullscreen_btn' : 'wall_fullscreen_btn'))}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="projector-stage-bar" id="projector-stage-bar">
+                <div class="projector-stage-status">
+                  <strong>🎬 ${escapeHtml(t('t_tab_wall'))}</strong>
+                  <span id="projector-stage-msg">${escapeHtml(stageMsg)}</span>
+                </div>
+                <div class="projector-stage-controls">
+                  <button type="button" class="btn btn-accent btn-sm" id="btn-projector-next" ${projectorStep >= totalSteps ? 'disabled' : ''}>
+                    ${escapeHtml(t('wall_btn_next_reveal'))}
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-projector-showall">
+                    ${escapeHtml(t('wall_btn_show_all'))}
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-projector-reset">
+                    ${escapeHtml(t('wall_btn_reset_reveal'))}
                   </button>
                 </div>
               </div>
@@ -1784,20 +1968,30 @@ window.RabbitTeacherView = (() => {
                 <div>
                   <h3 style="margin-bottom:12px;font-size:1.15rem;">${escapeHtml(t('t_wall_fav_books'))}</h3>
                   <div class="book-list">
-                    ${appreciation.top_books
-                      .map(
-                        (b, idx) => `
-                      <div class="card card-pad" style="display:flex;align-items:center;gap:14px;">
-                        <span class="wall-rank">#${idx + 1}</span>
-                        ${renderBookThumb(b.cover_image, b.title, true)}
-                        <div style="flex:1;min-width:0;">
-                          <div style="font-weight:700;font-size:1.02rem;">${escapeHtml(b.title)}</div>
-                          <div style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(b.author || '')}</div>
+                    ${topBooks
+                      .map((b, idx) => {
+                        const order = bookRevealOrder(idx);
+                        const locked = projectorActive && order >= projectorStep;
+                        const just = projectorActive && order === projectorStep - 1;
+                        return `
+                      <div class="card card-pad projector-card-slot ${locked ? 'is-locked' : ''} ${just ? 'just-revealed' : ''}" data-reveal-order="${order}" style="display:flex;align-items:center;gap:14px;">
+                        <div class="projector-locked-placeholder">
+                          <span class="wall-rank">#${idx + 1}</span>
+                          <span style="flex:1;">📖 ${escapeHtml(t('wall_mystery_book'))}</span>
+                          <span>🔒</span>
                         </div>
-                        <span class="badge badge-green">${escapeHtml(t('t_wall_reads', { count: b.read_count }))}</span>
+                        <div class="projector-real-content" style="display:flex;align-items:center;gap:14px;width:100%;">
+                          <span class="wall-rank">#${idx + 1}</span>
+                          ${renderBookThumb(b.cover_image, b.title, true)}
+                          <div style="flex:1;min-width:0;">
+                            <div style="font-weight:700;font-size:1.02rem;">${escapeHtml(b.title)}</div>
+                            <div style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(b.author || '')}</div>
+                          </div>
+                          <span class="badge badge-green">${escapeHtml(t('t_wall_reads', { count: b.read_count }))}</span>
+                        </div>
                       </div>
-                    `
-                      )
+                    `;
+                      })
                       .join('')}
                   </div>
                 </div>
@@ -1805,19 +1999,29 @@ window.RabbitTeacherView = (() => {
                 <div>
                   <h3 style="margin-bottom:12px;font-size:1.15rem;">${escapeHtml(t('t_wall_top_readers'))}</h3>
                   <div class="book-list">
-                    ${appreciation.top_readers
-                      .map(
-                        (r, idx) => `
-                      <div class="card card-pad" style="display:flex;align-items:center;gap:12px;">
-                        <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 14) : `#${idx + 1}`}</span>
-                        ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
-                        <div style="flex:1;">
-                          <div style="font-weight:700;">${escapeHtml(r.full_name)} ${renderMedalBadge(r.medal, 'sm')}</div>
-                          <div style="font-size:0.82rem;color:var(--text-muted);">${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</div>
+                    ${topReaders
+                      .map((r, idx) => {
+                        const order = readerRevealOrder(idx);
+                        const locked = projectorActive && order >= projectorStep;
+                        const just = projectorActive && order === projectorStep - 1;
+                        return `
+                      <div class="card card-pad projector-card-slot ${locked ? 'is-locked' : ''} ${just ? 'just-revealed' : ''}" data-reveal-order="${order}" style="display:flex;align-items:center;gap:12px;">
+                        <div class="projector-locked-placeholder">
+                          <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 14) : `#${idx + 1}`}</span>
+                          <span style="flex:1;">✨ ${escapeHtml(t('wall_mystery_reader'))}</span>
+                          <span>🔒</span>
+                        </div>
+                        <div class="projector-real-content" style="display:flex;align-items:center;gap:12px;width:100%;">
+                          <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 14) : `#${idx + 1}`}</span>
+                          ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
+                          <div style="flex:1;">
+                            <div style="font-weight:700;">${escapeHtml(r.full_name)} ${renderMedalBadge(r.medal, 'sm')}</div>
+                            <div style="font-size:0.82rem;color:var(--text-muted);">${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</div>
+                          </div>
                         </div>
                       </div>
-                    `
-                      )
+                    `;
+                      })
                       .join('')}
                   </div>
                 </div>
@@ -1831,13 +2035,19 @@ window.RabbitTeacherView = (() => {
                   </div>
                   ${renderPeriodFilterPills(wallPeriod, 'data-wall-period')}
                 </div>
-                ${renderElementaryLeaderboardList({
+                ${renderElementaryGradeBoard({
                   classes: (data.elementary_rankings && data.elementary_rankings.classes) || [],
+                  byGrade: (data.elementary_rankings && data.elementary_rankings.by_grade) || [],
                   highlightClass: grade_class,
+                  mode: sdBoardMode,
+                  selectedGrade: sdSelectedGrade,
+                  modeAttr: 'data-t-sd-mode',
+                  gradeAttr: 'data-t-sd-grade',
                 })}
               </div>
             </section>
-          `
+          `;
+                    })()
           }
       `;
 
@@ -2028,6 +2238,11 @@ window.RabbitTeacherView = (() => {
             }
           });
         });
+        bindActivitySocialEvents(root, {
+          currentUser: userWithMedal,
+          posts: myLogs,
+          onRefresh: load,
+        });
         initLazyReflections(root, {
           listSelector: '.journal-list',
           itemSelector: '.journal-card',
@@ -2042,25 +2257,10 @@ window.RabbitTeacherView = (() => {
             await load();
           });
         });
-        root.querySelectorAll('[data-t-peer-comment]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const post = (data.teacher_feed || []).find((p) => p.id === Number(btn.dataset.tPeerComment));
-            if (post) openPeerCommentModal(post, load);
-          });
-        });
-        root.querySelectorAll('[data-delete-peer-comment]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            if (!confirm(t('confirm_delete_comment'))) return;
-            try {
-              await apiFetch(`/api/club/posts/${btn.dataset.deletePeerComment}/comment`, {
-                method: 'DELETE',
-              });
-              showToast(t('toast_comment_deleted'));
-              await load();
-            } catch (err) {
-              showToast(err.message, true);
-            }
-          });
+        bindActivitySocialEvents(root, {
+          currentUser: userWithMedal,
+          posts: teacherFeed,
+          onRefresh: load,
         });
         initLazyReflections(root, {
           listSelector: '.feed-grid',
@@ -2116,13 +2316,81 @@ window.RabbitTeacherView = (() => {
           });
         });
 
+        root.querySelectorAll('[data-t-sd-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sdBoardMode = btn.dataset.tSdMode === 'all' ? 'all' : 'grade';
+            draw();
+          });
+        });
+        root.querySelectorAll('[data-t-sd-grade]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sdSelectedGrade = Number(btn.dataset.tSdGrade) || 1;
+            draw();
+          });
+        });
+
         const fsBtn = root.querySelector('#btn-wall-fullscreen');
         const wallEl = root.querySelector('#wall-board-panel');
+        const totalRevealSteps =
+          (data.appreciation?.top_readers?.length || 0) + (data.appreciation?.top_books?.length || 0);
+
+        const refreshRevealCards = () => {
+          if (!wallEl) return;
+          const podiumCnt = Math.min(3, data.appreciation?.top_readers?.length || 0);
+          const msgEl = wallEl.querySelector('#projector-stage-msg');
+          const nextBtn = wallEl.querySelector('#btn-projector-next');
+          if (nextBtn) nextBtn.disabled = projectorStep >= totalRevealSteps;
+          wallEl.querySelectorAll('.projector-card-slot').forEach((slot) => {
+            const ord = Number(slot.dataset.revealOrder);
+            const locked = projectorActive && ord >= projectorStep;
+            const just = projectorActive && ord === projectorStep - 1;
+            slot.classList.toggle('is-locked', locked);
+            slot.classList.toggle('just-revealed', just);
+          });
+          if (msgEl) {
+            if (projectorStep >= totalRevealSteps) {
+              msgEl.textContent = t('wall_stage_done');
+            } else if (projectorStep === 0) {
+              msgEl.textContent = t('wall_stage_ready');
+            } else {
+              const rCnt = data.appreciation?.top_readers?.length || 0;
+              let nextLabel = '';
+              if (projectorStep < podiumCnt) {
+                nextLabel = `Juara #${podiumCnt - projectorStep} ${t('t_wall_top_readers')}`;
+              } else if (projectorStep < rCnt) {
+                nextLabel = `#${projectorStep + 1} ${t('t_wall_top_readers')}`;
+              } else {
+                nextLabel = `#${projectorStep - rCnt + 1} ${t('t_wall_fav_books')}`;
+              }
+              msgEl.textContent = t('wall_stage_step', { step: projectorStep, total: totalRevealSteps, label: nextLabel });
+            }
+          }
+          if (podiumCnt > 0 && projectorStep === podiumCnt) {
+            celebrateMilestone('Juara #1 Pembaca Teraktif!');
+          }
+        };
+
+        wallEl?.querySelector('#btn-projector-next')?.addEventListener('click', () => {
+          if (projectorStep < totalRevealSteps) {
+            projectorStep += 1;
+            refreshRevealCards();
+          }
+        });
+        wallEl?.querySelector('#btn-projector-showall')?.addEventListener('click', () => {
+          projectorStep = totalRevealSteps;
+          refreshRevealCards();
+        });
+        wallEl?.querySelector('#btn-projector-reset')?.addEventListener('click', () => {
+          projectorStep = 0;
+          refreshRevealCards();
+        });
+
         if (fsBtn && wallEl) {
           const syncFsUi = () => {
             const isActive =
               Boolean(document.fullscreenElement === wallEl) ||
               wallEl.classList.contains('wall-projector-mode');
+            projectorActive = isActive;
             fsBtn.innerHTML = isActive
               ? `${svgIcon('minimize', 15)} <span>${escapeHtml(t('wall_exit_fullscreen_btn'))}</span>`
               : `${svgIcon('maximize', 15)} <span>${escapeHtml(t('wall_fullscreen_btn'))}</span>`;
@@ -2132,6 +2400,7 @@ window.RabbitTeacherView = (() => {
               Boolean(document.fullscreenElement === wallEl) ||
               wallEl.classList.contains('wall-projector-mode');
             if (currentlyOn) {
+              projectorActive = false;
               wallEl.classList.remove('wall-projector-mode');
               if (document.fullscreenElement && document.exitFullscreen) {
                 try {
@@ -2141,9 +2410,13 @@ window.RabbitTeacherView = (() => {
                 }
               }
               syncFsUi();
+              refreshRevealCards();
               return;
             }
+            projectorActive = true;
+            projectorStep = 0;
             wallEl.classList.add('wall-projector-mode');
+            refreshRevealCards();
             if (wallEl.requestFullscreen) {
               try {
                 await wallEl.requestFullscreen();

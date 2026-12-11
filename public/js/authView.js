@@ -4,6 +4,7 @@ window.RabbitAuthView = (() => {
 
   function render(root, clubInfo, onAuthSuccess) {
     let mode = 'login'; // 'login' | 'register'
+    let showDemoBox = new URLSearchParams(window.location.search).get('demo') === '1';
 
     function draw() {
       root.innerHTML = `
@@ -54,7 +55,7 @@ window.RabbitAuthView = (() => {
                     </button>
                   </form>
 
-                  <div class="demo-box">
+                  <div class="demo-box" id="auth-demo-box" style="${showDemoBox ? '' : 'display:none;'}">
                     <div class="demo-box-title">${escapeHtml(t('demo_title'))}</div>
                     <div class="demo-actions">
                       <button type="button" class="btn btn-secondary btn-sm" data-demo-user="nadia.putri" data-demo-pw="student123">
@@ -67,6 +68,11 @@ window.RabbitAuthView = (() => {
                         ${escapeHtml(t('demo_librarian'))}
                       </button>
                     </div>
+                  </div>
+                  <div class="auth-demo-footer">
+                    <button type="button" class="auth-demo-trigger" id="btn-toggle-demo-box">
+                      ${escapeHtml(showDemoBox ? t('demo_present_hide') : t('demo_present_toggle'))}
+                    </button>
                   </div>
                 `
                     : `
@@ -138,6 +144,14 @@ window.RabbitAuthView = (() => {
           } catch (err) {
             showError(err.message);
           }
+        });
+
+        root.querySelector('#btn-toggle-demo-box')?.addEventListener('click', () => {
+          showDemoBox = !showDemoBox;
+          const box = root.querySelector('#auth-demo-box');
+          const btn = root.querySelector('#btn-toggle-demo-box');
+          if (box) box.style.display = showDemoBox ? '' : 'none';
+          if (btn) btn.textContent = showDemoBox ? t('demo_present_hide') : t('demo_present_toggle');
         });
 
         root.querySelectorAll('[data-demo-user]').forEach((btn) => {

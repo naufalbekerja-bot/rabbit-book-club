@@ -124,10 +124,11 @@ function createAuthMiddleware(db, sessionSecret) {
         return next();
       }
       const user = await db.get(
-        `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, class_confirmed_epoch, created_at
+        `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, class_confirmed_epoch, COALESCE(is_demo, 0) AS is_demo, created_at
          FROM users WHERE id = ?`,
         payload.uid
       );
+      if (user) user.is_demo = Number(user.is_demo) || 0;
       req.user = user || null;
       return next();
     } catch (err) {

@@ -76,7 +76,12 @@ window.RabbitUI = (() => {
     filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
     calendar: '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
     chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+    heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
   };
+
+  function svgHeartIcon(filled = false, size = 16) {
+    return `<span class="rabbit-icon" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SVG_ICONS.heart}</svg></span>`;
+  }
 
   function svgIcon(name, size = 18) {
     const inner = SVG_ICONS[name] || SVG_ICONS.book;
@@ -639,6 +644,261 @@ window.RabbitUI = (() => {
     return `<span class="badge badge-library">${svgIcon('school', 13)} ${escapeHtml(window.RabbitI18n.t('badge_school_library'))}</span>`;
   }
 
+  const commentShownCounts = new Map();
+
+  function renderCommentsThreadInner(post, currentUser, targetType) {
+    const { t } = window.RabbitI18n;
+    const targetId = Number(post.id);
+    const key = `${targetType}:${targetId}`;
+    const comments = Array.isArray(post.comments) ? post.comments : [];
+    if (!comments.length) return '';
+
+    const isCollapsible = comments.length >= 3;
+    const defaultShown = isCollapsible ? 3 : comments.length;
+    const shown = isCollapsible
+      ? Math.min(comments.length, Math.max(3, commentShownCounts.get(key) || defaultShown))
+      : comments.length;
+    if (isCollapsible && !commentShownCounts.has(key)) {
+      commentShownCounts.set(key, shown);
+    }
+
+    const visibleComments = comments.slice(0, shown);
+    const remaining = Math.max(0, comments.length - shown);
+    const nextStep = Math.min(5, remaining);
+
+    const headerHtml = isCollapsible
+      ? remaining > 0
+        ? `
+          <button type="button" class="comments-summary-link" data-expand-comments="${escapeHtml(key)}">
+            ${svgIcon('message', 14)}
+            <span>${escapeHtml(t('comments_in_activity', { count: comments.length }))} · ${escapeHtml(t('comments_load_more', { step: nextStep, remaining }))}</span>
+          </button>
+        `
+        : `<div class="comments-summary-static">${escapeHtml(t('comments_showing_count', { shown: comments.length, total: comments.length }))}</div>`
+      : '';
+
+    const itemsHtml = visibleComments
+      .map((c) => {
+        const cls = c.author_class ? ` · ${t('role_class_prefix', { cls: c.author_class })}` : '';
+        const canDel =
+          Boolean(currentUser) &&
+          (Number(c.user_id) === Number(currentUser.id) || currentUser.role === 'librarian');
+        return `
+          <div class="comment-item">
+            <div class="comment-item-head">
+              <div class="comment-item-author">
+                <span>${escapeHtml(c.author_name || 'Member')}</span>
+                <span class="comment-item-meta">${escapeHtml(cls)}</span>
+              </div>
+              ${
+                canDel
+                  ? `<button type="button" class="btn btn-ghost btn-sm" data-delete-social-comment="${escapeHtml(key)}:${Number(c.id) || 0}" style="color:var(--danger);padding:1px 7px;font-size:0.74rem;">${escapeHtml(t('btn_delete_comment'))}</button>`
+                  : ''
+              }
+            </div>
+            <div class="comment-item-text">${escapeHtml(c.comment_text)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `${headerHtml}${itemsHtml}`;
+  }
+
+  function renderActivitySocialSection(post, currentUser, options = {}) {
+    const { t } = window.RabbitI18n;
+    const targetType =
+      post.social_target_type || (post.feed_type === 'teacher_session' ? 'teacher_session' : 'reading_log');
+    const targetId = Number(post.id);
+    const key = `${targetType}:${targetId}`;
+    const likesCount = Number(post.likes_count) || 0;
+    const likedByMe = Boolean(post.liked_by_me);
+    const comments = Array.isArray(post.comments) ? post.comments : [];
+    const myComment =
+      post.my_comment ||
+      (currentUser ? comments.find((c) => Number(c.user_id) === Number(currentUser.id)) : null);
+    const ownerId = targetType === 'teacher_session' ? Number(post.teacher_id) : Number(post.user_id);
+    const isOwn = Boolean(currentUser && ownerId === Number(currentUser.id));
+    const allowCommentBtn = options.allowComment !== false && !isOwn;
+
+    return `
+      <div class="social-bar-wrap">
+        <div class="social-actions-row">
+          <div class="social-left-btns">
+            <button
+              type="button"
+              class="like-btn ${likedByMe ? 'liked' : ''}"
+              data-social-like="${escapeHtml(key)}"
+              aria-pressed="${likedByMe ? 'true' : 'false'}"
+            >
+              ${svgHeartIcon(likedByMe, 15)}
+              <span>${escapeHtml(likedByMe ? t('btn_liked') : t('btn_like'))}</span>
+              ${likesCount > 0 ? `<span data-like-count="1">(${likesCount})</span>` : '<span data-like-count="1" style="display:none">(0)</span>'}
+            </button>
+            ${
+              allowCommentBtn
+                ? `
+                  <button type="button" class="btn ${myComment ? 'btn-secondary' : 'btn-accent'} btn-sm" data-social-comment="${escapeHtml(key)}">
+                    ${svgIcon('message', 13)}
+                    <span>${escapeHtml(myComment ? t('btn_edit_my_comment') : t('btn_add_peer_comment'))}</span>
+                  </button>
+                `
+                : ''
+            }
+          </div>
+          ${
+            comments.length > 0 && comments.length < 3
+              ? `<span style="font-size:0.76rem;color:var(--text-muted);font-weight:600;">${comments.length} ${escapeHtml(t('peer_comment_label').toLowerCase())}</span>`
+              : ''
+          }
+        </div>
+        <div class="comments-thread" data-comments-box="${escapeHtml(key)}">
+          ${renderCommentsThreadInner(post, currentUser, targetType)}
+        </div>
+      </div>
+    `;
+  }
+
+  function openActivityCommentModal(post, targetType, onSaved) {
+    const { t } = window.RabbitI18n;
+    const myText = post.my_comment ? post.my_comment.comment_text : '';
+    openModal({
+      title: t('modal_peer_comment_title', { name: post.student_name || '' }),
+      bodyHtml: `
+        <form id="peer-comment-form" class="form-grid">
+          <div id="peer-err" class="form-error" style="display:none"></div>
+          <div style="background:var(--surface-muted);padding:12px;border-radius:10px;font-size:0.88rem;">
+            <strong>${escapeHtml(post.book_title || 'Aktivitas Literasi')}</strong>
+            <p style="margin-top:4px;white-space:pre-wrap;">${escapeHtml(post.reflection || t('no_written_reflection'))}</p>
+          </div>
+          <div class="field">
+            <label for="peer-input">${escapeHtml(t('lbl_your_peer_comment'))}</label>
+            <textarea id="peer-input" class="textarea" maxlength="400" required placeholder="${escapeHtml(t('ph_peer_comment'))}">${escapeHtml(myText)}</textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="submit" class="btn btn-accent">${escapeHtml(t('btn_post_comment'))}</button>
+          </div>
+        </form>
+      `,
+      onMount: (body, close) => {
+        const form = body.querySelector('#peer-comment-form');
+        const errBox = body.querySelector('#peer-err');
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          errBox.style.display = 'none';
+          try {
+            await apiFetch(`/api/club/activities/${encodeURIComponent(targetType)}/${Number(post.id)}/comment`, {
+              method: 'POST',
+              body: { comment: body.querySelector('#peer-input').value },
+            });
+            showToast(t('toast_comment_saved'));
+            close();
+            await onSaved();
+          } catch (err) {
+            errBox.textContent = err.message;
+            errBox.style.display = 'block';
+          }
+        });
+      },
+    });
+  }
+
+  function bindActivitySocialEvents(container, { currentUser, posts = [], onRefresh }) {
+    if (!container) return;
+    const { t } = window.RabbitI18n;
+    const postMap = new Map();
+    for (const p of posts) {
+      const targetType =
+        p.social_target_type || (p.feed_type === 'teacher_session' ? 'teacher_session' : 'reading_log');
+      postMap.set(`${targetType}:${Number(p.id)}`, p);
+    }
+
+    const bindDeleteHandlers = (scope) => {
+      scope.querySelectorAll('[data-delete-social-comment]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const parts = String(btn.dataset.deleteSocialComment || '').split(':');
+          const [targetType, targetId, commentId] = parts;
+          if (!targetType || !targetId) return;
+          try {
+            const qs = commentId && Number(commentId) > 0 ? `?commentId=${Number(commentId)}` : '';
+            await apiFetch(`/api/club/activities/${encodeURIComponent(targetType)}/${Number(targetId)}/comment${qs}`, {
+              method: 'DELETE',
+            });
+            showToast(t('toast_comment_removed'));
+            if (onRefresh) await onRefresh();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+    };
+
+    bindDeleteHandlers(container);
+
+    container.querySelectorAll('[data-social-like]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.socialLike;
+        const [targetType, targetIdStr] = String(key || '').split(':');
+        const targetId = Number(targetIdStr);
+        if (!targetType || !targetId) return;
+        try {
+          const res = await apiFetch(`/api/club/activities/${encodeURIComponent(targetType)}/${targetId}/like`, {
+            method: 'POST',
+            quiet: true,
+          });
+          const p = postMap.get(key);
+          if (p) {
+            p.liked_by_me = Boolean(res.liked);
+            p.likes_count = Number(res.likes_count) || 0;
+          }
+          btn.classList.toggle('liked', Boolean(res.liked));
+          btn.setAttribute('aria-pressed', res.liked ? 'true' : 'false');
+          btn.classList.remove('pop');
+          void btn.offsetWidth;
+          if (res.liked) btn.classList.add('pop');
+          btn.innerHTML = `
+            ${svgHeartIcon(Boolean(res.liked), 15)}
+            <span>${escapeHtml(res.liked ? t('btn_liked') : t('btn_like'))}</span>
+            ${res.likes_count > 0 ? `<span data-like-count="1">(${res.likes_count})</span>` : '<span data-like-count="1" style="display:none">(0)</span>'}
+          `;
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-social-comment]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.socialComment;
+        const [targetType] = String(key || '').split(':');
+        const p = postMap.get(key);
+        if (p && onRefresh) {
+          openActivityCommentModal(p, targetType, onRefresh);
+        }
+      });
+    });
+
+    const wireExpandButtons = (scope) => {
+      scope.querySelectorAll('[data-expand-comments]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.expandComments;
+          const [targetType] = String(key || '').split(':');
+          const p = postMap.get(key);
+          if (!p) return;
+          const cur = commentShownCounts.get(key) || 3;
+          commentShownCounts.set(key, cur + 5);
+          const box = container.querySelector(`[data-comments-box="${key}"]`);
+          if (box) {
+            box.innerHTML = renderCommentsThreadInner(p, currentUser, targetType);
+            bindDeleteHandlers(box);
+            wireExpandButtons(box);
+          }
+        });
+      });
+    };
+    wireExpandButtons(container);
+  }
+
   function renderPeerCommentBox(post, currentUser, canRemove) {
     if (!post.peer_comment) return '';
     const authorName = post.peer_comment_author || 'Club Member';
@@ -987,6 +1247,46 @@ window.RabbitUI = (() => {
 
     if (onMount) {
       onMount(root.querySelector('.modal-body'), close);
+    }
+    return close;
+  }
+
+  function openSubModal({ title, bodyHtml, onMount, onClose }) {
+    const root = document.getElementById('submodal-root') || document.body;
+    const host = document.createElement('div');
+    host.className = 'submodal-backdrop';
+    host.setAttribute('data-close-subbackdrop', 'true');
+    host.innerHTML = `
+      <div class="submodal-panel" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3>${escapeHtml(title)}</h3>
+          <button type="button" class="btn btn-ghost btn-sm" data-close-submodal="true" aria-label="Close">✕</button>
+        </div>
+        <div class="submodal-body">${bodyHtml}</div>
+      </div>
+    `;
+    root.appendChild(host);
+
+    const close = () => {
+      if (onClose) {
+        try {
+          onClose();
+        } catch {
+          // ignore
+        }
+      }
+      host.remove();
+    };
+
+    host.querySelector('[data-close-submodal]')?.addEventListener('click', close);
+    host.addEventListener('click', (e) => {
+      if (e.target && e.target.dataset && e.target.dataset.closeSubbackdrop === 'true') {
+        close();
+      }
+    });
+
+    if (onMount) {
+      onMount(host.querySelector('.submodal-body'), close);
     }
     return close;
   }
@@ -2439,6 +2739,61 @@ window.RabbitUI = (() => {
     `;
   }
 
+  function renderElementaryGradeBoard({
+    classes = [],
+    byGrade = [],
+    highlightClass = '',
+    mode = 'all',
+    selectedGrade = 1,
+    modeAttr = 'data-sd-mode',
+    gradeAttr = 'data-sd-grade',
+  }) {
+    const { t } = window.RabbitI18n;
+    const activeMode = mode === 'grade' ? 'grade' : 'all';
+    const availableGrades = [1, 2, 3, 4, 5, 6];
+    const currentGradeObj = byGrade.find((g) => Number(g.grade) === Number(selectedGrade)) || null;
+    const gradeClasses = currentGradeObj
+      ? currentGradeObj.classes.map((c) => ({ ...c, rank: c.grade_rank || c.rank }))
+      : [];
+
+    return `
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <div class="segmented" style="max-width:440px;">
+            <button type="button" class="${activeMode === 'all' ? 'active' : ''}" ${modeAttr}="all">
+              ${escapeHtml(t('rank_sd_view_all'))}
+            </button>
+            <button type="button" class="${activeMode === 'grade' ? 'active' : ''}" ${modeAttr}="grade">
+              ${escapeHtml(t('rank_sd_view_grade'))}
+            </button>
+          </div>
+        </div>
+        ${
+          activeMode === 'grade'
+            ? `
+              <div class="grade-filter-pills">
+                ${availableGrades
+                  .map(
+                    (g) => `
+                  <button type="button" class="grade-pill-btn ${Number(selectedGrade) === g ? 'active' : ''}" ${gradeAttr}="${g}">
+                    ${escapeHtml(t('rank_sd_grade_pill', { n: g }))}
+                  </button>
+                `
+                  )
+                  .join('')}
+              </div>
+              ${
+                gradeClasses.length === 0
+                  ? `<p style="color:var(--text-muted);font-size:0.88rem;padding:8px 0;">${escapeHtml(t('rank_sd_grade_empty', { n: selectedGrade }))}</p>`
+                  : renderElementaryLeaderboardList({ classes: gradeClasses, highlightClass })
+              }
+            `
+            : renderElementaryLeaderboardList({ classes, highlightClass })
+        }
+      </div>
+    `;
+  }
+
   return {
     escapeHtml,
     initials,
@@ -2459,11 +2814,14 @@ window.RabbitUI = (() => {
     renderSourceBadge,
     renderPeerCommentBox,
     openPeerCommentModal,
+    renderActivitySocialSection,
+    bindActivitySocialEvents,
     openEditProfileModal,
     renderPeriodFilterPills,
     renderDualStudentLeaderboards,
     renderClanLeaderboardCards,
     renderElementaryLeaderboardList,
+    renderElementaryGradeBoard,
     renderTeacherLeaderboardList,
     apiFetch,
     startLoading,
@@ -2473,6 +2831,7 @@ window.RabbitUI = (() => {
     resetLazyCount,
     showToast,
     openModal,
+    openSubModal,
     openChangePasswordModal,
     renderTopbar,
     bindTopbarEvents,
