@@ -1265,6 +1265,7 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     assert.equal(rakaDash.json.stats.streak_days, 1);
     assert.equal(rakaDash.json.stats.total_pages_logged, 105);
     assert.equal(rakaDash.json.stats.pages_this_week, 105);
+    assert.equal(rakaDash.json.stats.points, 110, '105 pages + 5 review bonus points');
 
     // Advancing page via Edit Book (PATCH /books/:id) also creates a delta reading log
     const patchBook = await request(`/api/student/books/${addInitialBook.json.book.id}`, {
@@ -1473,14 +1474,31 @@ test('Double-click idempotency guard and dedup_book_progress_logs_v1 cleanup rem
       uid,
       b1.lastInsertRowid
     );
-    // Reset dedup flag so next initDatabase executes dedup_book_progress_logs_v1 on these existing duplicate rows
-    await db1.run("DELETE FROM settings WHERE key = 'dedup_book_progress_logs_v1'");
+    // Also simulate accidental duplicate review-only (0 page) entries
+    await db1.run(
+      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+       VALUES (?, ?, '2026-12-11', 105, 105, 0, 'Buku ini sangat bagus untuk dibaca.', 'Reflection', 'self')`,
+      uid,
+      b1.lastInsertRowid
+    );
+    await db1.run(
+      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+       VALUES (?, ?, '2026-12-11', 105, 105, 0, 'Buku ini sangat bagus untuk dibaca.', 'Reflection', 'self')`,
+      uid,
+      b1.lastInsertRowid
+    );
+    // Reset dedup flags so next initDatabase executes dedup_book_progress_logs_v1 and v2 on existing duplicate rows
+    await db1.run("DELETE FROM settings WHERE key IN ('dedup_book_progress_logs_v1', 'dedup_book_progress_logs_v2')");
     await db1.close();
 
     const db2 = await initDatabase({ dbPath: tmpDbPath, seedDemo: false });
-    const logsAfter = await db2.all('SELECT * FROM reading_logs WHERE user_id = ?', uid);
-    assert.equal(logsAfter.length, 1, 'Duplicate reading_logs row must be deleted');
+    const logsAfter = await db2.all('SELECT * FROM reading_logs WHERE user_id = ? ORDER BY id ASC', uid);
+    assert.equal(logsAfter.length, 2, 'Duplicate page log and duplicate review-only log must both be deduplicated cleanly');
     assert.equal(logsAfter[0].pages_read, 105);
+    assert.equal(logsAfter[1].pages_read, 0);
+    const { computeStudentStats } = require('../src/stats');
+    const stAfter = await computeStudentStats(db2, uid);
+    assert.equal(stAfter.points, 110, 'Points must equal 105 pages + 5 single review bonus');
     await db2.close();
   } finally {
     try {

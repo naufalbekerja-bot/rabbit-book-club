@@ -1977,6 +1977,32 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
     }
   }
 
+  // v2 dedup: also deduplicate accidental duplicate review-only entries (pages_read = 0 with reflection) so review bonus points (+5) never double
+  if (await claimMigrationOnce('dedup_book_progress_logs_v2')) {
+    const realReviewOrPageLogs = await db.all(
+      `SELECT l.id, l.user_id, l.book_id, l.log_date, l.page_from, l.page_to, l.pages_read, l.reflection, l.activity_mode
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       WHERE COALESCE(u.is_demo, 0) = 0
+         AND (l.pages_read > 0 OR LENGTH(TRIM(COALESCE(l.reflection, ''))) > 0)
+         AND COALESCE(l.activity_mode, 'self') NOT IN ('storytelling', 'library_visit')
+       ORDER BY l.id ASC`
+    );
+    const seenKeysV2 = new Set();
+    const dupIdsV2 = [];
+    for (const r of realReviewOrPageLogs) {
+      const key = `${r.user_id}|${r.book_id}|${r.log_date}|${r.page_from}|${r.page_to}|${r.pages_read}|${String(r.reflection || '').trim()}`;
+      if (seenKeysV2.has(key)) {
+        dupIdsV2.push(r.id);
+      } else {
+        seenKeysV2.add(key);
+      }
+    }
+    for (const dupId of dupIdsV2) {
+      await db.run('DELETE FROM reading_logs WHERE id = ?', dupId);
+    }
+  }
+
   if (!seedDemo) return;
 
   // 2. Mark all seeded demo accounts, demo clans, and demo ticker events with is_demo = 1

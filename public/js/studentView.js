@@ -893,6 +893,7 @@ window.RabbitStudentView = (() => {
       const rightRailHtml = `
         ${renderRightProfileCard(userWithMedal, roleText, [
           { value: `${stats.streak_days}h`, label: t('kpi_streak') },
+          { value: stats.points || 0, label: t('kpi_total_points') },
           { value: stats.books_finished, label: t('kpi_books_finished') },
         ])}
         ${renderRightProgressCard({
@@ -1531,7 +1532,7 @@ window.RabbitStudentView = (() => {
               <div class="card kpi-card">
                 <div class="kpi-label">${escapeHtml(t('kpi_total_pages'))}</div>
                 <div class="kpi-value">${stats.total_pages_logged}</div>
-                <div class="kpi-sub">${escapeHtml(t('sub_journal_entries', { count: stats.total_logs }))}</div>
+                <div class="kpi-sub">${escapeHtml(t('sub_journal_entries', { count: stats.total_logs }))} · <strong>${escapeHtml(t('rank_unit_points', { count: stats.points || 0 }))}</strong></div>
               </div>
             </section>
             ${habitCardHtml}
@@ -1677,7 +1678,7 @@ window.RabbitStudentView = (() => {
                     <div class="mobile-hub-top">
                       <div>
                         <div class="mobile-hub-title">${escapeHtml(t('student_greeting', { name: user.full_name.split(' ')[0] }))}</div>
-                        <div class="mobile-hub-sub">${escapeHtml(roleText)} · ${pagesThisMonth}/${monthlyGoal} ${escapeHtml(t('unit_pages'))} (${monthlyPct}%)</div>
+                        <div class="mobile-hub-sub">${escapeHtml(roleText)} · ${pagesThisMonth}/${monthlyGoal} ${escapeHtml(t('unit_pages'))} (${monthlyPct}%) · <strong>${escapeHtml(t('rank_unit_points', { count: stats.points || 0 }))}</strong></div>
                       </div>
                       <button type="button" class="btn btn-secondary btn-sm" id="m-btn-add-book-inline">${svgIcon('plus', 13)} <span>${escapeHtml(t('m_menu_add_book'))}</span></button>
                     </div>

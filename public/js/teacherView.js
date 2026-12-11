@@ -1499,7 +1499,7 @@ window.RabbitTeacherView = (() => {
                 <div class="section-header" style="margin-bottom:8px;">
                   <div>
                     <h2 class="section-title section-heading-row">${svgIcon('award', 19)} <span>${escapeHtml(t('t_my_reading_title'))}</span></h2>
-                    <p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('t_my_reading_sub'))}</p>
+                    <p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('t_my_reading_sub'))} · <strong>${escapeHtml(t('rank_unit_points', { count: myStats.points || 0 }))}</strong></p>
                   </div>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button type="button" class="btn btn-accent btn-sm" id="btn-t-log-personal">${svgIcon('bookOpen', 15)} <span>${escapeHtml(t('btn_log_reading'))}</span></button>

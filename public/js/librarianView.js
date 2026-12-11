@@ -2130,7 +2130,7 @@ window.RabbitLibrarianView = (() => {
         { id: 'export-csv', icon: 'file', label: t('btn_export_csv') },
       ];
 
-      const topReaders = (overview.rankings?.school_top_pages || []).slice(0, 3);
+      const topReaders = (overview.rankings?.school_top_points || overview.rankings?.school_top_pages || []).slice(0, 3);
       const rightRailHtml = `
         ${renderRightProfileCard(user, `${t('role_librarian')} · ${settings.school_name}`, [
           { value: summary.total_students, label: t('kpi_club_members') },
@@ -2162,7 +2162,7 @@ window.RabbitLibrarianView = (() => {
                   ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                   <div class="rail-mini-info">
                     <strong>${escapeHtml(r.full_name)}</strong>
-                    <small>${escapeHtml(t('role_class_prefix', { cls: r.grade_class }))} · ${escapeHtml(t('rank_unit_pages', { count: r.pages_read }))}</small>
+                    <small>${escapeHtml(t('role_class_prefix', { cls: r.grade_class }))} · ${escapeHtml(t('rank_unit_points', { count: r.points || 0 }))} · ${escapeHtml(t('rank_unit_pages', { count: r.pages_read || 0 }))}</small>
                   </div>
                 </div>
               `
@@ -2258,7 +2258,10 @@ window.RabbitLibrarianView = (() => {
                               }</div>
                               <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
                             </div>
-                            <span class="badge ${s.stats.streak_days > 0 ? 'badge-orange' : 'badge-neutral'}">${s.stats.streak_days}d</span>
+                            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                              <span class="badge badge-green">${svgIcon('award', 11)} ${escapeHtml(t('rank_unit_points', { count: s.stats.points || 0 }))}</span>
+                              <span class="badge ${s.stats.streak_days > 0 ? 'badge-orange' : 'badge-neutral'}">${s.stats.streak_days}d</span>
+                            </div>
                           </div>
                           ${
                             b
@@ -2336,6 +2339,7 @@ window.RabbitLibrarianView = (() => {
                             <td>
                               <strong>${s.stats.pages_this_week}</strong>
                               <span style="color:var(--text-muted);"> / ${s.stats.total_pages_logged}</span>
+                              <div style="margin-top:3px;"><span class="badge badge-green" style="font-size:0.72rem;">${svgIcon('award', 11)} ${escapeHtml(t('rank_unit_points', { count: s.stats.points || 0 }))}</span></div>
                             </td>
                             <td>
                               <span class="badge ${s.stats.streak_days > 0 ? 'badge-orange' : 'badge-neutral'}">
