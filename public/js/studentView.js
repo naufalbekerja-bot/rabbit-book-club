@@ -1362,7 +1362,7 @@ window.RabbitStudentView = (() => {
                           </div>
                           ${
                             rk.is_elementary_student
-                              ? renderElementaryGradeBoard({
+                              ? `<div id="s-sd-board-mount">${renderElementaryGradeBoard({
                                   classes: rk.elementary_classes || [],
                                   byGrade: rk.elementary_by_grade || [],
                                   highlightClass: user.grade_class,
@@ -1370,7 +1370,7 @@ window.RabbitStudentView = (() => {
                                   selectedGrade: sdSelectedGrade,
                                   modeAttr: 'data-s-sd-mode',
                                   gradeAttr: 'data-s-sd-grade',
-                                })
+                                })}</div>`
                               : renderDualStudentLeaderboards({
                                   topByPoints: rk.school_top_points || rk.school_top_pages || [],
                                   topByBooks: rk.school_top_books || [],
@@ -1601,18 +1601,37 @@ window.RabbitStudentView = (() => {
             await load();
           });
         });
-        root.querySelectorAll('[data-s-sd-mode]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            sdBoardMode = btn.dataset.sSdMode === 'grade' ? 'grade' : 'all';
-            draw();
+        const sSdMount = root.querySelector('#s-sd-board-mount');
+        const bindStudentSdControls = () => {
+          if (!sSdMount) return;
+          sSdMount.querySelectorAll('[data-s-sd-mode]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              sdBoardMode = btn.dataset.sSdMode === 'grade' ? 'grade' : 'all';
+              rerenderStudentSdMount();
+            });
           });
-        });
-        root.querySelectorAll('[data-s-sd-grade]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            sdSelectedGrade = Number(btn.dataset.sSdGrade) || 1;
-            draw();
+          sSdMount.querySelectorAll('[data-s-sd-grade]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              sdSelectedGrade = Number(btn.dataset.sSdGrade) || 1;
+              rerenderStudentSdMount();
+            });
           });
-        });
+        };
+        const rerenderStudentSdMount = () => {
+          if (!sSdMount) return;
+          const rk = state.rankings || {};
+          sSdMount.innerHTML = renderElementaryGradeBoard({
+            classes: rk.elementary_classes || [],
+            byGrade: rk.elementary_by_grade || [],
+            highlightClass: user.grade_class,
+            mode: sdBoardMode,
+            selectedGrade: sdSelectedGrade,
+            modeAttr: 'data-s-sd-mode',
+            gradeAttr: 'data-s-sd-grade',
+          });
+          bindStudentSdControls();
+        };
+        bindStudentSdControls();
       }
 
       if (studentTab === 'clan') {

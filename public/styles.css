@@ -4268,12 +4268,14 @@ body.has-live-ticker .global-loader {
   z-index: 90;
   border-radius: 0;
   overflow-y: auto;
+  scroll-behavior: smooth;
   padding: 28px 34px;
   background: #ffffff;
 }
 
 .wall-board:fullscreen {
   overflow-y: auto;
+  scroll-behavior: smooth;
   padding: 28px 36px;
   background: #ffffff;
 }
@@ -4864,42 +4866,35 @@ body.has-live-ticker .global-loader {
 
 .wall-board.wall-projector-mode .projector-card-slot.is-locked,
 .wall-board:fullscreen .projector-card-slot.is-locked {
-  background: #f5f8f6;
-  border: 2px dashed var(--border-strong);
-  opacity: 0.72;
-}
-
-.wall-board.wall-projector-mode .projector-card-slot.is-locked .projector-real-content,
-.wall-board:fullscreen .projector-card-slot.is-locked .projector-real-content {
-  display: none;
-}
-
-.projector-locked-placeholder {
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  color: var(--text-muted);
-  font-weight: 700;
-}
-
-.wall-board.wall-projector-mode .projector-card-slot.is-locked .projector-locked-placeholder,
-.wall-board:fullscreen .projector-card-slot.is-locked .projector-locked-placeholder {
-  display: flex;
+  display: none !important;
 }
 
 .wall-board.wall-projector-mode .projector-card-slot.just-revealed,
 .wall-board:fullscreen .projector-card-slot.just-revealed {
-  animation: rabbit-projector-reveal 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+  animation: rabbit-projector-reveal 0.52s cubic-bezier(0.2, 0.9, 0.3, 1.15);
   border-color: var(--accent);
   box-shadow: 0 12px 28px rgba(217, 107, 39, 0.22);
 }
 
+.sd-board-fade {
+  animation: rabbit-sd-fade 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes rabbit-sd-fade {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes rabbit-projector-reveal {
   0% {
-    opacity: 0.2;
-    transform: scale(0.9) translateY(10px);
+    opacity: 0;
+    transform: scale(0.92) translateY(14px);
   }
   100% {
     opacity: 1;

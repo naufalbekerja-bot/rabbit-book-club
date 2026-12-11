@@ -2782,13 +2782,15 @@ window.RabbitUI = (() => {
                   )
                   .join('')}
               </div>
-              ${
-                gradeClasses.length === 0
-                  ? `<p style="color:var(--text-muted);font-size:0.88rem;padding:8px 0;">${escapeHtml(t('rank_sd_grade_empty', { n: selectedGrade }))}</p>`
-                  : renderElementaryLeaderboardList({ classes: gradeClasses, highlightClass })
-              }
+              <div class="sd-board-fade">
+                ${
+                  gradeClasses.length === 0
+                    ? `<p style="color:var(--text-muted);font-size:0.88rem;padding:8px 0;">${escapeHtml(t('rank_sd_grade_empty', { n: selectedGrade }))}</p>`
+                    : renderElementaryLeaderboardList({ classes: gradeClasses, highlightClass })
+                }
+              </div>
             `
-            : renderElementaryLeaderboardList({ classes, highlightClass })
+            : `<div class="sd-board-fade">${renderElementaryLeaderboardList({ classes, highlightClass })}</div>`
         }
       </div>
     `;
