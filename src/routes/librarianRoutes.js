@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const ExcelJS = require('exceljs');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts } = require('../db');
+const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts, canSeeDemoData } = require('../db');
 const { computeStudentStats, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
@@ -14,6 +14,7 @@ const {
   removeMemberFromClan,
   getTeacherClassSet,
   isElementaryClass,
+  classifySchoolUnit,
 } = require('../gamification');
 
 const ALLOWED_REACTIONS = new Set(['', '👏', '⭐', '💡', '📖', '🎉']);
@@ -46,13 +47,41 @@ function createLibrarianRoutes(db, authMiddleware) {
     const today = todayISO();
     const weekStart = shiftDateISO(today, -6);
     const period = req.query.period || 'month';
+    const showDemo = canSeeDemoData(req.user);
 
-    const students = await db.all(
-      `SELECT id, username, email, full_name, grade_class, avatar_color, avatar_image, created_at
-       FROM users
-       WHERE role = 'student'
-       ORDER BY LOWER(full_name) ASC`
-    );
+    const [students, teacherClassSet, allClanMembers] = await Promise.all([
+      db.all(
+        `SELECT id, username, email, full_name, grade_class, avatar_color, avatar_image, created_at
+         FROM users
+         WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
+         ORDER BY LOWER(full_name) ASC`
+      ),
+      getTeacherClassSet(db, req.user),
+      db.all(
+        `SELECT cm.clan_id, cm.role AS clan_role, cm.joined_at,
+                c.name AS clan_name, c.badge_color AS clan_badge_color,
+                u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color, u.avatar_image
+         FROM clan_members cm
+         JOIN clans c ON c.id = cm.clan_id
+         JOIN users u ON u.id = cm.user_id
+         ${showDemo ? '' : 'WHERE COALESCE(u.is_demo, 0) = 0 AND COALESCE(c.is_demo, 0) = 0'}
+         ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`
+      ),
+    ]);
+
+    const clanInfoByStudent = new Map();
+    const membersByClan = new Map();
+    for (const m of allClanMembers) {
+      const cid = Number(m.clan_id);
+      if (!membersByClan.has(cid)) membersByClan.set(cid, []);
+      membersByClan.get(cid).push(m);
+      clanInfoByStudent.set(Number(m.user_id), {
+        clan_id: cid,
+        clan_name: m.clan_name,
+        clan_badge_color: m.clan_badge_color,
+        clan_role: m.clan_role,
+      });
+    }
 
     let activeThisWeek = 0;
     let totalPagesLogged = 0;
@@ -85,14 +114,32 @@ function createLibrarianRoutes(db, authMiddleware) {
         booksFinished += stats.books_finished;
         logsThisWeek += stats.logs_this_week;
 
+        const isElem = isElementaryClass(student.grade_class, teacherClassSet);
+        const schoolUnit = classifySchoolUnit(student.grade_class, teacherClassSet);
+        const cInfo = clanInfoByStudent.get(Number(student.id)) || null;
+
         return {
           ...student,
+          is_elementary: isElem,
+          school_unit: schoolUnit,
+          clan_id: cInfo ? cInfo.clan_id : null,
+          clan_name: cInfo ? cInfo.clan_name : null,
+          clan_badge_color: cInfo ? cInfo.clan_badge_color : null,
           medal: stats.medal || null,
           stats,
           current_book: currentBook || null,
         };
       })
     );
+
+    const soloSecondaryStudents = roster
+      .filter((st) => !st.is_elementary && !st.clan_id)
+      .sort(
+        (a, b) =>
+          (b.stats.points || 0) - (a.stats.points || 0) ||
+          (b.stats.total_pages_logged || 0) - (a.stats.total_pages_logged || 0) ||
+          String(a.full_name).localeCompare(String(b.full_name))
+      );
 
     const studentLogs = await db.all(
       `SELECT l.*,
@@ -105,7 +152,7 @@ function createLibrarianRoutes(db, authMiddleware) {
        JOIN users u ON u.id = l.user_id
        JOIN books b ON b.id = l.book_id
        LEFT JOIN users p ON p.id = l.peer_comment_by
-       WHERE u.role IN ('student', 'teacher') AND l.activity_mode != 'storytelling'
+       WHERE u.role IN ('student', 'teacher') AND l.activity_mode != 'storytelling' ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
        ORDER BY l.log_date DESC, l.id DESC
        LIMIT 60`
     );
@@ -125,6 +172,7 @@ function createLibrarianRoutes(db, authMiddleware) {
               'Storytelling / Read Aloud' AS tag
        FROM classroom_sessions s
        LEFT JOIN users t ON t.id = s.teacher_id
+       ${showDemo ? '' : 'WHERE COALESCE(t.is_demo, 0) = 0'}
        ORDER BY s.session_date DESC, s.id DESC
        LIMIT 30`
     );
@@ -141,26 +189,13 @@ function createLibrarianRoutes(db, authMiddleware) {
       }));
     const recentLogs = await attachSocialToPosts(db, mergedRecentLogs, req.user);
 
-    const [schoolRank, clanRank, sdRank, classBreakdown, allClanMembers] = await Promise.all([
+    const [schoolRank, clanRank, sdRank, classBreakdown, teacherRank] = await Promise.all([
       getSchoolLeaderboards(db, { period, limit: 10, viewerUser: req.user }),
       getClanLeaderboards(db, period, req.user),
       getElementaryClassLeaderboard(db, period, req.user),
       getAllClassesStudentRankings(db, period, req.user),
-      db.all(
-        `SELECT cm.clan_id, cm.role AS clan_role, cm.joined_at,
-                u.id AS user_id, u.full_name, u.username, u.grade_class, u.avatar_color, u.avatar_image
-         FROM clan_members cm
-         JOIN users u ON u.id = cm.user_id
-         ORDER BY CASE cm.role WHEN 'leader' THEN 0 ELSE 1 END, cm.joined_at ASC, u.full_name ASC`
-      ),
+      getTeacherLeaderboards(db, period, req.user),
     ]);
-
-    const membersByClan = new Map();
-    for (const m of allClanMembers) {
-      const cid = Number(m.clan_id);
-      if (!membersByClan.has(cid)) membersByClan.set(cid, []);
-      membersByClan.get(cid).push(m);
-    }
 
     const clansWithMembers = clanRank.clans.map((c) => ({
       ...c,
@@ -180,6 +215,7 @@ function createLibrarianRoutes(db, authMiddleware) {
       },
       classes: Array.from(classSet).sort((a, b) => a.localeCompare(b)),
       students: roster,
+      solo_secondary_students: soloSecondaryStudents,
       recent_logs: recentLogs,
       rankings: {
         period: schoolRank.period,
@@ -190,7 +226,7 @@ function createLibrarianRoutes(db, authMiddleware) {
         elementary_classes: sdRank.classes,
         elementary_by_grade: sdRank.by_grade || [],
         class_rankings: classBreakdown.classes,
-        teacher_rankings: (await getTeacherLeaderboards(db, period)).teachers,
+        teacher_rankings: teacherRank.teachers,
       },
       clans: clansWithMembers,
     });
@@ -226,12 +262,13 @@ function createLibrarianRoutes(db, authMiddleware) {
         { width: 20 },
       ];
     } else {
+      const showDemo = canSeeDemoData(req.user);
       const [teacherClassSet, allStudents] = await Promise.all([
-        getTeacherClassSet(db),
+        getTeacherClassSet(db, req.user),
         db.all(
           `SELECT id, username, full_name, grade_class
            FROM users
-           WHERE role = 'student'
+           WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
            ORDER BY grade_class ASC, LOWER(full_name) ASC`
         ),
       ]);
@@ -657,8 +694,11 @@ function createLibrarianRoutes(db, authMiddleware) {
       });
     }
 
+    const showDemo = canSeeDemoData(req.user);
     const [allStudents, allUsernames] = await Promise.all([
-      db.all("SELECT id, username, full_name, grade_class FROM users WHERE role = 'student'"),
+      db.all(
+        `SELECT id, username, full_name, grade_class FROM users WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`
+      ),
       db.all('SELECT username FROM users'),
     ]);
     const byId = new Map(allStudents.map((s) => [Number(s.id), s]));
@@ -863,9 +903,14 @@ function createLibrarianRoutes(db, authMiddleware) {
       await setSetting(db, 'class_update_prompt_enabled', '1');
     }
 
+    const showDemo = canSeeDemoData(req.user);
     const [teacherClassSet, students] = await Promise.all([
-      getTeacherClassSet(db),
-      db.all("SELECT id, grade_class, class_confirmed_epoch FROM users WHERE role = 'student'"),
+      getTeacherClassSet(db, req.user),
+      db.all(
+        `SELECT id, grade_class, class_confirmed_epoch
+         FROM users
+         WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`
+      ),
     ]);
     const secStudents = students.filter((s) => !isElementaryClass(s.grade_class, teacherClassSet));
     const confirmedCount = secStudents.filter(
@@ -917,7 +962,8 @@ function createLibrarianRoutes(db, authMiddleware) {
     return res.json({ ok: true });
   });
 
-  router.get('/settings', async (_req, res) => {
+  router.get('/settings', async (req, res) => {
+    const showDemo = canSeeDemoData(req.user);
     const [
       school_name,
       club_name,
@@ -937,15 +983,19 @@ function createLibrarianRoutes(db, authMiddleware) {
       getSetting(db, 'class_update_prompt_enabled', '0'),
       getSetting(db, 'class_update_prompt_epoch', ''),
       getSetting(db, 'class_update_allowed_classes', ''),
-      getTeacherClassSet(db),
-      db.all("SELECT id, grade_class, class_confirmed_epoch FROM users WHERE role = 'student'"),
+      getTeacherClassSet(db, req.user),
       db.all(
-        `SELECT id, username, email, full_name, created_at
+        `SELECT id, grade_class, class_confirmed_epoch
+         FROM users
+         WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`
+      ),
+      db.all(
+        `SELECT id, username, email, full_name, COALESCE(is_demo, 0) AS is_demo, created_at
          FROM users WHERE role = 'librarian' ORDER BY id ASC`
       ),
       db.all(
         `SELECT id, username, email, full_name, grade_class, created_at
-         FROM users WHERE role = 'teacher' ORDER BY grade_class ASC, id ASC`
+         FROM users WHERE role = 'teacher' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'} ORDER BY grade_class ASC, id ASC`
       ),
       db.all(
         `SELECT c.*, (SELECT COUNT(*) FROM cart_books cb WHERE cb.cart_id = c.id) AS book_count
@@ -1032,18 +1082,25 @@ function createLibrarianRoutes(db, authMiddleware) {
     }
 
     const color = AVATAR_COLORS[0];
+    const isDemoLib =
+      cleanUsername === 'naufal' ||
+      cleanUsername === 'librarian' ||
+      cleanName.toLowerCase().includes('naufal')
+        ? 1
+        : 0;
     const result = await db.run(
-      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-       VALUES (?, ?, ?, ?, 'librarian', 'Library Staff', ?)`,
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo)
+       VALUES (?, ?, ?, ?, 'librarian', 'Library Staff', ?, ?)`,
       cleanUsername,
       cleanEmail || null,
       cleanName,
       hashPassword(password),
-      color
+      color,
+      isDemoLib
     );
 
     const librarian = await db.get(
-      'SELECT id, username, email, full_name, created_at FROM users WHERE id = ?',
+      'SELECT id, username, email, full_name, COALESCE(is_demo, 0) AS is_demo, created_at FROM users WHERE id = ?',
       result.lastInsertRowid
     );
 
@@ -1220,9 +1277,10 @@ function createLibrarianRoutes(db, authMiddleware) {
       || (period === 'month' ? `${today.slice(0, 7)}-01` : period === 'semester' ? `${today.slice(0, 4)}-${Number.parseInt(today.slice(5, 7), 10) <= 6 ? '01' : '07'}-01` : '');
     const toDate = rawTo || (fromDate ? today : '');
 
+    const showDemo = canSeeDemoData(req.user);
     const students = await db.all(
       `SELECT id, username, full_name, grade_class
-       FROM users WHERE role = 'student'
+       FROM users WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
        ORDER BY grade_class ASC, LOWER(full_name) ASC`
     );
 
@@ -1308,7 +1366,7 @@ function createLibrarianRoutes(db, authMiddleware) {
       getSetting(db, 'school_name', 'Labschool Cibubur'),
       getSetting(db, 'club_name', 'Perpustakaan'),
     ]);
-    const buffer = await generateClubExcelBuffer(db, { school_name, club_name, period, from, to });
+    const buffer = await generateClubExcelBuffer(db, { school_name, club_name, period, from, to, viewerUser: req.user });
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1392,11 +1450,13 @@ function createLibrarianRoutes(db, authMiddleware) {
 
   // Librarian notifications feed + unread dot tracking
   router.get('/notifications', async (req, res) => {
+    const showDemo = canSeeDemoData(req.user);
     const seenKey = `librarian_notif_seen_${req.user.id}`;
     const seenId = Number.parseInt(await getSetting(db, seenKey, '0'), 10) || 0;
     const rows = await db.all(
       `SELECT id, actor_user_id, actor_name, actor_role, actor_class, event_type, target_id, target_title, message_id, message_en, created_at
        FROM activity_events
+       ${showDemo ? '' : 'WHERE COALESCE(is_demo, 0) = 0'}
        ORDER BY id DESC
        LIMIT 30`
     );
@@ -1416,8 +1476,11 @@ function createLibrarianRoutes(db, authMiddleware) {
   });
 
   router.post('/notifications/read', async (req, res) => {
+    const showDemo = canSeeDemoData(req.user);
     const seenKey = `librarian_notif_seen_${req.user.id}`;
-    const maxRow = await db.get('SELECT MAX(id) AS latest_id FROM activity_events');
+    const maxRow = await db.get(
+      `SELECT MAX(id) AS latest_id FROM activity_events ${showDemo ? '' : 'WHERE COALESCE(is_demo, 0) = 0'}`
+    );
     const latestId = Number(maxRow && maxRow.latest_id) || 0;
     const requestedId = Number.parseInt((req.body && req.body.last_id) || '0', 10) || latestId;
     const nextSeen = Math.min(latestId, Math.max(0, requestedId));
@@ -1453,31 +1516,33 @@ function createLibrarianRoutes(db, authMiddleware) {
   });
 
   // Class directory & activity monitor (SD Wali Kelas + SMP/SMA active students & Clans)
-  router.get('/classes', async (_req, res) => {
+  router.get('/classes', async (req, res) => {
     const today = todayISO();
     const weekStart = shiftDateISO(today, -6);
+    const showDemo = canSeeDemoData(req.user);
 
     const [teachers, students, sessionStats, weekLogsRows, teacherClassSet] = await Promise.all([
       db.all(
         `SELECT id, username, full_name, grade_class, avatar_color, avatar_image
          FROM users
-         WHERE role = 'teacher' AND TRIM(grade_class) != ''
+         WHERE role = 'teacher' AND TRIM(grade_class) != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
          ORDER BY LOWER(full_name) ASC`
       ),
       db.all(
         `SELECT id, full_name, grade_class
          FROM users
-         WHERE role = 'student' AND TRIM(grade_class) != ''`
+         WHERE role = 'student' AND TRIM(grade_class) != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`
       ),
       db.all(
-        `SELECT LOWER(TRIM(grade_class)) AS cls_key,
-                MAX(TRIM(grade_class)) AS cls_name,
+        `SELECT LOWER(TRIM(s.grade_class)) AS cls_key,
+                MAX(TRIM(s.grade_class)) AS cls_name,
                 COUNT(*) AS sessions_total,
-                SUM(CASE WHEN session_date >= ? THEN 1 ELSE 0 END) AS sessions_week,
-                MAX(session_date) AS last_session_date
-         FROM classroom_sessions
-         WHERE TRIM(grade_class) != ''
-         GROUP BY LOWER(TRIM(grade_class))`,
+                SUM(CASE WHEN s.session_date >= ? THEN 1 ELSE 0 END) AS sessions_week,
+                MAX(s.session_date) AS last_session_date
+         FROM classroom_sessions s
+         LEFT JOIN users t ON t.id = s.teacher_id
+         WHERE TRIM(s.grade_class) != '' ${showDemo ? '' : 'AND COALESCE(t.is_demo, 0) = 0'}
+         GROUP BY LOWER(TRIM(s.grade_class))`,
         weekStart
       ),
       db.all(
@@ -1488,18 +1553,18 @@ function createLibrarianRoutes(db, authMiddleware) {
                 MAX(l.log_date) AS last_log_date
          FROM reading_logs l
          JOIN users u ON u.id = l.user_id
-         WHERE u.role = 'student' AND TRIM(u.grade_class) != '' AND l.log_date >= ?
+         WHERE u.role = 'student' AND TRIM(u.grade_class) != '' AND l.log_date >= ? ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
          GROUP BY LOWER(TRIM(u.grade_class))`,
         weekStart
       ),
-      getTeacherClassSet(db),
+      getTeacherClassSet(db, req.user),
     ]);
 
     const allTimeLastLogRows = await db.all(
       `SELECT LOWER(TRIM(u.grade_class)) AS cls_key, MAX(l.log_date) AS last_log_all
        FROM reading_logs l
        JOIN users u ON u.id = l.user_id
-       WHERE u.role = 'student' AND TRIM(u.grade_class) != ''
+       WHERE u.role = 'student' AND TRIM(u.grade_class) != '' ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
        GROUP BY LOWER(TRIM(u.grade_class))`
     );
 
@@ -1576,6 +1641,7 @@ function createLibrarianRoutes(db, authMiddleware) {
               MAX(visit_date) AS last_visit_date,
               SUM(CASE WHEN visit_date >= ? THEN 1 ELSE 0 END) AS visits_week
        FROM class_library_visits
+       ${showDemo ? '' : 'WHERE COALESCE(is_demo, 0) = 0'}
        GROUP BY LOWER(TRIM(grade_class))`,
       weekStart
     );
@@ -1583,7 +1649,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     const allTeachersList = await db.all(
       `SELECT id, full_name, username, grade_class
        FROM users
-       WHERE role = 'teacher'
+       WHERE role = 'teacher' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
        ORDER BY full_name ASC`
     );
     for (const c of classesList) {
@@ -1605,20 +1671,21 @@ function createLibrarianRoutes(db, authMiddleware) {
     if (!rawClass) {
       return res.status(400).json({ error: 'Class name is required.' });
     }
-    const teacherClassSet = await getTeacherClassSet(db);
+    const showDemo = canSeeDemoData(req.user);
+    const teacherClassSet = await getTeacherClassSet(db, req.user);
 
     const [teachers, studentsRaw, sessions, carts, clanRows] = await Promise.all([
       db.all(
         `SELECT id, username, full_name, grade_class, avatar_color, avatar_image
          FROM users
-         WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?)
+         WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
          ORDER BY LOWER(full_name) ASC`,
         rawClass
       ),
       db.all(
         `SELECT id, username, email, full_name, grade_class, avatar_color, avatar_image, created_at
          FROM users
-         WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)
+         WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
          ORDER BY LOWER(full_name) ASC`,
         rawClass
       ),
@@ -1637,7 +1704,7 @@ function createLibrarianRoutes(db, authMiddleware) {
                 'Storytelling / Read Aloud' AS tag
          FROM classroom_sessions s
          LEFT JOIN users t ON t.id = s.teacher_id
-         WHERE LOWER(TRIM(s.grade_class)) = LOWER(?)
+         WHERE LOWER(TRIM(s.grade_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(t.is_demo, 0) = 0'}
          ORDER BY s.session_date DESC, s.id DESC
          LIMIT 50`,
         rawClass
@@ -1652,7 +1719,8 @@ function createLibrarianRoutes(db, authMiddleware) {
       db.all(
         `SELECT cm.user_id, cm.role AS clan_role, c.id AS clan_id, c.name AS clan_name, c.badge_color AS clan_badge_color
          FROM clan_members cm
-         JOIN clans c ON c.id = cm.clan_id`
+         JOIN clans c ON c.id = cm.clan_id
+         ${showDemo ? '' : 'WHERE COALESCE(c.is_demo, 0) = 0'}`
       ),
     ]);
 
@@ -1707,7 +1775,7 @@ function createLibrarianRoutes(db, authMiddleware) {
        FROM reading_logs l
        JOIN users u ON u.id = l.user_id
        JOIN books b ON b.id = l.book_id
-       WHERE u.role = 'student' AND LOWER(TRIM(u.grade_class)) = LOWER(?) AND l.activity_mode != 'storytelling'
+       WHERE u.role = 'student' AND LOWER(TRIM(u.grade_class)) = LOWER(?) AND l.activity_mode != 'storytelling' ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}
        ORDER BY l.log_date DESC, l.id DESC
        LIMIT 35`,
       rawClass
@@ -1718,7 +1786,7 @@ function createLibrarianRoutes(db, authMiddleware) {
        FROM class_library_visits v
        LEFT JOIN users t ON t.id = v.teacher_id
        LEFT JOIN users u ON u.id = v.recorded_by
-       WHERE LOWER(TRIM(v.grade_class)) = LOWER(?)
+       WHERE LOWER(TRIM(v.grade_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(v.is_demo, 0) = 0'}
        ORDER BY v.visit_date DESC, v.id DESC
        LIMIT 30`,
       rawClass
@@ -1726,7 +1794,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     const allTeachersList = await db.all(
       `SELECT id, full_name, username, grade_class
        FROM users
-       WHERE role = 'teacher'
+       WHERE role = 'teacher' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
        ORDER BY full_name ASC`
     );
 
@@ -1749,10 +1817,11 @@ function createLibrarianRoutes(db, authMiddleware) {
       return res.status(400).json({ error: 'Class name is required.' });
     }
     const body = req.body || {};
+    const showDemo = canSeeDemoData(req.user);
     const students = await db.all(
       `SELECT id, full_name, grade_class
        FROM users
-       WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?)
+       WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
        ORDER BY full_name ASC`,
       gradeClass
     );
@@ -1761,14 +1830,14 @@ function createLibrarianRoutes(db, authMiddleware) {
       const tid = Number.parseInt(body.teacher_id, 10);
       if (Number.isFinite(tid)) {
         teacher = await db.get(
-          `SELECT id, full_name, grade_class FROM users WHERE id = ? AND role = 'teacher'`,
+          `SELECT id, full_name, grade_class FROM users WHERE id = ? AND role = 'teacher' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}`,
           tid
         );
       }
     } else {
       teacher = await db.get(
         `SELECT id, full_name, grade_class FROM users
-         WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?)
+         WHERE role = 'teacher' AND LOWER(TRIM(grade_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
          ORDER BY id ASC LIMIT 1`,
         gradeClass
       );

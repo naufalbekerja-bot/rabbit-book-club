@@ -1598,26 +1598,81 @@ window.RabbitUI = (() => {
     const activeUser = explicitUser || lastTopbarUser;
     const profBtn = container.querySelector('#btn-edit-profile');
     const chipBtn = container.querySelector('#btn-chip-profile');
+    const userMenuWrap = container.querySelector('#user-menu-wrap');
+    const userMenuPanel = container.querySelector('#user-profile-menu');
+    const menuEditProf = container.querySelector('#menu-edit-profile');
+    const menuChangePw = container.querySelector('#menu-change-pw');
+    const menuReplayTour = container.querySelector('#menu-replay-tour');
     const railProfBtn = container.querySelector('#rail-edit-profile-btn');
     const pwBtn = container.querySelector('#btn-change-pw');
     const outBtn = container.querySelector('#btn-logout');
+
+    const closeUserMenu = () => {
+      userMenuPanel?.classList.remove('open');
+      chipBtn?.setAttribute('aria-expanded', 'false');
+    };
+
+    const doSignOut = async () => {
+      closeUserMenu();
+      stopLiveActivityMonitors();
+      lazyCounts.clear();
+      sessionStorage.removeItem('rabbit_student_tab');
+      sessionStorage.removeItem('rabbit_teacher_tab');
+      sessionStorage.removeItem('rabbit_librarian_tab');
+      sessionStorage.removeItem('rabbit_student_mview');
+      sessionStorage.removeItem('rabbit_teacher_mview');
+      sessionStorage.removeItem('rabbit_lib_mview');
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+      onLogout();
+    };
+
     if (profBtn && activeUser) profBtn.addEventListener('click', () => openEditProfileModal(activeUser));
-    if (chipBtn && activeUser) chipBtn.addEventListener('click', () => openEditProfileModal(activeUser));
     if (railProfBtn && activeUser) railProfBtn.addEventListener('click', () => openEditProfileModal(activeUser));
     if (pwBtn) pwBtn.addEventListener('click', openChangePasswordModal);
+
+    if (chipBtn && activeUser) {
+      if (userMenuPanel) {
+        chipBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          container.querySelectorAll('.notif-dropdown').forEach((d) => d.classList.remove('open'));
+          const willOpen = !userMenuPanel.classList.contains('open');
+          userMenuPanel.classList.toggle('open', willOpen);
+          chipBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        });
+      } else {
+        chipBtn.addEventListener('click', () => openEditProfileModal(activeUser));
+      }
+    }
+
+    menuEditProf?.addEventListener('click', () => {
+      closeUserMenu();
+      if (activeUser) openEditProfileModal(activeUser);
+    });
+    menuChangePw?.addEventListener('click', () => {
+      closeUserMenu();
+      openChangePasswordModal();
+    });
+    menuReplayTour?.addEventListener('click', () => {
+      closeUserMenu();
+      if (activeUser) startOnboardingTour(activeUser);
+    });
+
+    if (liveState.userMenuDocCleanup) {
+      liveState.userMenuDocCleanup();
+      liveState.userMenuDocCleanup = null;
+    }
+    if (userMenuWrap && userMenuPanel) {
+      const onDocUserClick = (e) => {
+        if (!userMenuWrap.contains(e.target)) {
+          closeUserMenu();
+        }
+      };
+      document.addEventListener('click', onDocUserClick);
+      liveState.userMenuDocCleanup = () => document.removeEventListener('click', onDocUserClick);
+    }
+
     if (outBtn) {
-      outBtn.addEventListener('click', async () => {
-        stopLiveActivityMonitors();
-        lazyCounts.clear();
-        sessionStorage.removeItem('rabbit_student_tab');
-        sessionStorage.removeItem('rabbit_teacher_tab');
-        sessionStorage.removeItem('rabbit_librarian_tab');
-        sessionStorage.removeItem('rabbit_student_mview');
-        sessionStorage.removeItem('rabbit_teacher_mview');
-        sessionStorage.removeItem('rabbit_lib_mview');
-        await apiFetch('/api/auth/logout', { method: 'POST' });
-        onLogout();
-      });
+      outBtn.addEventListener('click', doSignOut);
     }
   }
 
@@ -1694,6 +1749,12 @@ window.RabbitUI = (() => {
   }
 
   function stopLiveActivityMonitors() {
+    tourSessionStartedFor = null;
+    document.getElementById('rabbit-tour-root')?.remove();
+    if (liveState.userMenuDocCleanup) {
+      liveState.userMenuDocCleanup();
+      liveState.userMenuDocCleanup = null;
+    }
     if (liveState.notifTimer) {
       clearInterval(liveState.notifTimer);
       liveState.notifTimer = null;
@@ -2353,10 +2414,6 @@ window.RabbitUI = (() => {
                 </div>
               `;
             })()}
-            <button type="button" class="sidebar-logout" id="btn-logout">
-              ${svgIcon('logout', 16)}
-              <span>${escapeHtml(t('btn_sign_out'))}</span>
-            </button>
           </div>
         </aside>
 
@@ -2403,19 +2460,43 @@ window.RabbitUI = (() => {
                   : ''
               }
               ${renderLangToggle()}
-              <button
-                type="button"
-                class="user-chip user-chip-btn"
-                id="btn-chip-profile"
-                title="${escapeHtml(t('modal_edit_profile'))}"
-              >
-                ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
-                <span class="user-chip-name">${escapeHtml(user.full_name)}</span>
-                ${renderMedalBadge(user.medal, 'sm')}
-                <span class="badge ${user.role === 'librarian' ? 'badge-green' : 'badge-orange'} user-chip-role">
-                  ${escapeHtml(roleLabel)}
-                </span>
-              </button>
+              <div class="user-menu-wrap" id="user-menu-wrap">
+                <button
+                  type="button"
+                  class="user-chip user-chip-btn"
+                  id="btn-chip-profile"
+                  title="${escapeHtml(t('modal_edit_profile'))}"
+                  aria-expanded="false"
+                  aria-haspopup="menu"
+                >
+                  ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
+                  <span class="user-chip-name">${escapeHtml(user.full_name)}</span>
+                  ${renderMedalBadge(user.medal, 'sm')}
+                  <span class="badge ${user.role === 'librarian' ? 'badge-green' : 'badge-orange'} user-chip-role">
+                    ${escapeHtml(roleLabel)}
+                  </span>
+                  <span class="user-chip-caret" aria-hidden="true">${svgIcon('chevronDown', 14)}</span>
+                </button>
+                <div class="user-dropdown" id="user-profile-menu" role="menu">
+                  <div class="user-dropdown-head">
+                    <strong>${escapeHtml(user.full_name)}</strong>
+                    <span>${escapeHtml(roleLabel)}</span>
+                  </div>
+                  <button type="button" class="user-dropdown-item" id="menu-edit-profile" role="menuitem">
+                    ${svgIcon('user', 16)} <span>${escapeHtml(t('modal_edit_profile'))}</span>
+                  </button>
+                  <button type="button" class="user-dropdown-item" id="menu-change-pw" role="menuitem">
+                    ${svgIcon('lock', 16)} <span>${escapeHtml(t('btn_password'))}</span>
+                  </button>
+                  <button type="button" class="user-dropdown-item" id="menu-replay-tour" role="menuitem">
+                    ${svgIcon('sparkles', 16)} <span>${escapeHtml(t('tour_replay_btn'))}</span>
+                  </button>
+                  <div class="user-dropdown-sep"></div>
+                  <button type="button" class="user-dropdown-item danger" id="btn-logout" role="menuitem">
+                    ${svgIcon('logout', 16)} <span>${escapeHtml(t('btn_sign_out'))}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </header>
 
@@ -2647,6 +2728,8 @@ window.RabbitUI = (() => {
     };
     document.addEventListener('click', onDocClick);
     liveState.notifDocCleanup = () => document.removeEventListener('click', onDocClick);
+
+    maybeStartOnboardingTour(user);
   }
 
   function renderMobileSwitchPill({
@@ -2841,6 +2924,16 @@ window.RabbitUI = (() => {
             <span class="badge badge-green">${escapeHtml(t('m_pwa_install_btn'))}</span>
           </button>
 
+          <button type="button" class="mobile-settings-btn" id="m-set-replay-tour">
+            <div class="mobile-settings-left">
+              <span class="mobile-settings-icon">${svgIcon('bookOpen', 18)}</span>
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">${escapeHtml(t('tour_replay_btn'))}</div>
+              </div>
+            </div>
+            <span style="color:var(--text-muted);">→</span>
+          </button>
+
           <button type="button" class="mobile-settings-btn" id="m-set-password">
             <div class="mobile-settings-left">
               <span class="mobile-settings-icon">${svgIcon('lock', 18)}</span>
@@ -2869,6 +2962,9 @@ window.RabbitUI = (() => {
     window.RabbitI18n.bindLangToggle(container);
     container.querySelector('#m-set-edit-profile')?.addEventListener('click', () => openEditProfileModal(user));
     container.querySelector('#m-set-pwa-install')?.addEventListener('click', openPwaInstallModal);
+    container.querySelector('#m-set-replay-tour')?.addEventListener('click', () => {
+      if (user) startOnboardingTour(user);
+    });
     container.querySelector('#m-set-password')?.addEventListener('click', openChangePasswordModal);
     container.querySelector('#m-set-logout')?.addEventListener('click', async () => {
       stopLiveActivityMonitors();
@@ -2882,6 +2978,286 @@ window.RabbitUI = (() => {
       await apiFetch('/api/auth/logout', { method: 'POST' });
       onLogout();
     });
+  }
+
+  let tourSessionStartedFor = null;
+
+  function buildTourStepsForUser(user) {
+    const { t } = window.RabbitI18n;
+    const role = (user && user.role) || 'student';
+    if (role === 'teacher') {
+      return [
+        {
+          desktopSel: '#btn-t-session, [data-shell-action="session"]',
+          mobileSel: '[data-m-bottom="fab-teacher"]',
+          title: t('tour_t1_title'),
+          desc: t('tour_t1_desc'),
+        },
+        {
+          desktopSel: '[data-checkin-student], [data-shell-nav="students"]',
+          mobileSel: '[data-m-tile="checkin"]',
+          title: t('tour_t2_title'),
+          desc: t('tour_t2_desc'),
+        },
+        {
+          desktopSel: '[data-shell-nav="cart"], [data-shell-nav="students"]',
+          mobileSel: '[data-m-tile="students"]',
+          title: t('tour_t3_title'),
+          desc: t('tour_t3_desc'),
+        },
+        {
+          desktopSel: '[data-shell-nav="wall"], [data-shell-nav="my-reading"]',
+          mobileSel: '[data-m-tile="wall"]',
+          title: t('tour_t4_title'),
+          desc: t('tour_t4_desc'),
+        },
+        {
+          desktopSel: '#btn-chip-profile',
+          mobileSel: '[data-m-bottom="settings"]',
+          title: t('tour_t5_title'),
+          desc: t('tour_t5_desc'),
+        },
+      ];
+    }
+    if (role === 'librarian') {
+      return [
+        {
+          desktopSel: '#btn-hero-log-reading, #btn-hero-library-visit',
+          mobileSel: '[data-m-bottom="fab-lib"]',
+          title: t('tour_l1_title'),
+          desc: t('tour_l1_desc'),
+        },
+        {
+          desktopSel: '[data-shell-nav="classes"]',
+          mobileSel: '[data-m-tile="classes"]',
+          title: t('tour_l2_title'),
+          desc: t('tour_l2_desc'),
+        },
+        {
+          desktopSel: '[data-shell-nav="feed"]',
+          mobileSel: '[data-m-switch="aktivitas"]',
+          title: t('tour_l3_title'),
+          desc: t('tour_l3_desc'),
+        },
+        {
+          desktopSel: '[data-shell-nav="rankings"]',
+          mobileSel: '[data-m-tile="rankings"]',
+          title: t('tour_l4_title'),
+          desc: t('tour_l4_desc'),
+        },
+        {
+          desktopSel: '#btn-chip-profile',
+          mobileSel: '[data-m-bottom="m-settings"]',
+          title: t('tour_l5_title'),
+          desc: t('tour_l5_desc'),
+        },
+      ];
+    }
+    return [
+      {
+        desktopSel: '#btn-log-reading, [data-shell-action="log-reading"]',
+        mobileSel: '[data-m-bottom="fab-log"]',
+        title: t('tour_s1_title'),
+        desc: t('tour_s1_desc'),
+      },
+      {
+        desktopSel: '#btn-add-book, [data-shell-action="add-book"]',
+        mobileSel: '[data-m-tile="books"]',
+        title: t('tour_s2_title'),
+        desc: t('tour_s2_desc'),
+      },
+      {
+        desktopSel: '[data-shell-nav="feed"]',
+        mobileSel: '[data-m-switch="aktivitas"]',
+        title: t('tour_s3_title'),
+        desc: t('tour_s3_desc'),
+      },
+      {
+        desktopSel: '[data-shell-nav="clan"], [data-shell-nav="rankings"]',
+        mobileSel: '[data-m-tile="clan"], [data-m-tile="rankings"]',
+        title: t('tour_s4_title'),
+        desc: t('tour_s4_desc'),
+      },
+      {
+        desktopSel: '#btn-chip-profile',
+        mobileSel: '[data-m-bottom="settings"]',
+        title: t('tour_s5_title'),
+        desc: t('tour_s5_desc'),
+      },
+    ];
+  }
+
+  function startOnboardingTour(user, { onFinish } = {}) {
+    const { t } = window.RabbitI18n;
+    const steps = buildTourStepsForUser(user);
+    if (!steps.length) return;
+
+    document.getElementById('rabbit-tour-root')?.remove();
+    document.querySelectorAll('.rabbit-tour-target-bright').forEach((el) => {
+      el.classList.remove('rabbit-tour-target-bright');
+    });
+
+    const rootEl = document.createElement('div');
+    rootEl.id = 'rabbit-tour-root';
+    rootEl.className = 'rabbit-tour-overlay';
+    rootEl.setAttribute('role', 'dialog');
+    rootEl.setAttribute('aria-modal', 'true');
+    rootEl.innerHTML = `
+      <div class="rabbit-tour-backdrop-click"></div>
+      <div class="rabbit-tour-spotlight" id="rabbit-tour-spotlight"></div>
+      <div class="rabbit-tour-card" id="rabbit-tour-card"></div>
+    `;
+    document.body.appendChild(rootEl);
+
+    const spotlight = rootEl.querySelector('#rabbit-tour-spotlight');
+    const card = rootEl.querySelector('#rabbit-tour-card');
+    let currentIdx = 0;
+    let highlightedEl = null;
+
+    const findVisibleTarget = (step) => {
+      const isMobile = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+      const selOrder = isMobile ? [step.mobileSel, step.desktopSel] : [step.desktopSel, step.mobileSel];
+      for (const sel of selOrder) {
+        if (!sel) continue;
+        const candidates = document.querySelectorAll(sel);
+        for (const el of candidates) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) return el;
+        }
+      }
+      return null;
+    };
+
+    const completeTour = async () => {
+      if (highlightedEl) highlightedEl.classList.remove('rabbit-tour-target-bright');
+      window.removeEventListener('resize', positionStep);
+      window.removeEventListener('scroll', positionStep, true);
+      rootEl.remove();
+      if (user) {
+        user.onboarding_seen = 1;
+        localStorage.setItem(`rabbit_tour_done_${user.id}`, '1');
+      }
+      try {
+        await apiFetch('/api/auth/onboarding-complete', { method: 'POST', quiet: true });
+      } catch {
+        // ignore network hiccup
+      }
+      if (onFinish) onFinish();
+    };
+
+    const positionStep = () => {
+      const step = steps[currentIdx];
+      if (!step) return;
+      const target = findVisibleTarget(step);
+      if (highlightedEl && highlightedEl !== target) {
+        highlightedEl.classList.remove('rabbit-tour-target-bright');
+      }
+      highlightedEl = target;
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cardWidth = Math.min(360, vw - 28);
+
+      if (target) {
+        target.classList.add('rabbit-tour-target-bright');
+        const rect = target.getBoundingClientRect();
+        const pad = 7;
+        const sx = Math.max(4, rect.left - pad);
+        const sy = Math.max(4, rect.top - pad);
+        const sw = Math.min(vw - sx - 4, rect.width + pad * 2);
+        const sh = Math.min(vh - sy - 4, rect.height + pad * 2);
+        spotlight.style.left = `${sx}px`;
+        spotlight.style.top = `${sy}px`;
+        spotlight.style.width = `${sw}px`;
+        spotlight.style.height = `${sh}px`;
+        spotlight.style.opacity = '1';
+
+        const cardH = card.offsetHeight || 195;
+        const spaceBelow = vh - (sy + sh + 14);
+        const spaceAbove = sy - 14;
+        let topPos = spaceBelow >= cardH || spaceBelow >= spaceAbove ? sy + sh + 14 : sy - cardH - 14;
+        topPos = Math.max(14, Math.min(vh - cardH - 14, topPos));
+
+        let leftPos = sx + sw / 2 - cardWidth / 2;
+        leftPos = Math.max(14, Math.min(vw - cardWidth - 14, leftPos));
+
+        card.style.left = `${leftPos}px`;
+        card.style.top = `${topPos}px`;
+      } else {
+        spotlight.style.left = `${vw / 2}px`;
+        spotlight.style.top = `${vh / 2}px`;
+        spotlight.style.width = '0px';
+        spotlight.style.height = '0px';
+        spotlight.style.opacity = '0';
+        card.style.left = `${Math.max(14, (vw - cardWidth) / 2)}px`;
+        card.style.top = `${Math.max(24, (vh - (card.offsetHeight || 200)) / 2)}px`;
+      }
+    };
+
+    const renderStep = () => {
+      const step = steps[currentIdx];
+      const isLast = currentIdx === steps.length - 1;
+      const target = findVisibleTarget(step);
+      if (target) {
+        try {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        } catch {
+          // ignore
+        }
+      }
+
+      card.innerHTML = `
+        <div class="rabbit-tour-top">
+          <span class="badge badge-green">${escapeHtml(t('tour_step_of', { step: currentIdx + 1, total: steps.length }))}</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="tour-btn-skip">${escapeHtml(t('tour_skip'))}</button>
+        </div>
+        <h3 class="rabbit-tour-title">${escapeHtml(step.title)}</h3>
+        <p class="rabbit-tour-desc">${escapeHtml(step.desc)}</p>
+        <div class="rabbit-tour-foot">
+          <div class="rabbit-tour-dots">
+            ${steps.map((_, i) => `<span class="rabbit-tour-dot ${i === currentIdx ? 'active' : ''}"></span>`).join('')}
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="tour-btn-next">
+            ${escapeHtml(isLast ? t('tour_finish') : t('tour_next'))}
+          </button>
+        </div>
+      `;
+
+      card.querySelector('#tour-btn-skip')?.addEventListener('click', completeTour);
+      card.querySelector('#tour-btn-next')?.addEventListener('click', () => {
+        if (isLast) {
+          completeTour();
+          return;
+        }
+        currentIdx += 1;
+        renderStep();
+      });
+
+      requestAnimationFrame(() => {
+        positionStep();
+        setTimeout(positionStep, 220);
+      });
+    };
+
+    window.addEventListener('resize', positionStep);
+    window.addEventListener('scroll', positionStep, true);
+    renderStep();
+  }
+
+  function maybeStartOnboardingTour(user) {
+    if (!user || !user.id) return;
+    if (Number(user.onboarding_seen) === 1) return;
+    if (localStorage.getItem(`rabbit_tour_done_${user.id}`) === '1') return;
+    if (tourSessionStartedFor === Number(user.id)) return;
+    if (document.querySelector('.modal-backdrop')) return;
+    tourSessionStartedFor = Number(user.id);
+    setTimeout(() => {
+      if (document.querySelector('.modal-backdrop')) {
+        tourSessionStartedFor = null;
+        return;
+      }
+      startOnboardingTour(user);
+    }, 380);
   }
 
   function renderCollapseCard({ id, icon = 'book', title, subtitle = '', badge = '', open = false, bodyHtml = '' }) {
@@ -3257,6 +3633,8 @@ window.RabbitUI = (() => {
     renderMobileSettingsView,
     bindMobileSettingsView,
     openPwaInstallModal,
+    startOnboardingTour,
+    maybeStartOnboardingTour,
     renderCollapseCard,
     bindCollapseCards,
   };

@@ -5645,3 +5645,211 @@ button.mobile-hub-stat:active {
     transform: translate(-50%, 0) scale(1);
   }
 }
+
+/* Desktop Top-Right User Profile Dropdown Menu */
+.user-menu-wrap {
+  position: relative;
+}
+
+.user-chip-caret {
+  color: var(--text-muted);
+  margin-left: 2px;
+  transition: transform 0.18s ease;
+}
+
+.user-chip-btn[aria-expanded='true'] .user-chip-caret {
+  transform: rotate(180deg);
+}
+
+.user-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 248px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 18px 42px rgba(17, 38, 28, 0.14);
+  padding: 8px;
+  z-index: 60;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.98);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
+}
+
+.user-dropdown.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+}
+
+.user-dropdown-head {
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.user-dropdown-head strong {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-dropdown-head span {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.user-dropdown-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 9px 10px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.user-dropdown-item:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.user-dropdown-item.danger {
+  color: var(--danger);
+}
+
+.user-dropdown-item.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.user-dropdown-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 4px;
+}
+
+/* First-Login 5-Step Spotlight Onboarding Tour */
+.rabbit-tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  pointer-events: auto;
+}
+
+@keyframes tourFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.rabbit-tour-backdrop-click {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.rabbit-tour-spotlight {
+  position: fixed;
+  border-radius: 14px;
+  pointer-events: none;
+  animation: tourFadeIn 0.18s ease;
+  box-shadow:
+    0 0 0 9999px rgba(9, 25, 17, 0.76),
+    0 0 0 3px #ffffff,
+    0 0 26px rgba(255, 255, 255, 0.65);
+  transition:
+    left 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 2001;
+}
+
+.rabbit-tour-target-bright {
+  position: relative;
+  z-index: 2002 !important;
+  filter: brightness(1.08);
+  transition: filter 0.2s ease;
+}
+
+.rabbit-tour-card {
+  position: fixed;
+  width: min(360px, calc(100vw - 28px));
+  background: #ffffff;
+  border: 1px solid #d5e6dc;
+  border-radius: 18px;
+  padding: 16px 18px;
+  box-shadow: 0 20px 50px rgba(8, 25, 17, 0.34);
+  z-index: 2005;
+  transition:
+    left 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rabbit-tour-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rabbit-tour-title {
+  margin: 0 0 6px;
+  font-size: 1.04rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.rabbit-tour-desc {
+  margin: 0 0 14px;
+  font-size: 0.87rem;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+
+.rabbit-tour-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rabbit-tour-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rabbit-tour-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d5e5dc;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.rabbit-tour-dot.active {
+  width: 18px;
+  border-radius: 999px;
+  background: var(--primary);
+}

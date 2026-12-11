@@ -108,11 +108,14 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     );
 
     const newUser = await db.get(
-      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, COALESCE(is_demo, 0) AS is_demo, created_at
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, COALESCE(is_demo, 0) AS is_demo, COALESCE(onboarding_seen, 0) AS onboarding_seen, created_at
        FROM users WHERE id = ?`,
       result.lastInsertRowid
     );
-    if (newUser) newUser.is_demo = Number(newUser.is_demo) || 0;
+    if (newUser) {
+      newUser.is_demo = Number(newUser.is_demo) || 0;
+      newUser.onboarding_seen = Number(newUser.onboarding_seen) || 0;
+    }
 
     const token = createSessionToken(newUser, sessionSecret);
     setSessionCookie(res, token, req);
@@ -148,6 +151,7 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       avatar_image: userRow.avatar_image || '',
       monthly_goal_pages: Number(userRow.monthly_goal_pages) || 200,
       is_demo: Number(userRow.is_demo) || 0,
+      onboarding_seen: Number(userRow.onboarding_seen) || 0,
       created_at: userRow.created_at,
     };
 
@@ -176,6 +180,11 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       req.user.id
     );
     return res.json({ ok: true });
+  });
+
+  router.post('/onboarding-complete', authMiddleware.requireAuth, async (req, res) => {
+    await db.run('UPDATE users SET onboarding_seen = 1 WHERE id = ?', req.user.id);
+    return res.json({ ok: true, onboarding_seen: 1 });
   });
 
   router.patch('/profile', authMiddleware.requireAuth, async (req, res) => {

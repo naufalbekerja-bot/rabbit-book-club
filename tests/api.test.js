@@ -422,6 +422,9 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     [
       'Ringkasan & Grafik',
       'Progres Siswa',
+      'Siswa SD',
+      'Siswa SMP',
+      'Siswa SMA',
       'Jurnal Bacaan Lengkap',
       'Peringkat & Klan',
       'Performa Kelas SD',
@@ -429,6 +432,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     ]
   );
   const sheet2Header = checkWb.getWorksheet('Progres Siswa').getRow(1).values;
+  assert.ok(sheet2Header.includes('Unit'));
   assert.ok(sheet2Header.includes('Total Poin'));
   assert.ok(sheet2Header.includes('Kunjungan Perpus'));
 
@@ -1217,5 +1221,116 @@ test('Vercel handlers (api/index.js and server.js) serve /api/health', async () 
   } finally {
     if (prevDbPath === undefined) delete process.env.RABBIT_DB_PATH;
     else process.env.RABBIT_DB_PATH = prevDbPath;
+  }
+});
+
+test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA visibility, and Excel SD/SMP/SMA sheets', async () => {
+  const ExcelJS = require('exceljs');
+  const { server, baseUrl, request } = await startTestServer();
+  try {
+    // 1. Register real SMP and SMA students -> onboarding_seen starts at 0, completes to 1
+    const regSmp = await request('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Raka Real SMP',
+        username: 'raka.real.smp',
+        grade_class: '8B',
+        password: 'password123',
+      },
+    });
+    assert.equal(regSmp.status, 201);
+    assert.equal(regSmp.json.user.onboarding_seen, 0);
+    assert.equal(regSmp.json.user.is_demo, 0);
+    const smpCookie = extractCookie(regSmp.headers.get('set-cookie'));
+
+    const doneTour = await request('/api/auth/onboarding-complete', {
+      method: 'POST',
+      cookie: smpCookie,
+    });
+    assert.equal(doneTour.status, 200);
+    assert.equal(doneTour.json.onboarding_seen, 1);
+    const meAfterTour = await request('/api/auth/me', { cookie: smpCookie });
+    assert.equal(meAfterTour.json.user.onboarding_seen, 1);
+
+    const regSma = await request('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Nadia Real SMA',
+        username: 'nadia.real.sma',
+        grade_class: '11 IPA',
+        password: 'password123',
+      },
+    });
+    assert.equal(regSma.status, 201);
+    assert.equal(regSma.json.user.onboarding_seen, 0);
+
+    // 2. Naufal (default 'librarian') logs in -> is_demo === 1 & sees demo showcase students + Excel unit sheets
+    const naufalLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'librarian', password: 'rabbit-lib-2026' },
+    });
+    assert.equal(naufalLogin.status, 200);
+    assert.equal(naufalLogin.json.user.is_demo, 1);
+    const naufalCookie = extractCookie(naufalLogin.headers.get('set-cookie'));
+
+    const naufalOverview = await request('/api/librarian/overview', { cookie: naufalCookie });
+    assert.equal(naufalOverview.status, 200);
+    assert.ok(naufalOverview.json.students.length >= 40, 'Naufal should see demo students plus real students');
+    assert.ok(Array.isArray(naufalOverview.json.solo_secondary_students));
+
+    // Create Indira librarian account via Naufal -> should default to is_demo = 0
+    const createIndira = await request('/api/librarian/librarians', {
+      method: 'POST',
+      cookie: naufalCookie,
+      body: {
+        full_name: 'Indira Pustakawan',
+        username: 'indira',
+        password: 'password123',
+      },
+    });
+    assert.equal(createIndira.status, 201);
+    assert.equal(createIndira.json.librarian.is_demo, 0);
+
+    // 3. Indira logs in -> is_demo === 0, onboarding_seen === 0 initially, sees ONLY real students
+    const indiraLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'indira', password: 'password123' },
+    });
+    assert.equal(indiraLogin.status, 200);
+    assert.equal(indiraLogin.json.user.is_demo, 0);
+    assert.equal(indiraLogin.json.user.onboarding_seen, 0);
+    const indiraCookie = extractCookie(indiraLogin.headers.get('set-cookie'));
+
+    const indiraOverview = await request('/api/librarian/overview', { cookie: indiraCookie });
+    assert.equal(indiraOverview.status, 200);
+    const usernames = indiraOverview.json.students.map((s) => s.username);
+    assert.ok(usernames.includes('raka.real.smp'));
+    assert.ok(usernames.includes('nadia.real.sma'));
+    assert.equal(indiraOverview.json.students.length, 2, 'Indira must not see any demo students');
+    assert.equal(indiraOverview.json.solo_secondary_students.length, 2, 'Both Solo SMP and SMA real students must appear');
+
+    // 4. Indira Excel export splits students cleanly into Siswa SD / Siswa SMP / Siswa SMA sheets
+    const xlsxRes = await fetch(`${baseUrl}/api/librarian/export.xlsx`, {
+      headers: { Cookie: indiraCookie },
+    });
+    assert.equal(xlsxRes.status, 200);
+    const buf = Buffer.from(await xlsxRes.arrayBuffer());
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const sheetNames = wb.worksheets.map((ws) => ws.name);
+    assert.ok(sheetNames.includes('Ringkasan & Grafik'));
+    assert.ok(sheetNames.includes('Progres Siswa'));
+    assert.ok(sheetNames.includes('Siswa SD'));
+    assert.ok(sheetNames.includes('Siswa SMP'));
+    assert.ok(sheetNames.includes('Siswa SMA'));
+
+    const smpSheet = wb.getWorksheet('Siswa SMP');
+    const smaSheet = wb.getWorksheet('Siswa SMA');
+    const sdSheet = wb.getWorksheet('Siswa SD');
+    assert.equal(smpSheet.getRow(5).getCell(2).value, 'Raka Real SMP');
+    assert.equal(smaSheet.getRow(5).getCell(2).value, 'Nadia Real SMA');
+    assert.equal(sdSheet.getRow(5).getCell(2).value, 'Belum ada siswa terdaftar pada unit SD');
+  } finally {
+    server.close();
   }
 });

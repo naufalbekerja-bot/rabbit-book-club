@@ -156,6 +156,7 @@ async function initSqliteSchema(db) {
       monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
       class_confirmed_epoch TEXT NOT NULL DEFAULT '',
       is_demo INTEGER NOT NULL DEFAULT 0,
+      onboarding_seen INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -321,6 +322,7 @@ async function initSqliteSchema(db) {
       activity_photo TEXT NOT NULL DEFAULT '',
       student_count INTEGER NOT NULL DEFAULT 0,
       points_per_participant INTEGER NOT NULL DEFAULT 15,
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -462,6 +464,12 @@ async function initSqliteSchema(db) {
   }
   if (!(await hasCol('activity_events', 'is_demo'))) {
     await db.exec('ALTER TABLE activity_events ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!(await hasCol('class_library_visits', 'is_demo'))) {
+    await db.exec('ALTER TABLE class_library_visits ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!(await hasCol('users', 'onboarding_seen'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN onboarding_seen INTEGER NOT NULL DEFAULT 0;');
   }
 }
 
@@ -651,6 +659,7 @@ async function initPostgresSchema(db) {
       activity_photo TEXT NOT NULL DEFAULT '',
       student_count INTEGER NOT NULL DEFAULT 0,
       points_per_participant INTEGER NOT NULL DEFAULT 15,
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
@@ -700,6 +709,8 @@ async function initPostgresSchema(db) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE clans ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE class_library_visits ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_seen INTEGER NOT NULL DEFAULT 0;
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }
@@ -732,7 +743,7 @@ async function initDatabase(options = {}) {
 }
 
 function canSeeDemoData(user) {
-  return Boolean(user && (user.role === 'librarian' || Number(user.is_demo) === 1));
+  return Boolean(user && Number(user.is_demo) === 1);
 }
 
 async function recordActivity(
@@ -946,8 +957,8 @@ async function seedIfEmpty(db) {
   }
 
   const librarianRes = await db.run(
-    `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)`,
     'librarian',
     'library@labschoolcibubur.sch.id',
     'Naufal (Librarian)',
@@ -1899,6 +1910,33 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
        WHERE actor_user_id IN (SELECT id FROM users WHERE COALESCE(is_demo, 0) = 1)`
     );
     await setSetting(db, 'demo_isolation_v2', '1');
+  }
+
+  // 2b. Designate Naufal ('librarian' / 'naufal') as Demo Librarian (is_demo = 1)
+  // while keeping Indira and other real librarians isolated on real data only (is_demo = 0).
+  const libSplitFlag = await getSetting(db, 'demo_librarian_split_v1', '');
+  if (!libSplitFlag) {
+    await db.run(
+      `UPDATE users
+       SET is_demo = 1, onboarding_seen = 1
+       WHERE role = 'librarian' AND (LOWER(username) IN ('librarian', 'naufal') OR LOWER(full_name) LIKE '%naufal%')`
+    );
+    await db.run(
+      `UPDATE users
+       SET is_demo = 0
+       WHERE role = 'librarian' AND LOWER(username) NOT IN ('librarian', 'naufal') AND LOWER(full_name) NOT LIKE '%naufal%'`
+    );
+    await db.run(
+      `UPDATE users
+       SET onboarding_seen = 1
+       WHERE COALESCE(is_demo, 0) = 1`
+    );
+    await db.run(
+      `UPDATE class_library_visits
+       SET is_demo = 1
+       WHERE teacher_id IN (SELECT id FROM users WHERE COALESCE(is_demo, 0) = 1)`
+    );
+    await setSetting(db, 'demo_librarian_split_v1', '1');
   }
 
   // 3. Seed sample likes & 7 comments on a Penjelajah Kata demo log so showcase/presentation demonstrates +5 expand

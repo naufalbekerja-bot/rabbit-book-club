@@ -179,6 +179,7 @@ window.RabbitLibrarianView = (() => {
     let searchQuery = '';
     let classFilter = 'all';
     let activityFilter = 'all';
+    let clanStatusFilter = 'all';
     let feedSearchQuery = '';
     let feedClassFilter = 'all';
     let feedStatusFilter = 'all';
@@ -191,6 +192,7 @@ window.RabbitLibrarianView = (() => {
       sd: false,
       inclass: false,
       school: false,
+      solo: false,
       clans: false,
       teachers: false,
     };
@@ -2094,6 +2096,12 @@ window.RabbitLibrarianView = (() => {
         if (activityFilter === 'needs_checkin' && s.stats.logs_this_week > 0) {
           return false;
         }
+        if (clanStatusFilter === 'joined' && (s.is_elementary || !s.clan_id)) {
+          return false;
+        }
+        if (clanStatusFilter === 'solo' && (s.is_elementary || Boolean(s.clan_id))) {
+          return false;
+        }
         return true;
       });
     }
@@ -2217,6 +2225,11 @@ window.RabbitLibrarianView = (() => {
                 <option value="active_week" ${activityFilter === 'active_week' ? 'selected' : ''}>${escapeHtml(t('filter_active_week'))}</option>
                 <option value="needs_checkin" ${activityFilter === 'needs_checkin' ? 'selected' : ''}>${escapeHtml(t('filter_needs_checkin'))}</option>
               </select>
+              <select id="roster-clan-status" class="select">
+                <option value="all" ${clanStatusFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('lib_roster_clan_all'))}</option>
+                <option value="joined" ${clanStatusFilter === 'joined' ? 'selected' : ''}>${escapeHtml(t('lib_roster_clan_joined'))}</option>
+                <option value="solo" ${clanStatusFilter === 'solo' ? 'selected' : ''}>${escapeHtml(t('lib_roster_clan_solo'))}</option>
+              </select>
             </div>
 
             <div class="card table-wrap">
@@ -2235,7 +2248,13 @@ window.RabbitLibrarianView = (() => {
                           <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
                             ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                             <div style="min-width:0;flex:1;">
-                              <div style="font-weight:700;font-size:0.94rem;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
+                              <div style="font-weight:700;font-size:0.94rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')} ${
+                                !s.is_elementary
+                                  ? s.clan_name
+                                    ? `<span class="badge" style="background:${escapeHtml(s.clan_badge_color || '#1F4D3A')}18;color:${escapeHtml(s.clan_badge_color || '#1F4D3A')};">${svgIcon('shield', 11)} ${escapeHtml(s.clan_name)}</span>`
+                                    : `<span class="badge badge-neutral">Solo</span>`
+                                  : ''
+                              }</div>
                               <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
                             </div>
                             <span class="badge ${s.stats.streak_days > 0 ? 'badge-orange' : 'badge-neutral'}">${s.stats.streak_days}d</span>
@@ -2283,7 +2302,13 @@ window.RabbitLibrarianView = (() => {
                               <div class="student-cell">
                                 ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                                 <div>
-                                  <div style="font-weight:700;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
+                                  <div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')} ${
+                                    !s.is_elementary
+                                      ? s.clan_name
+                                        ? `<span class="badge" style="background:${escapeHtml(s.clan_badge_color || '#1F4D3A')}18;color:${escapeHtml(s.clan_badge_color || '#1F4D3A')};">${svgIcon('shield', 11)} ${escapeHtml(s.clan_name)}</span>`
+                                        : `<span class="badge badge-neutral">Solo</span>`
+                                      : ''
+                                  }</div>
                                   <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
                                 </div>
                               </div>
@@ -2827,6 +2852,50 @@ window.RabbitLibrarianView = (() => {
                             </div>
                           `;
 
+                      const soloSecondary = overview.solo_secondary_students || [];
+                      const soloBodyHtml =
+                        soloSecondary.length === 0
+                          ? `<div class="empty-state"><p>${escapeHtml(t('empty_roster_desc'))}</p></div>`
+                          : `
+                            <div class="rank-list">
+                              ${soloSecondary
+                                .map((st, idx) => {
+                                  const rankNum = idx + 1;
+                                  const curBook = st.current_book || null;
+                                  return `
+                                    <div class="rank-row">
+                                      <span class="wall-rank"><span class="wall-rank-pill ${rankNum <= 3 ? `top-${rankNum}` : ''}">#${rankNum}</span></span>
+                                      ${renderAvatarDot(st.full_name, st.avatar_color, st.avatar_image)}
+                                      <div style="flex:1;min-width:0;">
+                                        <div class="rank-name-row">
+                                          <strong>${escapeHtml(st.full_name)}</strong>
+                                          ${renderMedalBadge(st.medal, 'sm')}
+                                          <span class="badge badge-neutral">${escapeHtml(st.grade_class)} · ${escapeHtml(st.school_unit || '')}</span>
+                                          <span class="badge badge-neutral">Solo</span>
+                                        </div>
+                                        <div class="clan-sub-line">
+                                          ${
+                                            curBook
+                                              ? `<span>${svgIcon('book', 12)} ${escapeHtml(curBook.title)} (${curBook.current_page}/${curBook.total_pages})</span>`
+                                              : `<span>${escapeHtml(t('no_books_yet'))}</span>`
+                                          }
+                                          <span>·</span>
+                                          <span>@${escapeHtml(st.username)}</span>
+                                        </div>
+                                      </div>
+                                      <div class="sd-rank-badges">
+                                        <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: st.points || 0 }))}</span>
+                                        <span class="badge badge-orange">${svgIcon('bookOpen', 13)} ${escapeHtml(t('rank_unit_pages', { count: st.total_pages_logged || 0 }))}</span>
+                                        <span class="badge badge-neutral">${escapeHtml(t('rank_unit_books', { count: st.books_finished || 0 }))}</span>
+                                        <button type="button" class="btn btn-secondary btn-sm" data-rank-view-student="${st.id}">${escapeHtml(t('btn_view_journal'))}</button>
+                                      </div>
+                                    </div>
+                                  `;
+                                })
+                                .join('')}
+                            </div>
+                          `;
+
                       const schoolBodyHtml = renderDualStudentLeaderboards({
                         topByPoints: rk.school_top_points || rk.school_top_pages || [],
                         topByBooks: rk.school_top_books || [],
@@ -2930,6 +2999,15 @@ window.RabbitLibrarianView = (() => {
                             subtitle: t('rank_sub_school'),
                             countBadge: `${(rk.school_top_pages || []).length}`,
                             bodyHtml: schoolBodyHtml,
+                          })}
+
+                          ${renderRankAccordion({
+                            id: 'solo',
+                            icon: 'user',
+                            title: t('lib_solo_sec_title'),
+                            subtitle: t('lib_solo_sec_sub'),
+                            countBadge: `${soloSecondary.length}`,
+                            bodyHtml: soloBodyHtml,
                           })}
 
                           ${renderRankAccordion({
@@ -3198,11 +3276,17 @@ window.RabbitLibrarianView = (() => {
                 open: Boolean(collapseState.m_lib_set_club),
                 bodyHtml: clubCardBody,
               })}
-              <div class="card card-pad">
-                <h3 style="font-size:0.96rem;margin-bottom:6px;">${escapeHtml(t('settings_demo_title'))}</h3>
-                <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:10px;">${escapeHtml(t('settings_demo_desc'))}</p>
-                <button type="button" class="btn btn-accent btn-sm" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
-              </div>
+              ${
+                Number(user.is_demo) === 1
+                  ? `
+                <div class="card card-pad">
+                  <h3 style="font-size:0.96rem;margin-bottom:6px;">${escapeHtml(t('settings_demo_title'))}</h3>
+                  <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:10px;">${escapeHtml(t('settings_demo_desc'))}</p>
+                  <button type="button" class="btn btn-accent btn-sm" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
+                </div>
+              `
+                  : ''
+              }
             </div>
           `;
         }
@@ -3214,11 +3298,17 @@ window.RabbitLibrarianView = (() => {
                 <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_profile_title'))} & ${escapeHtml(t('settings_club_title'))}</h2>
                 ${clubCardBody}
               </div>
-              <div class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
-                <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
-                <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
-              </div>
+              ${
+                Number(user.is_demo) === 1
+                  ? `
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
+                  <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
+                  <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
+                </div>
+              `
+                  : ''
+              }
               <div class="card card-pad">
                 <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_sec_prompt_title'))}</h2>
                 ${secPromptCardBody}
@@ -3392,7 +3482,7 @@ window.RabbitLibrarianView = (() => {
                     <div class="mobile-hub-top">
                       <div>
                         <div class="mobile-hub-title">${escapeHtml(settings.club_name)}</div>
-                        <div class="mobile-hub-sub">${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</div>
+                        <div class="mobile-hub-sub">${escapeHtml(settings.school_name)} · ${escapeHtml(t(Number(user.is_demo) === 1 ? 'lib_demo_mode_badge' : 'lib_real_mode_badge'))}</div>
                       </div>
                       <button type="button" class="btn btn-accent btn-sm" id="m-lib-quick-log">${svgIcon('bookOpen', 13)} <span>Catat</span></button>
                     </div>
@@ -3424,7 +3514,7 @@ window.RabbitLibrarianView = (() => {
         user,
         clubInfo,
         greetingTitle: t('lib_banner_title', { club: settings.club_name }),
-        greetingSub: `${settings.school_name} · ${t('role_librarian')}`,
+        greetingSub: `${settings.school_name} · ${t('role_librarian')} · ${t(Number(user.is_demo) === 1 ? 'lib_demo_mode_badge' : 'lib_real_mode_badge')}`,
         navItems,
         activeNav: activeTab,
         featureItems,
@@ -3602,6 +3692,11 @@ window.RabbitLibrarianView = (() => {
 
         root.querySelector('#roster-activity')?.addEventListener('change', (e) => {
           activityFilter = e.target.value;
+          draw();
+        });
+
+        root.querySelector('#roster-clan-status')?.addEventListener('change', (e) => {
+          clanStatusFilter = e.target.value;
           draw();
         });
 

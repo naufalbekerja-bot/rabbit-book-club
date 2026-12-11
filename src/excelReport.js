@@ -1,12 +1,14 @@
 const ExcelJS = require('exceljs');
 const JSZip = require('jszip');
 const { computeStudentStats, shiftDateISO } = require('./stats');
-const { todayISO } = require('./db');
+const { todayISO, canSeeDemoData } = require('./db');
 const {
   getClanLeaderboards,
   getSchoolLeaderboards,
   getElementaryClassLeaderboard,
   getTeacherLeaderboards,
+  getTeacherClassSet,
+  classifySchoolUnit,
 } = require('./gamification');
 
 function xmlEsc(str) {
@@ -246,12 +248,15 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   const thirtyDaysAgo = shiftDateISO(today, -29);
   const schoolName = clubMeta.school_name || 'Labschool Cibubur';
   const clubName = clubMeta.club_name || 'Perpustakaan';
+  const viewerUser = clubMeta.viewerUser || null;
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
   const range = resolveExportRange(clubMeta, today);
+  const teacherClassSet = await getTeacherClassSet(db, viewerUser);
 
   const students = await db.all(
     `SELECT id, username, full_name, grade_class, created_at
      FROM users
-     WHERE role = 'student'
+     WHERE role = 'student' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
      ORDER BY grade_class ASC, LOWER(full_name) ASC`
   );
 
@@ -277,6 +282,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       ]);
       return {
         ...s,
+        unit: classifySchoolUnit(s.grade_class, teacherClassSet),
         stats,
         currentBook: currentBook || null,
         pages30d: Number(recent30?.pages_30d) || 0,
@@ -285,6 +291,9 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   );
 
   const whereConditions = [`u.role = 'student'`];
+  if (!showDemo) {
+    whereConditions.push('COALESCE(u.is_demo, 0) = 0');
+  }
   const whereParams = [];
   if (range.fromDate) {
     whereConditions.push('l.log_date >= ?');
@@ -429,14 +438,71 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   }
   const weekChartEndRow = weekChartStartRow + Math.max(1, weeklyRows.length) - 1;
 
+  // Table 3: Per-Unit Summary (SD, SMP, SMA)
+  const UNIT_ORDER = ['SD', 'SMP', 'SMA'];
+  const unitBuckets = new Map(
+    UNIT_ORDER.map((u) => [
+      u,
+      { unit: u, totalStudents: 0, activeStudents: 0, totalPages: 0, finishedBooks: 0, totalLogs: 0, visitsCount: 0, totalPoints: 0 },
+    ])
+  );
+  for (const st of rankedStudents) {
+    const uKey = unitBuckets.has(st.unit) ? st.unit : 'SMA';
+    const b = unitBuckets.get(uKey);
+    b.totalStudents += 1;
+    if ((st.stats.total_logs || 0) > 0 || st.filtered_pages > 0) b.activeStudents += 1;
+    b.totalPages += st.filtered_pages || 0;
+    b.finishedBooks += st.stats.books_finished || 0;
+    b.totalLogs += st.stats.total_logs || 0;
+    b.visitsCount += st.stats.class_visits_count || 0;
+    b.totalPoints += st.stats.points || 0;
+  }
+
+  const t3TitleRow = weekChartEndRow + 2;
+  s1.getCell(`A${t3TitleRow}`).value = 'Rekap Performa per Unit Sekolah (SD / SMP / SMA)';
+  s1.getCell(`A${t3TitleRow}`).font = { bold: true, size: 12, color: { argb: 'FF1F4D3A' } };
+
+  const t3HeadRow = t3TitleRow + 1;
+  const t3Head = s1.getRow(t3HeadRow);
+  t3Head.values = [
+    'Unit Sekolah',
+    'Jumlah Siswa',
+    'Siswa Aktif',
+    'Keaktifan (%)',
+    'Total Halaman',
+    'Rata-rata Hal/Siswa',
+    'Buku Selesai',
+    'Total Poin',
+  ];
+  styleHeaderRow(t3Head, '147A55');
+
+  UNIT_ORDER.forEach((uKey, idx) => {
+    const b = unitBuckets.get(uKey);
+    const activePct = b.totalStudents > 0 ? Math.round((b.activeStudents / b.totalStudents) * 100) : 0;
+    const avgPages = b.totalStudents > 0 ? Math.round(b.totalPages / b.totalStudents) : 0;
+    const r = s1.getRow(t3HeadRow + 1 + idx);
+    r.values = [
+      `Unit ${uKey}`,
+      b.totalStudents,
+      b.activeStudents,
+      `${activePct}%`,
+      b.totalPages,
+      avgPages,
+      b.finishedBooks,
+      b.totalPoints,
+    ];
+    styleDataRow(r, idx % 2 === 1);
+  });
+
   s1.columns = [
     { width: 24 },
     { width: 18 },
     { width: 16 },
     { width: 16 },
     { width: 20 },
-    { width: 14 },
     { width: 18 },
+    { width: 18 },
+    { width: 15 },
   ];
 
   // ================= SHEET 2: Progres Siswa =================
@@ -446,6 +512,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     'No',
     'Nama Siswa',
     'Username',
+    'Unit',
     'Kelas',
     'Buku Saat Ini / Terbaru',
     'Asal Buku',
@@ -475,6 +542,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       idx + 1,
       st.full_name,
       st.username,
+      st.unit || 'Lainnya',
       st.grade_class,
       b ? b.title : '-',
       sourceText,
@@ -497,6 +565,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 22 },
     { width: 18 },
     { width: 10 },
+    { width: 12 },
     { width: 28 },
     { width: 21 },
     { width: 15 },
@@ -510,6 +579,80 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 13 },
     { width: 16 },
   ];
+
+  // Dedicated Worksheets per School Unit (SD, SMP, SMA)
+  UNIT_ORDER.forEach((uKey) => {
+    const unitStudents = rankedStudents.filter((st) => st.unit === uKey);
+    const uStats = unitBuckets.get(uKey);
+    const us = workbook.addWorksheet(`Siswa ${uKey}`, {
+      views: [{ state: 'frozen', ySplit: 4 }],
+    });
+    us.mergeCells('A1:H1');
+    us.getCell('A1').value = `${schoolName} · Laporan Performa Membaca Unit ${uKey}`;
+    us.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FF147A55' } };
+    us.getRow(1).height = 24;
+
+    us.getRow(2).values = [
+      `Siswa: ${uStats.totalStudents}`,
+      `Aktif: ${uStats.activeStudents}`,
+      `Total Hal: ${uStats.totalPages}`,
+      `Buku Selesai: ${uStats.finishedBooks}`,
+      `Total Poin: ${uStats.totalPoints}`,
+      `Periode: ${range.label}`,
+    ];
+    us.getRow(2).eachCell((c) => {
+      c.font = { bold: true, size: 10.5, color: { argb: 'FF1F2924' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF5F0' } };
+    });
+
+    const uHead = us.getRow(4);
+    uHead.values = [
+      'Peringkat',
+      'Nama Siswa',
+      'Kelas',
+      'Buku Saat Ini / Terbaru',
+      'Total Halaman',
+      'Buku Selesai',
+      'Total Poin',
+      'Streak (Hari)',
+      'Catatan Terakhir',
+    ];
+    styleHeaderRow(uHead, '147A55');
+
+    if (unitStudents.length === 0) {
+      const emptyR = us.getRow(5);
+      emptyR.values = ['-', `Belum ada siswa terdaftar pada unit ${uKey}`, '-', '-', 0, 0, 0, 0, '-'];
+      styleDataRow(emptyR, false);
+    } else {
+      unitStudents.forEach((st, idx) => {
+        const b = st.currentBook;
+        const r = us.getRow(5 + idx);
+        r.values = [
+          idx + 1,
+          st.full_name,
+          st.grade_class,
+          b ? b.title : '-',
+          st.filtered_pages || 0,
+          st.stats.books_finished || 0,
+          st.stats.points || 0,
+          st.stats.streak_days || 0,
+          st.stats.last_log_date || '-',
+        ];
+        styleDataRow(r, idx % 2 === 1);
+      });
+    }
+    us.columns = [
+      { width: 11 },
+      { width: 24 },
+      { width: 14 },
+      { width: 28 },
+      { width: 15 },
+      { width: 13 },
+      { width: 13 },
+      { width: 14 },
+      { width: 16 },
+    ];
+  });
 
   // ================= SHEET 3: Jurnal Bacaan Lengkap =================
   const s3 = workbook.addWorksheet('Jurnal Bacaan Lengkap');
@@ -580,10 +723,10 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   // SHEET 4: Peringkat & Klan
   // =========================================================================
   const [clanAll, schoolAll, sdAll, teacherAll] = await Promise.all([
-    getClanLeaderboards(db, 'all'),
-    getSchoolLeaderboards(db, { period: 'all', limit: 20 }),
-    getElementaryClassLeaderboard(db, 'all'),
-    getTeacherLeaderboards(db, 'all'),
+    getClanLeaderboards(db, 'all', viewerUser),
+    getSchoolLeaderboards(db, { period: 'all', limit: 20, viewerUser }),
+    getElementaryClassLeaderboard(db, 'all', viewerUser),
+    getTeacherLeaderboards(db, 'all', viewerUser),
   ]);
 
   const s4 = workbook.addWorksheet('Peringkat & Klan', {
@@ -707,7 +850,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   // =========================================================================
   // SHEET 6: Kunjungan & Peringkat Guru
   // =========================================================================
-  const visitWhere = [];
+  const visitWhere = showDemo ? [] : ['COALESCE(v.is_demo, 0) = 0'];
   const visitParams = [];
   if (range.fromDate) {
     visitWhere.push('v.visit_date >= ?');

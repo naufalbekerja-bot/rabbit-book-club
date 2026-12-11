@@ -57,6 +57,18 @@ function isElementaryClass(gradeClass, teacherClassSet = new Set()) {
   return /^(?:kelas\s*|sd\s*)?[1-6](?!\d)/i.test(clean);
 }
 
+/**
+ * Classify a class name into school unit: 'SD' | 'SMP' | 'SMA' | 'Lainnya'.
+ */
+function classifySchoolUnit(gradeClass, teacherClassSet = new Set()) {
+  const clean = String(gradeClass || '').trim();
+  if (!clean) return 'Lainnya';
+  if (isElementaryClass(clean, teacherClassSet)) return 'SD';
+  if (/\bsmp\b|^(?:kelas\s*)?(?:7|8|9)(?!\d)/i.test(clean)) return 'SMP';
+  if (/\bsma\b|^(?:kelas\s*)?(?:10|11|12)(?!\d)|^(?:x|xi|xii)(?:\b|[\s\-_/])/i.test(clean)) return 'SMA';
+  return 'Lainnya';
+}
+
 async function generateClanInviteCode(db) {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let attempt = 0; attempt < 15; attempt++) {
@@ -725,6 +737,7 @@ module.exports = {
   getPeriodBounds,
   getTeacherClassSet,
   isElementaryClass,
+  classifySchoolUnit,
   generateClanInviteCode,
   getStudentClanMembership,
   getAllStudentsPeriodMetrics,
