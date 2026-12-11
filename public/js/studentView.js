@@ -12,6 +12,7 @@ window.RabbitStudentView = (() => {
     renderPhotoCaptureMarkup,
     bindPhotoCaptureControls,
     renderSourceBadge,
+    renderFeedNarrativeHtml,
     renderPeerCommentBox,
     openPeerCommentModal,
     renderActivitySocialSection,
@@ -419,6 +420,11 @@ window.RabbitStudentView = (() => {
             ${window.RabbitReceipts.renderStarPickerMarkup('b', existingBook?.rating || 0, escapeHtml(t('lbl_book_rating')))}
 
             <div class="field">
+              <label for="b-reflection">${escapeHtml(t('lbl_book_reflection_opt'))}</label>
+              <textarea id="b-reflection" class="textarea" rows="2" maxlength="2000" placeholder="${escapeHtml(t('ph_book_reflection_opt'))}"></textarea>
+            </div>
+
+            <div class="field">
               <label>${escapeHtml(t('lbl_spine_color'))}</label>
               <div class="color-swatches" id="swatch-group">
                 ${SPINE_COLORS.map(
@@ -479,6 +485,7 @@ window.RabbitStudentView = (() => {
               book_source: body.querySelector('#b-source').value,
               isbn: existingBook?.isbn || '',
               rating: bookStarCtrl.getRating(),
+              reflection: body.querySelector('#b-reflection')?.value || '',
               cover_color: selectedColor,
               cover_image: photoCtrl.getPhoto(),
             };
@@ -1211,7 +1218,7 @@ window.RabbitStudentView = (() => {
                                 </div>
                               </div>
 
-                              <p class="journal-reflection">${escapeHtml(p.reflection || t('logged_no_note'))}</p>
+                              ${renderFeedNarrativeHtml(p)}
 
                               ${
                                 p.librarian_note || p.librarian_reaction

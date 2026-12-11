@@ -13,6 +13,7 @@ window.RabbitTeacherView = (() => {
     renderChildReactionPicker,
     bindChildReactionPicker,
     renderSourceBadge,
+    renderFeedNarrativeHtml,
     renderPeerCommentBox,
     openPeerCommentModal,
     renderActivitySocialSection,
@@ -890,6 +891,10 @@ window.RabbitTeacherView = (() => {
               captureMode: 'environment',
             })}
             ${window.RabbitReceipts.renderStarPickerMarkup('tpb', existingBook?.rating || 0, escapeHtml(t('lbl_book_rating')))}
+            <div class="field">
+              <label for="tpb-reflection">${escapeHtml(t('lbl_book_reflection_opt'))}</label>
+              <textarea id="tpb-reflection" class="textarea" rows="2" maxlength="2000" placeholder="${escapeHtml(t('ph_book_reflection_opt'))}"></textarea>
+            </div>
             <div style="display:flex;justify-content:flex-end;gap:10px;">
               <button type="submit" class="btn btn-primary">${escapeHtml(isEdit ? t('btn_save_changes') : t('btn_add_to_shelf'))}</button>
             </div>
@@ -926,6 +931,7 @@ window.RabbitTeacherView = (() => {
               status: body.querySelector('#tpb-status').value,
               book_source: body.querySelector('#tpb-source').value,
               rating: tpbStarCtrl.getRating(),
+              reflection: body.querySelector('#tpb-reflection')?.value || '',
               cover_color: selectedColor,
               cover_image: photoCtrl.getPhoto(),
             };
@@ -1736,7 +1742,7 @@ window.RabbitTeacherView = (() => {
                                   </div>
                                 </div>
                               </div>
-                              <p class="journal-reflection">${escapeHtml(p.reflection || t('logged_no_note'))}</p>
+                              ${renderFeedNarrativeHtml(p)}
                               ${
                                 p.librarian_note || p.librarian_reaction
                                   ? `

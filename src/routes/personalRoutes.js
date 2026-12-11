@@ -34,6 +34,66 @@ function isValidISODate(str) {
 }
 
 /**
+ * Insert a reading_logs row and matching activity_events entry for new books or continued reading.
+ */
+async function recordBookProgressLog(
+  db,
+  { user, book, logDate, pageFrom, pageTo, pagesRead, reflection = '', tag = 'Reflection', isNewBook = false }
+) {
+  const activityMode = isNewBook ? 'new_book' : 'self';
+  const insertLogRes = await db.run(
+    `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    user.id,
+    book.id,
+    logDate,
+    pageFrom,
+    pageTo,
+    pagesRead,
+    reflection,
+    tag,
+    activityMode
+  );
+  const log = await db.get(
+    `SELECT l.*, b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_color AS book_cover_color
+     FROM reading_logs l
+     JOIN books b ON b.id = l.book_id
+     WHERE l.id = ?`,
+    insertLogRes.lastInsertRowid
+  );
+  const hasReview = Boolean(reflection);
+  let messageId;
+  let messageEn;
+  if (isNewBook) {
+    messageId = hasReview
+      ? `${user.full_name} mulai membaca buku baru "${book.title}" (${pagesRead} hal) dan menulis review`
+      : `${user.full_name} mulai membaca buku baru "${book.title}" sebanyak ${pagesRead} halaman`;
+    messageEn = hasReview
+      ? `${user.full_name} started reading a new book "${book.title}" (${pagesRead} pages) and wrote a review`
+      : `${user.full_name} started reading a new book "${book.title}" (${pagesRead} pages)`;
+  } else if (pagesRead > 0) {
+    messageId = hasReview
+      ? `${user.full_name} baru saja melanjutkan bacaan "${book.title}" (+${pagesRead} hal) dan menulis review`
+      : `${user.full_name} baru saja melanjutkan bacaan "${book.title}" (+${pagesRead} hal)`;
+    messageEn = hasReview
+      ? `${user.full_name} just continued reading "${book.title}" (+${pagesRead} pages) and wrote a review`
+      : `${user.full_name} just continued reading "${book.title}" (+${pagesRead} pages)`;
+  } else {
+    messageId = `${user.full_name} baru saja mengirimkan review buku "${book.title}"`;
+    messageEn = `${user.full_name} just submitted a book review for "${book.title}"`;
+  }
+  await recordActivity(db, {
+    user,
+    eventType: hasReview ? 'book_review' : 'reading_log',
+    targetId: Number(insertLogRes.lastInsertRowid) || Number(book.id) || null,
+    targetTitle: book.title,
+    messageId,
+    messageEn,
+  });
+  return log;
+}
+
+/**
  * Attach personal bookshelf, reading logs, and monthly target CRUD routes for a reader (Student or Teacher).
  */
 function attachPersonalReadingRoutes(router, db, prefix = '') {
@@ -50,12 +110,18 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       book_source = 'personal',
       isbn = '',
       rating = 0,
+      reflection = '',
+      tag = '',
     } = req.body || {};
 
     const cleanSource = ALLOWED_SOURCES.has(book_source) ? book_source : 'personal';
     const cleanIsbn = String(isbn || '').replace(/[^0-9xX]/g, '').toUpperCase().slice(0, 13);
     const parsedRating = Number.parseInt(rating, 10);
     const cleanRating = Number.isInteger(parsedRating) ? Math.max(0, Math.min(5, parsedRating)) : 0;
+    const cleanReflection = String(reflection || '').trim();
+    if (cleanReflection.length > 2000) {
+      return res.status(400).json({ error: 'Reflection must be under 2,000 characters.' });
+    }
 
     const coverCheck = validateCoverImage(cover_image);
     if (coverCheck.error) {
@@ -114,15 +180,36 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
     );
 
     const book = await db.get('SELECT * FROM books WHERE id = ?', result.lastInsertRowid);
-    await recordActivity(db, {
-      user: req.user,
-      eventType: 'add_book',
-      targetId: Number(book.id) || null,
-      targetTitle: book.title,
-      messageId: `${req.user.full_name} baru saja menambahkan buku "${book.title}"`,
-      messageEn: `${req.user.full_name} just added "${book.title}" to their shelf`,
-    });
-    return res.status(201).json({ book });
+    let initialLog = null;
+    if (currentPageNum > 0 || cleanReflection) {
+      const logTag =
+        finalStatus === 'finished'
+          ? 'Book Finished'
+          : ALLOWED_TAGS.has(tag)
+            ? tag
+            : 'Reflection';
+      initialLog = await recordBookProgressLog(db, {
+        user: req.user,
+        book,
+        logDate: today,
+        pageFrom: 0,
+        pageTo: currentPageNum,
+        pagesRead: currentPageNum,
+        reflection: cleanReflection,
+        tag: logTag,
+        isNewBook: true,
+      });
+    } else {
+      await recordActivity(db, {
+        user: req.user,
+        eventType: 'add_book',
+        targetId: Number(book.id) || null,
+        targetTitle: book.title,
+        messageId: `${req.user.full_name} baru saja menambahkan buku "${book.title}"`,
+        messageEn: `${req.user.full_name} just added "${book.title}" to their shelf`,
+      });
+    }
+    return res.status(201).json({ book, initial_log: initialLog });
   });
 
   router.patch(`${prefix}/books/:id`, async (req, res) => {
@@ -137,7 +224,11 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       return res.status(404).json({ error: 'Book not found.' });
     }
 
-    const { title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, rating } = req.body || {};
+    const { title, author, genre, total_pages, current_page, status, cover_color, cover_image, book_source, isbn, rating, reflection, tag } = req.body || {};
+    const cleanReflection = reflection !== undefined ? String(reflection || '').trim() : '';
+    if (cleanReflection.length > 2000) {
+      return res.status(400).json({ error: 'Reflection must be under 2,000 characters.' });
+    }
 
     const coverCheck = validateCoverImage(cover_image);
     if (coverCheck.error) {
@@ -219,6 +310,27 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
     );
 
     const book = await db.get('SELECT * FROM books WHERE id = ?', bookId);
+    const prevPage = Number(existing.current_page) || 0;
+    const pagesDelta = Math.max(0, nextCurrent - prevPage);
+    if (pagesDelta > 0 || cleanReflection) {
+      const logTag =
+        nextStatus === 'finished'
+          ? 'Book Finished'
+          : ALLOWED_TAGS.has(tag)
+            ? tag
+            : 'Reflection';
+      await recordBookProgressLog(db, {
+        user: req.user,
+        book,
+        logDate: today,
+        pageFrom: prevPage,
+        pageTo: nextCurrent,
+        pagesRead: pagesDelta,
+        reflection: cleanReflection,
+        tag: logTag,
+        isNewBook: prevPage === 0 && pagesDelta > 0,
+      });
+    }
     return res.json({ book });
   });
 
@@ -293,18 +405,11 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       });
     }
 
-    const insertRes = await db.run(
-      `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      req.user.id,
-      bookId,
-      cleanDate,
-      pageFrom,
-      targetPageTo,
-      pagesRead,
-      cleanReflection,
-      cleanTag
+    const existingLogsForBook = await db.get(
+      'SELECT COUNT(*) AS cnt FROM reading_logs WHERE book_id = ?',
+      bookId
     );
+    const isNewBookStart = pageFrom === 0 && pagesRead > 0 && Number(existingLogsForBook && existingLogsForBook.cnt) === 0;
 
     const newCurrent = Math.max(book.current_page, targetPageTo);
     const isFinished = newCurrent >= book.total_pages;
@@ -339,26 +444,16 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       bookId
     );
 
-    const log = await db.get(
-      `SELECT l.*, b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_color AS book_cover_color
-       FROM reading_logs l
-       JOIN books b ON b.id = l.book_id
-       WHERE l.id = ?`,
-      insertRes.lastInsertRowid
-    );
-
-    const hasReview = Boolean(cleanReflection);
-    await recordActivity(db, {
+    const log = await recordBookProgressLog(db, {
       user: req.user,
-      eventType: hasReview ? 'book_review' : 'reading_log',
-      targetId: Number(insertRes.lastInsertRowid) || bookId,
-      targetTitle: book.title,
-      messageId: hasReview
-        ? `${req.user.full_name} baru saja mengirimkan review buku "${book.title}"`
-        : `${req.user.full_name} baru saja membaca ${pagesRead} halaman "${book.title}"`,
-      messageEn: hasReview
-        ? `${req.user.full_name} just submitted a book review for "${book.title}"`
-        : `${req.user.full_name} just read ${pagesRead} pages of "${book.title}"`,
+      book,
+      logDate: cleanDate,
+      pageFrom,
+      pageTo: targetPageTo,
+      pagesRead,
+      reflection: cleanReflection,
+      tag: cleanTag,
+      isNewBook: isNewBookStart,
     });
 
     return res.status(201).json({ log });

@@ -934,11 +934,25 @@ textarea {
   margin-top: 2px;
 }
 
+.journal-narrative {
+  font-size: 0.91rem;
+  font-weight: 600;
+  color: var(--primary-dark, #133c2c);
+  line-height: 1.48;
+  margin: 8px 0 0;
+}
+
 .journal-reflection {
   font-size: 0.93rem;
   color: var(--text);
   white-space: pre-wrap;
   margin-top: 8px;
+}
+
+.journal-narrative + .journal-reflection {
+  margin-top: 6px;
+  padding-left: 10px;
+  border-left: 3px solid var(--primary-soft, #dff2e8);
 }
 
 .librarian-reply {

@@ -153,11 +153,11 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(logEntry.json.log.page_to, 65);
   const logId = logEntry.json.log.id;
 
-  // Verify book bookmark updated
+  // Verify book bookmark updated (20 initial pages + 45 logged pages = 65 total)
   const dash = await request('/api/student/dashboard', { cookie: studentCookie });
   assert.equal(dash.status, 200);
   assert.equal(dash.json.books[0].current_page, 65);
-  assert.equal(dash.json.stats.total_pages_logged, 45);
+  assert.equal(dash.json.stats.total_pages_logged, 65);
   assert.equal(dash.json.stats.streak_days, 1);
 
   // 6. Librarian logs in and reviews student progress
@@ -173,7 +173,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(overview.status, 200);
   const dewi = overview.json.students.find((s) => s.username === 'dewi.lestari');
   assert.ok(dewi);
-  assert.equal(dewi.stats.total_pages_logged, 45);
+  assert.equal(dewi.stats.total_pages_logged, 65);
   assert.ok(Array.isArray(overview.json.rankings.class_rankings));
   const class1B = overview.json.rankings.class_rankings.find((c) => c.grade_class === '1 Bintang');
   assert.ok(class1B && Array.isArray(class1B.students) && class1B.students.length >= 15);
@@ -1243,6 +1243,39 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     assert.equal(regSmp.json.user.is_demo, 0);
     const smpCookie = extractCookie(regSmp.headers.get('set-cookie'));
 
+    // Adding a new book with current_page > 0 & optional review automatically creates today's reading log + streak + feed entry
+    const addInitialBook = await request('/api/student/books', {
+      method: 'POST',
+      cookie: smpCookie,
+      body: {
+        title: 'Aksi Massa',
+        author: 'Tan Malaka',
+        total_pages: 148,
+        current_page: 105,
+        status: 'reading',
+        reflection: 'Buku sejarah yang menggugah kesadaran membaca.',
+      },
+    });
+    assert.equal(addInitialBook.status, 201);
+    assert.ok(addInitialBook.json.initial_log && addInitialBook.json.initial_log.pages_read === 105);
+    assert.equal(addInitialBook.json.initial_log.activity_mode, 'new_book');
+
+    const rakaDash = await request('/api/student/dashboard', { cookie: smpCookie });
+    assert.equal(rakaDash.status, 200);
+    assert.equal(rakaDash.json.stats.streak_days, 1);
+    assert.equal(rakaDash.json.stats.total_pages_logged, 105);
+    assert.equal(rakaDash.json.stats.pages_this_week, 105);
+
+    // Advancing page via Edit Book (PATCH /books/:id) also creates a delta reading log
+    const patchBook = await request(`/api/student/books/${addInitialBook.json.book.id}`, {
+      method: 'PATCH',
+      cookie: smpCookie,
+      body: { current_page: 125 },
+    });
+    assert.equal(patchBook.status, 200);
+    const rakaDashAfterEdit = await request('/api/student/dashboard', { cookie: smpCookie });
+    assert.equal(rakaDashAfterEdit.json.stats.total_pages_logged, 125);
+
     const doneTour = await request('/api/auth/onboarding-complete', {
       method: 'POST',
       cookie: smpCookie,
@@ -1332,6 +1365,14 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     assert.ok(usernames.includes('nadia.real.sma'));
     assert.equal(indiraOverview.json.students.length, 2, 'Indira must not see any demo students');
     assert.equal(indiraOverview.json.solo_secondary_students.length, 2, 'Both Solo SMP and SMA real students must appear');
+    assert.ok(indiraOverview.json.summary.pages_this_week >= 125, 'Real student book initial pages + edit delta must appear in weekly summary');
+    assert.ok(indiraOverview.json.summary.total_pages_logged >= 125);
+    assert.ok(
+      indiraOverview.json.recent_logs.some(
+        (l) => l.student_username === 'raka.real.smp' && l.book_title === 'Aksi Massa' && l.pages_read === 105
+      ),
+      'Initial pages entered during Add Book must appear in Umpan Progres'
+    );
 
     // 4. Indira Excel export splits students cleanly into Siswa SD / Siswa SMP / Siswa SMA sheets
     const xlsxRes = await fetch(`${baseUrl}/api/librarian/export.xlsx`, {

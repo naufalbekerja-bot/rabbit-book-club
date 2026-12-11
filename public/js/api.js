@@ -3573,6 +3573,46 @@ window.RabbitUI = (() => {
     `;
   }
 
+  function renderFeedNarrativeHtml(item) {
+    const { t } = window.RabbitI18n;
+    if (!item) return '';
+    const refl = String(item.reflection || '').trim();
+    if (item.feed_type === 'teacher_session' || item.activity_mode === 'storytelling') {
+      return `<p class="journal-reflection">${escapeHtml(refl || t('logged_no_note'))}</p>`;
+    }
+    const name = item.student_name || '';
+    const title = item.book_title || '';
+    const pageFrom = Number(item.page_from) || 0;
+    const pageTo = Number(item.page_to) || 0;
+    const pagesRead = Number(item.pages_read) || 0;
+    const isNewBook =
+      item.activity_mode === 'new_book' ||
+      (pageFrom === 0 && pagesRead > 0 && item.activity_mode !== 'library_visit');
+
+    let summary;
+    if (isNewBook) {
+      summary =
+        pagesRead > 0
+          ? t('feed_narrative_new_book', { name, title, pages: pagesRead })
+          : t('feed_narrative_new_book_zero', { name, title });
+    } else if (pagesRead > 0) {
+      summary = t('feed_narrative_continue_pages', {
+        name,
+        title,
+        pages: pagesRead,
+        from: pageFrom,
+        to: pageTo,
+      });
+    } else {
+      summary = t('feed_narrative_continue_review', { name, title, to: pageTo });
+    }
+
+    return `
+      <p class="journal-narrative">${escapeHtml(summary)}</p>
+      ${refl ? `<p class="journal-reflection">“${escapeHtml(refl)}”</p>` : ''}
+    `;
+  }
+
   return {
     escapeHtml,
     initials,
@@ -3591,6 +3631,7 @@ window.RabbitUI = (() => {
     renderChildReactionPicker,
     bindChildReactionPicker,
     renderSourceBadge,
+    renderFeedNarrativeHtml,
     renderPeerCommentBox,
     openPeerCommentModal,
     renderActivitySocialSection,

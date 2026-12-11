@@ -13,6 +13,7 @@ window.RabbitLibrarianView = (() => {
     renderChildReactionPicker,
     bindChildReactionPicker,
     renderSourceBadge,
+    renderFeedNarrativeHtml,
     renderPeerCommentBox,
     renderActivitySocialSection,
     bindActivitySocialEvents,
@@ -2730,7 +2731,7 @@ window.RabbitLibrarianView = (() => {
                             ${escapeHtml(l.librarian_note || l.librarian_reaction ? t('btn_edit_note') : t('btn_encourage'))}
                           </button>
                         </div>
-                        <p class="journal-reflection">${escapeHtml(l.reflection || t('logged_no_note'))}</p>
+                        ${renderFeedNarrativeHtml(l)}
                         ${
                           l.librarian_note || l.librarian_reaction
                             ? `

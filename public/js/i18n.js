@@ -134,6 +134,13 @@ window.RabbitI18n = (() => {
       ph_reflection:
         "What happened in today's chapters? Any favorite quote, idea, or impression from this book?",
       btn_save_entry: 'Save Journal Entry',
+      lbl_book_reflection_opt: 'Short Review / Reflection (optional)',
+      ph_book_reflection_opt:
+        'Write your first impression or review — if you enter pages read, it counts toward your streak & progress feed today!',
+      feed_narrative_new_book: '{name} started reading a new book "{title}" and has read {pages} pages.',
+      feed_narrative_new_book_zero: '{name} started reading a new book "{title}".',
+      feed_narrative_continue_pages: '{name} continued reading "{title}" and added {pages} pages (p. {from} → {to}).',
+      feed_narrative_continue_review: '{name} continued reading "{title}" (p. {to}).',
       modal_edit_log: 'Edit Reflection — {title}',
       lbl_reflection: 'Reflection',
 
@@ -1067,6 +1074,13 @@ window.RabbitI18n = (() => {
       ph_reflection:
         'Apa yang terjadi di bab hari ini? Ada kutipan favorit atau kesan menarik dari buku ini?',
       btn_save_entry: 'Simpan Entri Jurnal',
+      lbl_book_reflection_opt: 'Refleksi / Review Singkat (opsional)',
+      ph_book_reflection_opt:
+        'Tulis kesan atau review bukumu — jika mengisi halaman dibaca, otomatis terhitung ke streak hari ini & Umpan Progres!',
+      feed_narrative_new_book: '{name} sedang membaca buku baru "{title}" dan sudah membaca {pages} halaman.',
+      feed_narrative_new_book_zero: '{name} mulai membaca buku baru "{title}".',
+      feed_narrative_continue_pages: '{name} baru saja melanjutkan bacaan buku "{title}" dan menambah {pages} halaman (hal. {from} → {to}).',
+      feed_narrative_continue_review: '{name} baru saja melanjutkan bacaan buku "{title}" (hal. {to}).',
       modal_edit_log: 'Ubah Refleksi — {title}',
       lbl_reflection: 'Refleksi',
 

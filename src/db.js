@@ -1955,6 +1955,39 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
     await setSetting(db, 'demo_librarian_split_v2', '1');
   }
 
+  // 2d. Backfill reading_logs for real users who entered current_page > 0 when adding a book
+  const backfillBookLogsFlag = await getSetting(db, 'backfill_book_progress_logs_v1', '');
+  if (!backfillBookLogsFlag) {
+    const missingBooks = await db.all(
+      `SELECT b.id, b.user_id, b.current_page, b.status, b.started_at, b.created_at
+       FROM books b
+       JOIN users u ON u.id = b.user_id
+       WHERE COALESCE(u.is_demo, 0) = 0
+         AND b.current_page > 0
+         AND NOT EXISTS (SELECT 1 FROM reading_logs rl WHERE rl.book_id = b.id)`
+    );
+    for (const b of missingBooks) {
+      const rawStarted = String(b.started_at || '').trim();
+      let logDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStarted) ? rawStarted : '';
+      if (!logDate && b.created_at) {
+        const parsed = new Date(b.created_at);
+        if (!Number.isNaN(parsed.getTime())) logDate = parsed.toISOString().slice(0, 10);
+      }
+      if (!logDate) logDate = todayISO();
+      await db.run(
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
+         VALUES (?, ?, ?, 0, ?, ?, '', ?, 'new_book')`,
+        b.user_id,
+        b.id,
+        logDate,
+        b.current_page,
+        b.current_page,
+        b.status === 'finished' ? 'Book Finished' : 'Reflection'
+      );
+    }
+    await setSetting(db, 'backfill_book_progress_logs_v1', '1');
+  }
+
   // 3. Seed sample likes & 7 comments on a Penjelajah Kata demo log so showcase/presentation demonstrates +5 expand
   const socialShowcaseFlag = await getSetting(db, 'demo_social_showcase_v1', '');
   if (!socialShowcaseFlag) {
