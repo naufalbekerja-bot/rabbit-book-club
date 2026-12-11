@@ -33,6 +33,15 @@ window.RabbitLibrarianView = (() => {
     renderHeroIllustration,
     renderAppShell,
     bindAppShell,
+    renderMobileSwitchPill,
+    bindMobileSwitchAndSwipe,
+    renderMobileMenuGrid,
+    renderMobileSubpageBar,
+    renderMobileQuoteCompact,
+    renderMobileSettingsView,
+    bindMobileSettingsView,
+    renderCollapseCard,
+    bindCollapseCards,
   } = window.RabbitUI;
   const { t, translateTag, translateDay } = window.RabbitI18n;
 
@@ -185,6 +194,23 @@ window.RabbitLibrarianView = (() => {
       clans: false,
       teachers: false,
     };
+    const mqMobile = window.matchMedia('(max-width: 900px)');
+    let mobileSwitch = sessionStorage.getItem('rabbit_lib_mswitch') || 'literasi';
+    let mobileView = sessionStorage.getItem('rabbit_lib_mview') || 'hub';
+    const collapseState = {};
+
+    let lastIsMobile = mqMobile.matches;
+    const onViewportChange = () => {
+      if (!root.isConnected) {
+        mqMobile.removeEventListener('change', onViewportChange);
+        return;
+      }
+      if (mqMobile.matches !== lastIsMobile && overview && settings) {
+        lastIsMobile = mqMobile.matches;
+        draw();
+      }
+    };
+    mqMobile.addEventListener('change', onViewportChange);
 
     function renderRankAccordion({ id, icon, title, subtitle, countBadge = '', bodyHtml = '' }) {
       const isOpen = Boolean(openRankSections[id]);
@@ -2125,50 +2151,35 @@ window.RabbitLibrarianView = (() => {
         }
       `;
 
-      const mainHtml = `
-          <section class="hero-banner">
-            ${renderHeroIllustration()}
-            <div>
-              <h1>${escapeHtml(t('lib_banner_title', { club: settings.club_name }))}</h1>
-              <p>${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</p>
-            </div>
-            <div class="hero-cta">
-              ${
-                isRosterTab
-                  ? `<button type="button" class="btn btn-accent" id="btn-hero-log-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('lib_roster_log_clean_btn'))}</span></button>`
-                  : `<button type="button" class="btn btn-accent" id="btn-hero-library-visit">${svgIcon('school', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span></button>`
-              }
-              <button type="button" class="btn btn-secondary" id="btn-open-export-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></button>
-              <button type="button" class="btn btn-secondary" id="btn-open-export-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></button>
-            </div>
-          </section>
+      const isMobile = mqMobile.matches;
 
-          <section class="kpi-grid">
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_club_members'))}</div>
-              <div class="kpi-value">${summary.total_students}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_active_week', { count: summary.active_this_week }))}</div>
+      const openLibFabChooserModal = () => {
+        openModal({
+          title: t('m_fab_library'),
+          bodyHtml: `
+            <div style="display:grid;gap:10px;">
+              <button type="button" class="btn btn-primary" id="m-fab-lib-reading" style="justify-content:flex-start;padding:13px 16px;">
+                ${svgIcon('bookOpen', 18)} <span>${escapeHtml(t('lib_roster_log_clean_btn'))}</span>
+              </button>
+              <button type="button" class="btn btn-secondary" id="m-fab-lib-visit" style="justify-content:flex-start;padding:13px 16px;">
+                ${svgIcon('school', 18)} <span>${escapeHtml(t('lib_visit_btn'))}</span>
+              </button>
             </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_pages_week'))}</div>
-              <div class="kpi-value">${summary.pages_this_week}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_reading_logs', { count: summary.logs_this_week }))}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_books_finished'))}</div>
-              <div class="kpi-value">${summary.books_finished}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_currently_in_progress', { count: summary.books_reading }))}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_club_total_pages'))}</div>
-              <div class="kpi-value">${summary.total_pages_logged}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_all_recorded'))}</div>
-            </div>
-          </section>
+          `,
+          onMount: (body, close) => {
+            body.querySelector('#m-fab-lib-reading')?.addEventListener('click', () => {
+              close();
+              openLibraryReadingModal();
+            });
+            body.querySelector('#m-fab-lib-visit')?.addEventListener('click', () => {
+              close();
+              openClassLibraryVisitModal(selectedClassName || '');
+            });
+          },
+        });
+      };
 
-          ${
-            activeTab === 'roster'
-              ? `
+      const renderRosterSectionHtml = () => `
             <div class="section-header" style="margin-bottom:10px;">
               <div>
                 <h2 class="section-title section-heading-row">${svgIcon('users', 20)} <span>${escapeHtml(t('lib_roster_title'))}</span></h2>
@@ -2197,7 +2208,43 @@ window.RabbitLibrarianView = (() => {
               ${
                 students.length === 0
                   ? `<div class="empty-state"><h4>${escapeHtml(t('empty_roster_title'))}</h4><p>${escapeHtml(t('empty_roster_desc'))}</p></div>`
-                  : `
+                  : isMobile
+                    ? `
+                <div style="display:grid;gap:10px;padding:12px;">
+                  ${students
+                    .map((s) => {
+                      const b = s.current_book;
+                      const pct = b ? Math.min(100, Math.round((b.current_page / b.total_pages) * 100)) : 0;
+                      return `
+                        <div class="card card-pad" style="padding:12px 14px;">
+                          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+                            ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
+                            <div style="min-width:0;flex:1;">
+                              <div style="font-weight:700;font-size:0.94rem;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
+                              <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
+                            </div>
+                            <span class="badge ${s.stats.streak_days > 0 ? 'badge-orange' : 'badge-neutral'}">${s.stats.streak_days}d</span>
+                          </div>
+                          ${
+                            b
+                              ? `<div style="font-size:0.82rem;font-weight:600;margin-bottom:6px;">${escapeHtml(b.title)} <span style="color:var(--text-muted);">(${b.current_page}/${b.total_pages} · ${pct}%)</span></div>`
+                              : `<div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:6px;">${escapeHtml(t('no_books_yet'))}</div>`
+                          }
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                            <button type="button" class="btn btn-primary btn-sm" data-roster-log-student="${s.id}">
+                              ${svgIcon('bookOpen', 13)} <span>${escapeHtml(t('lib_roster_row_log_btn'))}</span>
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm" data-view-student="${s.id}">
+                              ${escapeHtml(t('btn_view_journal'))}
+                            </button>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              `
+                    : `
                 <table class="roster-table">
                   <thead>
                     <tr>
@@ -2276,9 +2323,9 @@ window.RabbitLibrarianView = (() => {
               `
               }
             </div>
-          `
-              : activeTab === 'classes'
-                ? (() => {
+      `;
+
+      const renderClassesSectionHtml = () => {
                     if (selectedClassName && selectedClassDetail) {
                       const d = selectedClassDetail;
                       return `
@@ -2551,9 +2598,9 @@ window.RabbitLibrarianView = (() => {
                         }
                       </section>
                     `;
-                  })()
-              : activeTab === 'feed'
-                ? (() => {
+      };
+
+      const renderFeedSectionHtml = () => {
                     const qFeed = feedSearchQuery.trim().toLowerCase();
                     const visibleFeedLogs = recent_logs.filter((l) => {
                       const isTeacherEntry = l.feed_type === 'teacher_session' || l.student_role === 'teacher';
@@ -2659,9 +2706,9 @@ window.RabbitLibrarianView = (() => {
               }
             </div>
           `;
-                  })()
-                : activeTab === 'rankings'
-                  ? (() => {
+      };
+
+      const renderRankingsSectionHtml = () => {
                       const rk = overview.rankings || {};
                       const clans = overview.clans || [];
                       const sdClasses = rk.elementary_classes || [];
@@ -2886,246 +2933,463 @@ window.RabbitLibrarianView = (() => {
                           })}
                         </section>
                       `;
-                    })()
-                  : `
-            <div class="student-layout">
-              <section style="display:grid;gap:20px;">
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_profile_title'))}</h2>
-                  <form id="profile-name-form" class="form-grid">
-                    <div class="field">
-                      <label for="my-full-name">${escapeHtml(t('lbl_display_name'))}</label>
-                      <input id="my-full-name" class="input" type="text" required maxlength="80" value="${escapeHtml(user.full_name)}" />
-                    </div>
-                    <div>
-                      <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_name'))}</button>
-                    </div>
-                  </form>
-                </div>
+      };
 
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_club_title'))}</h2>
-                  <form id="club-settings-form" class="form-grid">
-                    <div class="field">
-                      <label for="set-school">${escapeHtml(t('lbl_school_name'))}</label>
-                      <input id="set-school" class="input" type="text" required value="${escapeHtml(settings.school_name)}" />
-                    </div>
-                    <div class="field">
-                      <label for="set-club">${escapeHtml(t('lbl_club_name'))}</label>
-                      <input id="set-club" class="input" type="text" required value="${escapeHtml(settings.club_name)}" />
-                    </div>
-                    <div>
-                      <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_club_settings'))}</button>
-                    </div>
-                  </form>
-                </div>
-
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
-                  <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
-                  <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
-                </div>
-
-                <div class="card card-pad">
-                  <div class="section-header" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-                    <h2 class="section-title">${escapeHtml(t('settings_sec_prompt_title'))}</h2>
-                    ${(() => {
-                      const cp = settings.class_update_prompt || {};
-                      return cp.enabled
-                        ? `<span class="badge badge-success">${escapeHtml(t('settings_sec_prompt_status_on', { confirmed: cp.confirmed_count || 0, total: cp.total_secondary_students || 0 }))}</span>`
-                        : `<span class="badge badge-neutral">${escapeHtml(t('settings_sec_prompt_status_off'))}</span>`;
-                    })()}
-                  </div>
-                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('settings_sec_prompt_desc'))}</p>
-                  <div class="form-grid">
-                    <div class="field">
-                      <label for="cp-allowed-classes">${escapeHtml(t('settings_sec_prompt_classes_lbl'))}</label>
-                      <input id="cp-allowed-classes" class="input" type="text" placeholder="7A, 7B, 8A, 8B, 9A, 9B, 10 IPA 1, 11 IPA 1" value="${escapeHtml((settings.class_update_prompt && settings.class_update_prompt.allowed_classes) || '')}" />
-                    </div>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                      ${
-                        settings.class_update_prompt && settings.class_update_prompt.enabled
-                          ? `
-                        <button type="button" class="btn btn-primary btn-sm" id="btn-cp-save-list">${escapeHtml(t('settings_sec_prompt_save_list'))}</button>
-                        <button type="button" class="btn btn-accent btn-sm" id="btn-cp-reset">${escapeHtml(t('settings_sec_prompt_reset'))}</button>
-                        <button type="button" class="btn btn-ghost btn-sm" id="btn-cp-disable" style="color:var(--danger);">${escapeHtml(t('settings_sec_prompt_disable'))}</button>
-                      `
-                          : `
-                        <button type="button" class="btn btn-accent" id="btn-cp-enable">${escapeHtml(t('settings_sec_prompt_enable'))}</button>
-                      `
-                      }
-                    </div>
-                  </div>
-                </div>
-
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_excel_title'))}</h2>
-                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('settings_excel_desc'))}</p>
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
-                    <select id="tpl-grade-filter" class="select" style="width:auto;min-width:220px;">
-                      <option value="new_sd">${escapeHtml(t('settings_excel_grade_new_sd'))}</option>
-                      <option value="sd">${escapeHtml(t('settings_excel_grade_sd'))}</option>
-                      ${[1, 2, 3, 4, 5, 6]
-                        .map((n) => `<option value="${n}">${escapeHtml(t('settings_excel_grade_n', { n }))}</option>`)
-                        .join('')}
-                      <option value="all">${escapeHtml(t('settings_excel_grade_all'))}</option>
-                    </select>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-dl-class-template">
-                      ${svgIcon('download', 14)} <span>${escapeHtml(t('settings_excel_download'))}</span>
-                    </button>
-                    <label class="btn btn-primary btn-sm" style="cursor:pointer;">
-                      ${svgIcon('file', 14)} <span>${escapeHtml(t('settings_excel_upload'))}</span>
-                      <input type="file" id="inp-import-classes-xlsx" accept=".xlsx" hidden />
-                    </label>
-                  </div>
-                  <div id="import-classes-preview"></div>
-                </div>
-              </section>
-
-              <section style="display:grid;gap:20px;">
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_teachers_title'))}</h2>
-                  <div style="margin-bottom:14px;">
-                    <input id="lib-teacher-search" class="input" type="search" placeholder="${escapeHtml(t('settings_teacher_search_ph'))}" value="${escapeHtml(teacherSearchQuery)}" />
-                  </div>
-                  <div style="display:grid;gap:8px;margin-bottom:16px;">
-                    ${(() => {
-                      const allTeachers = settings.teachers || [];
-                      const qTc = teacherSearchQuery.trim().toLowerCase();
-                      if (!qTc) {
-                        return `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_teacher_search_hint', { total: allTeachers.length }))}</p>`;
-                      }
-                      const matched = allTeachers.filter(
-                        (tc) =>
-                          String(tc.full_name || '').toLowerCase().includes(qTc) ||
-                          String(tc.username || '').toLowerCase().includes(qTc) ||
-                          String(tc.grade_class || '').toLowerCase().includes(qTc)
-                      );
-                      if (!matched.length) {
-                        return `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_teacher_no_match', { query: teacherSearchQuery }))}</p>`;
-                      }
-                      return matched
-                        .map(
-                          (tc) => `
-                        <div class="settings-row-item" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;gap:8px;">
-                          <div>
-                            <strong>${escapeHtml(tc.full_name)}</strong>
-                            <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(tc.username)} · ${escapeHtml(t('role_class_prefix', { cls: tc.grade_class }))}</div>
-                          </div>
-                          <div style="display:flex;gap:6px;align-items:center;">
-                            <span class="badge badge-orange">${escapeHtml(t('role_teacher_short'))}</span>
-                            <button type="button" class="btn btn-ghost btn-sm" data-del-teacher="${tc.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
-                          </div>
-                        </div>
-                      `
-                        )
-                        .join('');
-                    })()}
-                  </div>
-
-                  <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_teacher_title'))}</h3>
-                  <form id="add-teacher-form" class="form-grid">
-                    <div id="add-tc-err" class="form-error" style="display:none"></div>
-                    <div class="form-row-2">
-                      <div class="field">
-                        <label for="tc-name">${escapeHtml(t('lbl_full_name'))}</label>
-                        <input id="tc-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_teacher_name'))}" />
-                      </div>
-                      <div class="field">
-                        <label for="tc-class">${escapeHtml(t('lbl_assigned_class'))}</label>
-                        <input id="tc-class" class="input" type="text" required placeholder="${escapeHtml(t('ph_assigned_class'))}" />
-                      </div>
-                    </div>
-                    <div class="form-row-2">
-                      <div class="field">
-                        <label for="tc-user">${escapeHtml(t('lbl_username'))}</label>
-                        <input id="tc-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_teacher_user'))}" />
-                      </div>
-                      <div class="field">
-                        <label for="tc-pw">${escapeHtml(t('lbl_password'))}</label>
-                        <input id="tc-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
-                      </div>
-                    </div>
-                    <div>
-                      <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_create_teacher'))}</button>
-                    </div>
-                  </form>
-                </div>
-
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_carts_title'))}</h2>
-                  <div style="display:grid;gap:10px;margin-bottom:16px;">
-                    ${
-                      (settings.carts || []).length === 0
-                        ? `<p style="font-size:0.86rem;color:var(--text-muted);">-</p>`
-                        : (settings.carts || [])
-                            .map(
-                              (c) => `
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;flex-wrap:wrap;">
-                          <div>
-                            <strong>${escapeHtml(c.name)}</strong>
-                            <div style="font-size:0.8rem;color:var(--text-muted);">${c.book_count} ${escapeHtml(t('t_books_unit'))} · ${escapeHtml(t('lbl_assigned_class'))}: <strong>${escapeHtml(c.assigned_class)}</strong></div>
-                          </div>
-                          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            <button type="button" class="btn btn-primary btn-sm" data-manage-cart="${c.id}">
-                              ${escapeHtml(t('t_btn_manage_cart_books'))}
-                            </button>
-                            <button type="button" class="btn btn-secondary btn-sm" data-rotate-cart="${c.id}" data-cart-cls="${escapeHtml(c.assigned_class)}">
-                              ${escapeHtml(t('btn_rotate_cart'))}
-                            </button>
-                          </div>
-                        </div>
-                      `
-                            )
-                            .join('')
-                    }
-                  </div>
-                  <form id="add-cart-form" class="form-grid">
-                    <div class="form-row-2">
-                      <div class="field">
-                        <input id="nc-name" class="input" type="text" required placeholder="${escapeHtml(t('t_ph_cart_name'))}" />
-                      </div>
-                      <div class="field">
-                        <input id="nc-cls" class="input" type="text" required placeholder="${escapeHtml(t('ph_assigned_class'))}" />
-                      </div>
-                    </div>
-                    <div>
-                      <button type="submit" class="btn btn-secondary btn-sm">${escapeHtml(t('t_btn_new_cart'))}</button>
-                    </div>
-                  </form>
-                </div>
-
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_librarians_title'))}</h2>
-                  <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_lib_count_hint', { total: (settings.librarians || []).length }))}</p>
-
-                  <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_lib_title'))}</h3>
-                  <form id="add-librarian-form" class="form-grid">
-                    <div id="add-lib-err" class="form-error" style="display:none"></div>
-                    <div class="field">
-                      <label for="lib-name">${escapeHtml(t('lbl_full_name'))}</label>
-                      <input id="lib-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_name'))}" />
-                    </div>
-                    <div class="form-row-2">
-                      <div class="field">
-                        <label for="lib-user">${escapeHtml(t('lbl_username'))}</label>
-                        <input id="lib-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_user'))}" />
-                      </div>
-                      <div class="field">
-                        <label for="lib-pw">${escapeHtml(t('lbl_password'))}</label>
-                        <input id="lib-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
-                      </div>
-                    </div>
-                    <div>
-                      <button type="submit" class="btn btn-secondary">${escapeHtml(t('btn_create_librarian'))}</button>
-                    </div>
-                  </form>
-                </div>
-              </section>
+      const renderSettingsSectionHtml = () => {
+        const clubCardBody = `
+          <form id="profile-name-form" class="form-grid" style="margin-bottom:16px;">
+            <div class="field">
+              <label for="my-full-name">${escapeHtml(t('lbl_display_name'))}</label>
+              <input id="my-full-name" class="input" type="text" required maxlength="80" value="${escapeHtml(user.full_name)}" />
             </div>
-          `
+            <div><button type="submit" class="btn btn-primary btn-sm">${escapeHtml(t('btn_save_name'))}</button></div>
+          </form>
+          <form id="club-settings-form" class="form-grid">
+            <div class="field">
+              <label for="set-school">${escapeHtml(t('lbl_school_name'))}</label>
+              <input id="set-school" class="input" type="text" required value="${escapeHtml(settings.school_name)}" />
+            </div>
+            <div class="field">
+              <label for="set-club">${escapeHtml(t('lbl_club_name'))}</label>
+              <input id="set-club" class="input" type="text" required value="${escapeHtml(settings.club_name)}" />
+            </div>
+            <div><button type="submit" class="btn btn-primary btn-sm">${escapeHtml(t('btn_save_club_settings'))}</button></div>
+          </form>
+        `;
+
+        const cp = settings.class_update_prompt || {};
+        const secPromptCardBody = `
+          <div style="margin-bottom:8px;">
+            ${
+              cp.enabled
+                ? `<span class="badge badge-success">${escapeHtml(t('settings_sec_prompt_status_on', { confirmed: cp.confirmed_count || 0, total: cp.total_secondary_students || 0 }))}</span>`
+                : `<span class="badge badge-neutral">${escapeHtml(t('settings_sec_prompt_status_off'))}</span>`
+            }
+          </div>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('settings_sec_prompt_desc'))}</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="cp-allowed-classes">${escapeHtml(t('settings_sec_prompt_classes_lbl'))}</label>
+              <input id="cp-allowed-classes" class="input" type="text" placeholder="7A, 7B, 8A, 8B, 9A, 9B, 10 IPA 1, 11 IPA 1" value="${escapeHtml(cp.allowed_classes || '')}" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${
+                cp.enabled
+                  ? `
+                <button type="button" class="btn btn-primary btn-sm" id="btn-cp-save-list">${escapeHtml(t('settings_sec_prompt_save_list'))}</button>
+                <button type="button" class="btn btn-accent btn-sm" id="btn-cp-reset">${escapeHtml(t('settings_sec_prompt_reset'))}</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-cp-disable" style="color:var(--danger);">${escapeHtml(t('settings_sec_prompt_disable'))}</button>
+              `
+                  : `<button type="button" class="btn btn-accent btn-sm" id="btn-cp-enable">${escapeHtml(t('settings_sec_prompt_enable'))}</button>`
+              }
+            </div>
+          </div>
+        `;
+
+        const excelPromoteBody = `
+          <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:12px;">${escapeHtml(t('settings_excel_desc'))}</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+            <select id="tpl-grade-filter" class="select" style="width:auto;min-width:190px;">
+              <option value="new_sd">${escapeHtml(t('settings_excel_grade_new_sd'))}</option>
+              <option value="sd">${escapeHtml(t('settings_excel_grade_sd'))}</option>
+              ${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${escapeHtml(t('settings_excel_grade_n', { n }))}</option>`).join('')}
+              <option value="all">${escapeHtml(t('settings_excel_grade_all'))}</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-dl-class-template">
+              ${svgIcon('download', 14)} <span>${escapeHtml(t('settings_excel_download'))}</span>
+            </button>
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+              ${svgIcon('file', 14)} <span>${escapeHtml(t('settings_excel_upload'))}</span>
+              <input type="file" id="inp-import-classes-xlsx" accept=".xlsx" hidden />
+            </label>
+          </div>
+          <div id="import-classes-preview"></div>
+        `;
+
+        const teachersBody = `
+          <div style="margin-bottom:14px;">
+            <input id="lib-teacher-search" class="input" type="search" placeholder="${escapeHtml(t('settings_teacher_search_ph'))}" value="${escapeHtml(teacherSearchQuery)}" />
+          </div>
+          <div style="display:grid;gap:8px;margin-bottom:16px;">
+            ${(() => {
+              const allTeachers = settings.teachers || [];
+              const qTc = teacherSearchQuery.trim().toLowerCase();
+              if (!qTc) {
+                return `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_teacher_search_hint', { total: allTeachers.length }))}</p>`;
+              }
+              const matched = allTeachers.filter(
+                (tc) =>
+                  String(tc.full_name || '').toLowerCase().includes(qTc) ||
+                  String(tc.username || '').toLowerCase().includes(qTc) ||
+                  String(tc.grade_class || '').toLowerCase().includes(qTc)
+              );
+              if (!matched.length) {
+                return `<p style="font-size:0.86rem;color:var(--text-muted);">${escapeHtml(t('settings_teacher_no_match', { query: teacherSearchQuery }))}</p>`;
+              }
+              return matched
+                .map(
+                  (tc) => `
+                <div class="settings-row-item" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;gap:8px;">
+                  <div>
+                    <strong>${escapeHtml(tc.full_name)}</strong>
+                    <div style="font-size:0.8rem;color:var(--text-muted);">@${escapeHtml(tc.username)} · ${escapeHtml(t('role_class_prefix', { cls: tc.grade_class }))}</div>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="badge badge-orange">${escapeHtml(t('role_teacher_short'))}</span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-del-teacher="${tc.id}" style="color:var(--danger);">${escapeHtml(t('btn_delete'))}</button>
+                  </div>
+                </div>
+              `
+                )
+                .join('');
+            })()}
+          </div>
+          <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_teacher_title'))}</h3>
+          <form id="add-teacher-form" class="form-grid">
+            <div id="add-tc-err" class="form-error" style="display:none"></div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tc-name">${escapeHtml(t('lbl_full_name'))}</label>
+                <input id="tc-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_teacher_name'))}" />
+              </div>
+              <div class="field">
+                <label for="tc-class">${escapeHtml(t('lbl_assigned_class'))}</label>
+                <input id="tc-class" class="input" type="text" required placeholder="${escapeHtml(t('ph_assigned_class'))}" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tc-user">${escapeHtml(t('lbl_username'))}</label>
+                <input id="tc-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_teacher_user'))}" />
+              </div>
+              <div class="field">
+                <label for="tc-pw">${escapeHtml(t('lbl_password'))}</label>
+                <input id="tc-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
+              </div>
+            </div>
+            <div><button type="submit" class="btn btn-primary">${escapeHtml(t('btn_create_teacher'))}</button></div>
+          </form>
+        `;
+
+        const cartsBody = `
+          <div style="display:grid;gap:10px;margin-bottom:16px;">
+            ${
+              (settings.carts || []).length === 0
+                ? `<p style="font-size:0.86rem;color:var(--text-muted);">-</p>`
+                : (settings.carts || [])
+                    .map(
+                      (c) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;flex-wrap:wrap;">
+                  <div>
+                    <strong>${escapeHtml(c.name)}</strong>
+                    <div style="font-size:0.8rem;color:var(--text-muted);">${c.book_count} ${escapeHtml(t('t_books_unit'))} · ${escapeHtml(t('lbl_assigned_class'))}: <strong>${escapeHtml(c.assigned_class)}</strong></div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" data-manage-cart="${c.id}">
+                      ${escapeHtml(t('t_btn_manage_cart_books'))}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-rotate-cart="${c.id}" data-cart-cls="${escapeHtml(c.assigned_class)}">
+                      ${escapeHtml(t('btn_rotate_cart'))}
+                    </button>
+                  </div>
+                </div>
+              `
+                    )
+                    .join('')
+            }
+          </div>
+          <form id="add-cart-form" class="form-grid">
+            <div class="form-row-2">
+              <div class="field"><input id="nc-name" class="input" type="text" required placeholder="${escapeHtml(t('t_ph_cart_name'))}" /></div>
+              <div class="field"><input id="nc-cls" class="input" type="text" required placeholder="${escapeHtml(t('ph_assigned_class'))}" /></div>
+            </div>
+            <div><button type="submit" class="btn btn-secondary btn-sm">${escapeHtml(t('t_btn_new_cart'))}</button></div>
+          </form>
+        `;
+
+        const libsBody = `
+          <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_lib_count_hint', { total: (settings.librarians || []).length }))}</p>
+          <h3 style="font-size:1.05rem;margin-bottom:10px;">${escapeHtml(t('settings_add_lib_title'))}</h3>
+          <form id="add-librarian-form" class="form-grid">
+            <div id="add-lib-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="lib-name">${escapeHtml(t('lbl_full_name'))}</label>
+              <input id="lib-name" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_name'))}" />
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="lib-user">${escapeHtml(t('lbl_username'))}</label>
+                <input id="lib-user" class="input" type="text" required placeholder="${escapeHtml(t('ph_lib_user'))}" />
+              </div>
+              <div class="field">
+                <label for="lib-pw">${escapeHtml(t('lbl_password'))}</label>
+                <input id="lib-pw" class="input" type="password" minlength="6" required placeholder="${escapeHtml(t('ph_min6_short'))}" />
+              </div>
+            </div>
+            <div><button type="submit" class="btn btn-secondary">${escapeHtml(t('btn_create_librarian'))}</button></div>
+          </form>
+        `;
+
+        if (isMobile) {
+          return `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              ${renderCollapseCard({
+                id: 'm_lib_set_carts',
+                icon: 'cart',
+                title: t('settings_carts_title'),
+                badge: (settings.carts || []).length,
+                open: Boolean(collapseState.m_lib_set_carts),
+                bodyHtml: cartsBody,
+              })}
+              ${renderCollapseCard({
+                id: 'm_lib_set_promote',
+                icon: 'graduation',
+                title: t('settings_excel_title'),
+                open: Boolean(collapseState.m_lib_set_promote),
+                bodyHtml: excelPromoteBody,
+              })}
+              ${renderCollapseCard({
+                id: 'm_lib_set_sec_prompt',
+                icon: 'megaphone',
+                title: t('settings_sec_prompt_title'),
+                open: Boolean(collapseState.m_lib_set_sec_prompt),
+                bodyHtml: secPromptCardBody,
+              })}
+              ${renderCollapseCard({
+                id: 'm_lib_set_teachers',
+                icon: 'users',
+                title: t('settings_teachers_title'),
+                badge: (settings.teachers || []).length,
+                open: Boolean(collapseState.m_lib_set_teachers),
+                bodyHtml: teachersBody,
+              })}
+              ${renderCollapseCard({
+                id: 'm_lib_set_libs',
+                icon: 'settings',
+                title: t('settings_librarians_title'),
+                badge: (settings.librarians || []).length,
+                open: Boolean(collapseState.m_lib_set_libs),
+                bodyHtml: libsBody,
+              })}
+              ${renderCollapseCard({
+                id: 'm_lib_set_club',
+                icon: 'school',
+                title: t('settings_club_title'),
+                open: Boolean(collapseState.m_lib_set_club),
+                bodyHtml: clubCardBody,
+              })}
+              <div class="card card-pad">
+                <h3 style="font-size:0.96rem;margin-bottom:6px;">${escapeHtml(t('settings_demo_title'))}</h3>
+                <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:10px;">${escapeHtml(t('settings_demo_desc'))}</p>
+                <button type="button" class="btn btn-accent btn-sm" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="student-layout">
+            <section style="display:grid;gap:20px;">
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_profile_title'))} & ${escapeHtml(t('settings_club_title'))}</h2>
+                ${clubCardBody}
+              </div>
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
+                <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
+                <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
+              </div>
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_sec_prompt_title'))}</h2>
+                ${secPromptCardBody}
+              </div>
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_excel_title'))}</h2>
+                ${excelPromoteBody}
+              </div>
+            </section>
+            <section style="display:grid;gap:20px;">
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_teachers_title'))}</h2>
+                ${teachersBody}
+              </div>
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_carts_title'))}</h2>
+                ${cartsBody}
+              </div>
+              <div class="card card-pad">
+                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_librarians_title'))}</h2>
+                ${libsBody}
+              </div>
+            </section>
+          </div>
+        `;
+      };
+
+      const desktopMainHtml = `
+          <section class="hero-banner">
+            ${renderHeroIllustration()}
+            <div>
+              <h1>${escapeHtml(t('lib_banner_title', { club: settings.club_name }))}</h1>
+              <p>${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</p>
+            </div>
+            <div class="hero-cta">
+              ${
+                isRosterTab
+                  ? `<button type="button" class="btn btn-accent" id="btn-hero-log-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('lib_roster_log_clean_btn'))}</span></button>`
+                  : `<button type="button" class="btn btn-accent" id="btn-hero-library-visit">${svgIcon('school', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span></button>`
+              }
+              <button type="button" class="btn btn-secondary" id="btn-open-export-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></button>
+              <button type="button" class="btn btn-secondary" id="btn-open-export-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></button>
+            </div>
+          </section>
+
+          <section class="kpi-grid">
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('kpi_club_members'))}</div>
+              <div class="kpi-value">${summary.total_students}</div>
+              <div class="kpi-sub">${escapeHtml(t('sub_active_week', { count: summary.active_this_week }))}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('kpi_pages_week'))}</div>
+              <div class="kpi-value">${summary.pages_this_week}</div>
+              <div class="kpi-sub">${escapeHtml(t('sub_reading_logs', { count: summary.logs_this_week }))}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('kpi_books_finished'))}</div>
+              <div class="kpi-value">${summary.books_finished}</div>
+              <div class="kpi-sub">${escapeHtml(t('sub_currently_in_progress', { count: summary.books_reading }))}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('kpi_club_total_pages'))}</div>
+              <div class="kpi-value">${summary.total_pages_logged}</div>
+              <div class="kpi-sub">${escapeHtml(t('sub_all_recorded'))}</div>
+            </div>
+          </section>
+
+          ${
+            activeTab === 'roster'
+              ? renderRosterSectionHtml()
+              : activeTab === 'classes'
+                ? renderClassesSectionHtml()
+                : activeTab === 'feed'
+                  ? renderFeedSectionHtml()
+                  : activeTab === 'rankings'
+                    ? renderRankingsSectionHtml()
+                    : renderSettingsSectionHtml()
           }
       `;
+
+      const libMenuItems = [
+        { id: 'roster', icon: 'users', label: t('m_menu_l_roster'), badge: overview.students.length || null },
+        { id: 'classes', icon: 'school', label: t('m_menu_l_classes'), badge: classDirectory.length || null },
+        { id: 'visit', icon: 'calendar', label: t('m_menu_l_visit') },
+        { id: 'rankings', icon: 'trophy', label: t('m_menu_l_rankings') },
+        { id: 'carts', icon: 'cart', label: t('m_menu_l_carts'), badge: (settings.carts || []).length || null },
+        { id: 'promote', icon: 'graduation', label: t('m_menu_l_promote') },
+        { id: 'export', icon: 'download', label: t('m_menu_l_export') },
+        { id: 'settings', icon: 'settings', label: t('m_menu_l_settings') },
+      ];
+
+      const renderLibMobileMain = () => {
+        if (mobileView === 'roster') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_l_roster'))}
+              ${renderRosterSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'classes') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_l_classes'))}
+              ${renderClassesSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'feed') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('nav_lib_feed_short'))}
+              ${renderFeedSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'rankings') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_l_rankings'))}
+              ${renderRankingsSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'settings') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_l_settings'))}
+              ${renderSettingsSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'm-settings') {
+          const extraCardsHtml = `
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+              <button type="button" class="btn btn-primary btn-sm" id="m-lib-open-full-settings" style="flex:1;">${svgIcon('settings', 14)} <span>${escapeHtml(t('m_menu_l_settings'))}</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" id="m-lib-open-export" style="flex:1;">${svgIcon('download', 14)} <span>${escapeHtml(t('m_menu_l_export'))}</span></button>
+            </div>
+          `;
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_nav_settings'))}
+              ${renderMobileSettingsView(user, { roleLabel: `${t('role_librarian')} · ${settings.school_name}`, extraCardsHtml })}
+            </div>
+          `;
+        }
+
+        return `
+          ${renderMobileSwitchPill({
+            activeSwitch: mobileSwitch,
+            leftLabel: t('m_tab_literasi'),
+            rightLabel: t('m_tab_aktivitas'),
+          })}
+          <div class="mobile-swipe-surface">
+            ${
+              mobileSwitch === 'aktivitas'
+                ? `<div class="mobile-screen-enter">${renderFeedSectionHtml()}</div>`
+                : `
+                <div class="mobile-screen-enter">
+                  <section class="card mobile-hub-summary">
+                    <div class="mobile-hub-top">
+                      <div>
+                        <div class="mobile-hub-title">${escapeHtml(settings.club_name)}</div>
+                        <div class="mobile-hub-sub">${escapeHtml(settings.school_name)} · ${escapeHtml(t('role_librarian'))}</div>
+                      </div>
+                      <button type="button" class="btn btn-accent btn-sm" id="m-lib-quick-log">${svgIcon('bookOpen', 13)} <span>Catat</span></button>
+                    </div>
+                    <div class="mobile-hub-stats">
+                      <div class="mobile-hub-stat"><strong>${summary.total_students}</strong><span>${escapeHtml(t('kpi_club_members'))}</span></div>
+                      <div class="mobile-hub-stat"><strong>${summary.active_this_week}</strong><span>Aktif/Mgg</span></div>
+                      <div class="mobile-hub-stat"><strong>${summary.pages_this_week}</strong><span>Hal/Mgg</span></div>
+                    </div>
+                  </section>
+                  ${renderMobileMenuGrid({ title: t('m_menu_title'), items: libMenuItems })}
+                  ${renderMobileQuoteCompact()}
+                </div>
+              `
+            }
+          </div>
+        `;
+      };
+
+      const mainHtml = isMobile ? renderLibMobileMain() : desktopMainHtml;
+      const mobileBottomItems = [
+        { id: 'home', icon: 'home', label: t('m_nav_home'), active: mobileView === 'hub' && mobileSwitch === 'literasi' },
+        { id: 'classes', icon: 'school', label: t('m_nav_classes'), active: mobileView === 'classes' || mobileView === 'roster' },
+        { id: 'fab-lib', icon: 'plus', label: t('m_fab_library'), isFab: true },
+        { id: 'aktivitas', icon: 'message', label: t('m_nav_activity'), active: (mobileView === 'hub' && mobileSwitch === 'aktivitas') || mobileView === 'feed' || mobileView === 'rankings' },
+        { id: 'm-settings', icon: 'settings', label: t('m_nav_settings'), active: mobileView === 'm-settings' || mobileView === 'settings' },
+      ];
 
       root.innerHTML = renderAppShell({
         user,
@@ -3137,7 +3401,19 @@ window.RabbitLibrarianView = (() => {
         featureItems,
         mainHtml,
         rightRailHtml,
+        mobileBottomItems,
       });
+
+      const setLibMobileView = (view, sw = null) => {
+        mobileView = view;
+        sessionStorage.setItem('rabbit_lib_mview', mobileView);
+        if (sw) {
+          mobileSwitch = sw;
+          sessionStorage.setItem('rabbit_lib_mswitch', mobileSwitch);
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        draw();
+      };
 
       bindAppShell(root, onLogout, user, {
         onNav: (tabId) => {
@@ -3151,6 +3427,14 @@ window.RabbitLibrarianView = (() => {
           if (actionId === 'export-xlsx') openExportModal('xlsx');
           if (actionId === 'export-csv') openExportModal('csv');
         },
+        onMobileHome: () => setLibMobileView('hub', 'literasi'),
+        onMobileBottom: (id) => {
+          if (id === 'home') return setLibMobileView('hub', 'literasi');
+          if (id === 'classes') return setLibMobileView('classes');
+          if (id === 'fab-lib') return openLibFabChooserModal();
+          if (id === 'aktivitas') return setLibMobileView('hub', 'aktivitas');
+          if (id === 'm-settings') return setLibMobileView('m-settings');
+        },
         onNotifClick: async (notif) => {
           if (!notif) return;
           if (
@@ -3158,14 +3442,22 @@ window.RabbitLibrarianView = (() => {
             notif.event_type === 'clan_join' ||
             notif.event_type === 'clan_request'
           ) {
-            activeTab = 'rankings';
             openRankSections.clans = true;
-            sessionStorage.setItem('rabbit_librarian_tab', activeTab);
-            draw();
+            if (isMobile) {
+              setLibMobileView('rankings');
+            } else {
+              activeTab = 'rankings';
+              sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+              draw();
+            }
           } else if (notif.event_type === 'selasa_literasi') {
-            activeTab = 'feed';
-            sessionStorage.setItem('rabbit_librarian_tab', activeTab);
-            draw();
+            if (isMobile) {
+              setLibMobileView('hub', 'aktivitas');
+            } else {
+              activeTab = 'feed';
+              sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+              draw();
+            }
             let sessObj = recent_logs.find(
               (l) =>
                 l.feed_type === 'teacher_session' &&
@@ -3188,13 +3480,17 @@ window.RabbitLibrarianView = (() => {
           } else if (notif.actor_user_id && notif.actor_role === 'student') {
             openStudentDetail(Number(notif.actor_user_id));
           } else {
-            activeTab = 'feed';
             feedRoleFilter = 'all';
             feedClassFilter = 'all';
             feedStatusFilter = 'all';
             feedSearchQuery = '';
-            sessionStorage.setItem('rabbit_librarian_tab', activeTab);
-            draw();
+            if (isMobile) {
+              setLibMobileView('hub', 'aktivitas');
+            } else {
+              activeTab = 'feed';
+              sessionStorage.setItem('rabbit_librarian_tab', activeTab);
+              draw();
+            }
             if (notif.target_id && (notif.event_type === 'book_review' || notif.event_type === 'reading_log')) {
               const logObj = recent_logs.find(
                 (l) => l.feed_type !== 'teacher_session' && Number(l.id) === Number(notif.target_id)
@@ -3205,6 +3501,41 @@ window.RabbitLibrarianView = (() => {
         },
       });
 
+      if (isMobile) {
+        bindMobileSwitchAndSwipe(root, {
+          getActive: () => mobileSwitch,
+          onSwitch: (next) => {
+            mobileSwitch = next;
+            sessionStorage.setItem('rabbit_lib_mswitch', mobileSwitch);
+            draw();
+          },
+        });
+        bindCollapseCards(root, collapseState);
+        root.querySelector('#m-btn-back-home')?.addEventListener('click', () => setLibMobileView('hub'));
+        root.querySelector('#m-lib-quick-log')?.addEventListener('click', () => openLibraryReadingModal());
+        root.querySelectorAll('[data-m-tile]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const tileId = btn.dataset.mTile;
+            if (tileId === 'visit') return openClassLibraryVisitModal(selectedClassName || '');
+            if (tileId === 'export') return openExportModal('xlsx');
+            if (tileId === 'carts') {
+              collapseState.m_lib_set_carts = true;
+              return setLibMobileView('settings');
+            }
+            if (tileId === 'promote') {
+              collapseState.m_lib_set_promote = true;
+              return setLibMobileView('settings');
+            }
+            setLibMobileView(tileId);
+          });
+        });
+        if (mobileView === 'm-settings') {
+          bindMobileSettingsView(root, user, onLogout);
+          root.querySelector('#m-lib-open-full-settings')?.addEventListener('click', () => setLibMobileView('settings'));
+          root.querySelector('#m-lib-open-export')?.addEventListener('click', () => openExportModal('xlsx'));
+        }
+      }
+
       root
         .querySelector('#btn-hero-log-reading')
         ?.addEventListener('click', () => openLibraryReadingModal());
@@ -3214,26 +3545,26 @@ window.RabbitLibrarianView = (() => {
       root.querySelector('#btn-open-export-xlsx')?.addEventListener('click', () => openExportModal('xlsx'));
       root.querySelector('#btn-open-export-csv')?.addEventListener('click', () => openExportModal('csv'));
 
-      if (activeTab === 'roster') {
+      if ((!isMobile && activeTab === 'roster') || (isMobile && mobileView === 'roster')) {
         root.querySelectorAll('[data-roster-log-student]').forEach((btn) => {
           btn.addEventListener('click', () => openLibraryReadingModal(Number(btn.dataset.rosterLogStudent)));
         });
         const searchEl = root.querySelector('#roster-search');
-        searchEl.addEventListener('input', (e) => {
+        searchEl?.addEventListener('input', (e) => {
           searchQuery = e.target.value;
           const cursorPos = e.target.selectionStart;
           draw();
           const nextSearch = root.querySelector('#roster-search');
-          nextSearch.focus();
-          nextSearch.setSelectionRange(cursorPos, cursorPos);
+          nextSearch?.focus();
+          nextSearch?.setSelectionRange(cursorPos, cursorPos);
         });
 
-        root.querySelector('#roster-class').addEventListener('change', (e) => {
+        root.querySelector('#roster-class')?.addEventListener('change', (e) => {
           classFilter = e.target.value;
           draw();
         });
 
-        root.querySelector('#roster-activity').addEventListener('change', (e) => {
+        root.querySelector('#roster-activity')?.addEventListener('change', (e) => {
           activityFilter = e.target.value;
           draw();
         });
@@ -3243,7 +3574,7 @@ window.RabbitLibrarianView = (() => {
         });
       }
 
-      if (activeTab === 'classes') {
+      if ((!isMobile && activeTab === 'classes') || (isMobile && mobileView === 'classes')) {
         root.querySelector('#btn-class-back')?.addEventListener('click', () => {
           selectedClassName = '';
           selectedClassDetail = null;
@@ -3337,7 +3668,7 @@ window.RabbitLibrarianView = (() => {
         });
       }
 
-      if (activeTab === 'feed') {
+      if ((!isMobile && activeTab === 'feed') || (isMobile && (mobileView === 'feed' || (mobileView === 'hub' && mobileSwitch === 'aktivitas')))) {
         const feedSearchEl = root.querySelector('#lib-feed-search');
         feedSearchEl?.addEventListener('input', (e) => {
           feedSearchQuery = e.target.value;
@@ -3390,7 +3721,7 @@ window.RabbitLibrarianView = (() => {
         });
       }
 
-      if (activeTab === 'rankings') {
+      if ((!isMobile && activeTab === 'rankings') || (isMobile && mobileView === 'rankings')) {
         const libSdMount = root.querySelector('#lib-sd-board-mount');
         const bindLibSdControls = () => {
           if (!libSdMount) return;
@@ -3495,8 +3826,8 @@ window.RabbitLibrarianView = (() => {
         });
       }
 
-      if (activeTab === 'settings') {
-        root.querySelector('#profile-name-form').addEventListener('submit', async (e) => {
+      if ((!isMobile && activeTab === 'settings') || (isMobile && mobileView === 'settings')) {
+        root.querySelector('#profile-name-form')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           try {
             const res = await apiFetch('/api/auth/profile', {
@@ -3600,7 +3931,7 @@ window.RabbitLibrarianView = (() => {
           reader.readAsDataURL(file);
         });
 
-        root.querySelector('#btn-load-demo-nov').addEventListener('click', async () => {
+        root.querySelector('#btn-load-demo-nov')?.addEventListener('click', async () => {
           try {
             const res = await apiFetch('/api/librarian/load-demo-november', { method: 'POST' });
             showToast(
@@ -3615,7 +3946,7 @@ window.RabbitLibrarianView = (() => {
           }
         });
 
-        root.querySelector('#club-settings-form').addEventListener('submit', async (e) => {
+        root.querySelector('#club-settings-form')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           try {
             const updated = await apiFetch('/api/librarian/settings', {
@@ -3646,7 +3977,7 @@ window.RabbitLibrarianView = (() => {
           }
         });
 
-        root.querySelector('#add-teacher-form').addEventListener('submit', async (e) => {
+        root.querySelector('#add-teacher-form')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const errBox = root.querySelector('#add-tc-err');
           errBox.style.display = 'none';
@@ -3687,7 +4018,7 @@ window.RabbitLibrarianView = (() => {
           btn.addEventListener('click', () => openManageCartModal(Number(btn.dataset.manageCart)));
         });
 
-        root.querySelector('#add-cart-form').addEventListener('submit', async (e) => {
+        root.querySelector('#add-cart-form')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           try {
             await apiFetch('/api/librarian/carts', {
@@ -3721,7 +4052,7 @@ window.RabbitLibrarianView = (() => {
           });
         });
 
-        root.querySelector('#add-librarian-form').addEventListener('submit', async (e) => {
+        root.querySelector('#add-librarian-form')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const errBox = root.querySelector('#add-lib-err');
           errBox.style.display = 'none';

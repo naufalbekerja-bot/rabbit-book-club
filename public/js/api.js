@@ -76,6 +76,8 @@ window.RabbitUI = (() => {
     filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
     calendar: '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
     chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+    home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+    arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
     heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
   };
 
@@ -1609,6 +1611,9 @@ window.RabbitUI = (() => {
         sessionStorage.removeItem('rabbit_student_tab');
         sessionStorage.removeItem('rabbit_teacher_tab');
         sessionStorage.removeItem('rabbit_librarian_tab');
+        sessionStorage.removeItem('rabbit_student_mview');
+        sessionStorage.removeItem('rabbit_teacher_mview');
+        sessionStorage.removeItem('rabbit_lib_mview');
         await apiFetch('/api/auth/logout', { method: 'POST' });
         onLogout();
       });
@@ -1726,53 +1731,60 @@ window.RabbitUI = (() => {
   function renderLibrarianNotifMarkup(container = document) {
     const { t, getLang } = window.RabbitI18n;
     const lang = getLang() === 'id' ? 'id' : 'en';
-    const dot = container.querySelector('#lib-notif-dot');
-    const listEl = container.querySelector('#lib-notif-list');
-    if (dot) {
+    container.querySelectorAll('#lib-notif-dot, #m-notif-dot').forEach((dot) => {
       dot.style.display = liveState.notifUnread > 0 ? 'block' : 'none';
-    }
-    if (!listEl) return;
-    if (!liveState.notifItems.length) {
-      listEl.innerHTML = `<div class="notif-empty">${escapeHtml(t('notif_empty'))}</div>`;
-      return;
-    }
-    listEl.innerHTML = liveState.notifItems
-      .map((n, idx) => {
-        const msg = lang === 'id' ? n.message_id : n.message_en;
-        return `
-          <button type="button" class="notif-item notif-item-btn${n.is_unread ? ' is-unread' : ''}" data-notif-idx="${idx}">
-            <span class="notif-item-icon">${svgIcon(iconForActivityType(n.event_type), 15)}</span>
-            <div class="notif-item-body">
-              <div class="notif-item-msg">${escapeHtml(msg)}</div>
-              <div class="notif-item-time">${escapeHtml(formatRelativeActivityTime(n.created_at))}</div>
-            </div>
-            ${n.is_unread ? '<span class="notif-unread-pip" aria-hidden="true"></span>' : ''}
-          </button>
-        `;
-      })
-      .join('');
+    });
+    const listEls = container.querySelectorAll('#lib-notif-list, #m-notif-list');
+    if (!listEls.length) return;
+    const html = !liveState.notifItems.length
+      ? `<div class="notif-empty">${escapeHtml(t('notif_empty'))}</div>`
+      : liveState.notifItems
+          .map((n, idx) => {
+            const msg = lang === 'id' ? n.message_id : n.message_en;
+            return `
+              <button type="button" class="notif-item notif-item-btn${n.is_unread ? ' is-unread' : ''}" data-notif-idx="${idx}">
+                <span class="notif-item-icon">${svgIcon(iconForActivityType(n.event_type), 15)}</span>
+                <div class="notif-item-body">
+                  <div class="notif-item-msg">${escapeHtml(msg)}</div>
+                  <div class="notif-item-time">${escapeHtml(formatRelativeActivityTime(n.created_at))}</div>
+                </div>
+                ${n.is_unread ? '<span class="notif-unread-pip" aria-hidden="true"></span>' : ''}
+              </button>
+            `;
+          })
+          .join('');
+    listEls.forEach((el) => {
+      el.innerHTML = html;
+    });
   }
 
-  async function syncLibrarianNotifications() {
-    if (liveState.role !== 'librarian') return;
+  async function syncNotifications() {
+    if (!liveState.role) return;
     try {
-      const res = await apiFetch('/api/librarian/notifications', { quiet: true });
+      const endpoint =
+        liveState.role === 'librarian' ? '/api/librarian/notifications' : '/api/club/notifications';
+      const res = await apiFetch(endpoint, { quiet: true });
       liveState.notifItems = res.notifications || [];
       liveState.notifUnread = Number(res.unread_count) || 0;
       liveState.notifLatestId = Number(res.latest_id) || 0;
       renderLibrarianNotifMarkup(document);
-    } catch {
+    } catch (err) {
+      if (err && err.status === 401) stopLiveActivityMonitors();
       // keep silent during background polling
     }
   }
 
-  async function markLibrarianNotificationsRead(clearRowHighlight = false) {
-    if (liveState.role !== 'librarian') return;
+  async function markNotificationsRead(clearRowHighlight = false) {
+    if (!liveState.role) return;
     try {
-      await apiFetch('/api/librarian/notifications/read', {
+      const endpoint =
+        liveState.role === 'librarian'
+          ? '/api/librarian/notifications/read'
+          : '/api/club/notifications/read';
+      await apiFetch(endpoint, {
         method: 'POST',
         quiet: true,
-        body: { last_id: liveState.notifLatestId },
+        body: liveState.role === 'librarian' ? { last_id: liveState.notifLatestId } : {},
       });
       liveState.notifUnread = 0;
       if (clearRowHighlight) {
@@ -1906,19 +1918,19 @@ window.RabbitUI = (() => {
       } else if (isInitial) {
         renderDesktopTickerMarkup();
       }
-    } catch {
+    } catch (err) {
+      if (err && err.status === 401) stopLiveActivityMonitors();
       // silent during polling
     }
   }
 
   function startActiveTimersForRole(role) {
     if (document.visibilityState === 'hidden') return;
-    if (role === 'librarian') {
-      if (!liveState.notifTimer) {
-        syncLibrarianNotifications();
-        liveState.notifTimer = setInterval(syncLibrarianNotifications, 12000);
-      }
-    } else if (role === 'student' || role === 'teacher') {
+    if (!liveState.notifTimer) {
+      syncNotifications();
+      liveState.notifTimer = setInterval(syncNotifications, 15000);
+    }
+    if (role === 'student' || role === 'teacher') {
       if (!liveState.tickerTimer) {
         syncActivityStream();
         liveState.tickerTimer = setInterval(syncActivityStream, 10000);
@@ -1937,7 +1949,7 @@ window.RabbitUI = (() => {
     if (!liveState.pulseBound) {
       liveState.pulseBound = true;
       window.addEventListener('rabbit-activity-pulse', () => {
-        if (liveState.role === 'librarian') syncLibrarianNotifications();
+        syncNotifications();
         if (liveState.role === 'student' || liveState.role === 'teacher') syncActivityStream();
       });
     }
@@ -2201,6 +2213,7 @@ window.RabbitUI = (() => {
     featureItems = [],
     mainHtml = '',
     rightRailHtml = '',
+    mobileBottomItems = [],
   }) {
     lastTopbarUser = user;
     const { t, renderLangToggle } = window.RabbitI18n;
@@ -2387,6 +2400,43 @@ window.RabbitUI = (() => {
             </div>
           </header>
 
+          <header class="mobile-app-header" aria-label="Mobile Header">
+            <button
+              type="button"
+              class="m-head-avatar-btn"
+              id="m-topbar-profile"
+              title="${escapeHtml(t('modal_edit_profile'))}"
+              aria-label="${escapeHtml(t('modal_edit_profile'))}"
+            >
+              ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
+            </button>
+
+            <button type="button" class="m-head-logo-btn" id="m-topbar-home" aria-label="Rabbit Home">
+              <img src="/assets/rabbit-logo.png" alt="Rabbit" class="m-head-logo-img" />
+              <span class="m-head-logo-text">Rabbit</span>
+            </button>
+
+            <div class="notif-wrap" id="m-notif-wrap">
+              <button
+                type="button"
+                class="notif-bell-btn"
+                id="m-btn-notif"
+                aria-label="${escapeHtml(t('notif_bell_label'))}"
+                aria-expanded="false"
+              >
+                ${svgIcon('bell', 18)}
+                <span class="notif-red-dot" id="m-notif-dot" style="display:${liveState.notifUnread > 0 ? 'block' : 'none'};"></span>
+              </button>
+              <div class="notif-dropdown" id="m-notif-panel" role="region" aria-label="${escapeHtml(t('notif_title'))}">
+                <div class="notif-head">
+                  <strong>${escapeHtml(t('notif_title'))}</strong>
+                  <button type="button" class="btn btn-ghost btn-sm" id="m-btn-notif-read">${escapeHtml(t('notif_mark_read'))}</button>
+                </div>
+                <div class="notif-list" id="m-notif-list"></div>
+              </div>
+            </div>
+          </header>
+
           <nav class="mobile-quick-tabs" aria-label="Quick navigation">
             ${navItems
               .map(
@@ -2412,12 +2462,42 @@ window.RabbitUI = (() => {
               ${rightRailHtml ? `<aside class="shell-right-rail">${rightRailHtml}</aside>` : ''}
             </div>
           </main>
+
+          ${
+            mobileBottomItems && mobileBottomItems.length
+              ? `
+            <nav class="mobile-bottom-nav" aria-label="Mobile Bottom Navigation">
+              ${mobileBottomItems
+                .map((item) =>
+                  item.centerFab || item.isFab
+                    ? `
+                  <button type="button" class="m-bottom-fab" data-m-bottom="${escapeHtml(item.id)}">
+                    <span class="m-bottom-fab-pill">${svgIcon(item.icon || 'plus', 22)}</span>
+                    <span>${escapeHtml(item.label)}</span>
+                  </button>
+                `
+                    : `
+                  <button
+                    type="button"
+                    class="m-bottom-btn ${item.active ? 'active' : ''}"
+                    data-m-bottom="${escapeHtml(item.id)}"
+                  >
+                    ${svgIcon(item.icon || 'home', 20)}
+                    <span>${escapeHtml(item.label)}</span>
+                  </button>
+                `
+                )
+                .join('')}
+            </nav>
+          `
+              : ''
+          }
         </div>
       </div>
     `;
   }
 
-  function bindAppShell(container, onLogout, user, { onNav, onAction, onNotifClick } = {}) {
+  function bindAppShell(container, onLogout, user, { onNav, onAction, onNotifClick, onMobileBottom, onMobileHome } = {}) {
     bindTopbarEvents(container, onLogout, user);
 
     const sidebar = container.querySelector('#app-sidebar');
@@ -2437,6 +2517,22 @@ window.RabbitUI = (() => {
     openBtn?.addEventListener('click', openDrawer);
     closeBtn?.addEventListener('click', closeDrawer);
     backdrop?.addEventListener('click', closeDrawer);
+
+    container.querySelector('#m-topbar-profile')?.addEventListener('click', () => {
+      if (user) openEditProfileModal(user);
+    });
+    container.querySelector('#m-topbar-home')?.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (onMobileHome) onMobileHome();
+      else if (onNav && user) onNav(user.role === 'librarian' ? 'roster' : user.role === 'teacher' ? 'selasa' : 'journal');
+    });
+
+    container.querySelectorAll('[data-m-bottom]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        if (onMobileBottom) onMobileBottom(btn.dataset.mBottom);
+      });
+    });
 
     container.querySelectorAll('[data-shell-nav]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2472,23 +2568,25 @@ window.RabbitUI = (() => {
 
     ensureLiveActivityMonitors(user);
 
-    if (user && user.role === 'librarian') {
-      renderLibrarianNotifMarkup(container);
-      const wrap = container.querySelector('#lib-notif-wrap');
-      const bellBtn = container.querySelector('#btn-lib-notif');
-      const panel = container.querySelector('#lib-notif-panel');
-      const markReadBtn = container.querySelector('#btn-lib-notif-read');
+    renderLibrarianNotifMarkup(container);
+    const wireNotifPair = (wrapSel, bellSel, panelSel, readSel, listSel) => {
+      const wrap = container.querySelector(wrapSel);
+      const bellBtn = container.querySelector(bellSel);
+      const panel = container.querySelector(panelSel);
+      const markReadBtn = container.querySelector(readSel);
+      const listEl = container.querySelector(listSel);
 
       if (bellBtn && panel) {
         bellBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const willOpen = !panel.classList.contains('open');
+          container.querySelectorAll('.notif-dropdown').forEach((d) => d.classList.remove('open'));
           panel.classList.toggle('open', willOpen);
           bellBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
           if (willOpen) {
             renderLibrarianNotifMarkup(container);
             if (liveState.notifUnread > 0) {
-              markLibrarianNotificationsRead(false);
+              markNotificationsRead(false);
             }
           }
         });
@@ -2496,10 +2594,9 @@ window.RabbitUI = (() => {
 
       markReadBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
-        markLibrarianNotificationsRead(true);
+        markNotificationsRead(true);
       });
 
-      const listEl = container.querySelector('#lib-notif-list');
       listEl?.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-notif-idx]');
         if (!btn) return;
@@ -2510,19 +2607,256 @@ window.RabbitUI = (() => {
         bellBtn?.setAttribute('aria-expanded', 'false');
         if (onNotifClick) onNotifClick(item);
       });
+      return { wrap, panel, bellBtn };
+    };
 
-      if (liveState.notifDocCleanup) {
-        liveState.notifDocCleanup();
-      }
-      const onDocClick = (e) => {
-        if (wrap && !wrap.contains(e.target) && panel) {
-          panel.classList.remove('open');
-          bellBtn?.setAttribute('aria-expanded', 'false');
-        }
-      };
-      document.addEventListener('click', onDocClick);
-      liveState.notifDocCleanup = () => document.removeEventListener('click', onDocClick);
+    const notifPairs = [
+      wireNotifPair('#lib-notif-wrap', '#btn-lib-notif', '#lib-notif-panel', '#btn-lib-notif-read', '#lib-notif-list'),
+      wireNotifPair('#m-notif-wrap', '#m-btn-notif', '#m-notif-panel', '#m-btn-notif-read', '#m-notif-list'),
+    ];
+
+    if (liveState.notifDocCleanup) {
+      liveState.notifDocCleanup();
     }
+    const onDocClick = (e) => {
+      for (const pair of notifPairs) {
+        if (pair.wrap && !pair.wrap.contains(e.target) && pair.panel) {
+          pair.panel.classList.remove('open');
+          pair.bellBtn?.setAttribute('aria-expanded', 'false');
+        }
+      }
+    };
+    document.addEventListener('click', onDocClick);
+    liveState.notifDocCleanup = () => document.removeEventListener('click', onDocClick);
+  }
+
+  function renderMobileSwitchPill({
+    activeSwitch = 'literasi',
+    leftLabel,
+    rightLabel,
+    rightDot = false,
+  }) {
+    const isRight = activeSwitch === 'aktivitas';
+    return `
+      <div class="mobile-switch-pill ${isRight ? 'is-right' : ''}" id="mobile-switch-pill" role="tablist">
+        <div class="mobile-switch-thumb" aria-hidden="true"></div>
+        <button type="button" class="mobile-switch-btn ${!isRight ? 'active' : ''}" data-m-switch="literasi" role="tab" aria-selected="${!isRight ? 'true' : 'false'}">
+          <span>${escapeHtml(leftLabel)}</span>
+        </button>
+        <button type="button" class="mobile-switch-btn ${isRight ? 'active' : ''}" data-m-switch="aktivitas" role="tab" aria-selected="${isRight ? 'true' : 'false'}">
+          <span>${escapeHtml(rightLabel)}</span>
+          ${rightDot ? '<span class="mobile-switch-dot" aria-hidden="true"></span>' : ''}
+        </button>
+      </div>
+    `;
+  }
+
+  function bindMobileSwitchAndSwipe(container, { getActive, onSwitch } = {}) {
+    if (!container || !onSwitch) return;
+    container.querySelectorAll('[data-m-switch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.mSwitch === 'aktivitas' ? 'aktivitas' : 'literasi';
+        if (getActive && getActive() === next) return;
+        onSwitch(next);
+      });
+    });
+
+    const surface = container.querySelector('.mobile-swipe-surface');
+    if (surface) {
+      let sx = 0;
+      let sy = 0;
+      surface.addEventListener(
+        'touchstart',
+        (e) => {
+          if (e.touches && e.touches.length === 1) {
+            sx = e.touches[0].clientX;
+            sy = e.touches[0].clientY;
+          }
+        },
+        { passive: true }
+      );
+      surface.addEventListener(
+        'touchend',
+        (e) => {
+          if (!sx || !e.changedTouches || !e.changedTouches.length) return;
+          const dx = e.changedTouches[0].clientX - sx;
+          const dy = e.changedTouches[0].clientY - sy;
+          sx = 0;
+          sy = 0;
+          if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+          const cur = getActive ? getActive() : 'literasi';
+          if (dx < -60 && cur !== 'aktivitas') onSwitch('aktivitas');
+          if (dx > 60 && cur !== 'literasi') onSwitch('literasi');
+        },
+        { passive: true }
+      );
+    }
+  }
+
+  function renderMobileMenuGrid({ title, items = [] }) {
+    return `
+      <section class="mobile-menu-section">
+        <div class="mobile-menu-head">
+          <h3 class="mobile-menu-title">${escapeHtml(title)}</h3>
+        </div>
+        <div class="mobile-menu-grid">
+          ${items
+            .map(
+              (item) => `
+            <button type="button" class="m-menu-tile" data-m-tile="${escapeHtml(item.id)}">
+              <span class="m-menu-icon-box">
+                ${svgIcon(item.icon || 'book', 23)}
+                ${
+                  item.badge !== undefined && item.badge !== null && item.badge !== '' && Number(item.badge) > 0
+                    ? `<span class="m-menu-badge">${escapeHtml(item.badge)}</span>`
+                    : ''
+                }
+              </span>
+              <span class="m-menu-label">${escapeHtml(item.label)}</span>
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  function renderMobileSubpageBar(title) {
+    const { t } = window.RabbitI18n;
+    return `
+      <div class="mobile-subpage-bar">
+        <button type="button" class="mobile-back-btn" id="m-btn-back-home">
+          ${svgIcon('arrowLeft', 15)}
+          <span>${escapeHtml(t('m_back_home'))}</span>
+        </button>
+        <div class="mobile-subpage-title">${escapeHtml(title)}</div>
+      </div>
+    `;
+  }
+
+  function renderMobileQuoteCompact() {
+    const q = getActiveReadingQuote();
+    const { t } = window.RabbitI18n;
+    return `
+      <div class="card card-pad" style="margin-top:8px;background:linear-gradient(135deg,#f3faf6 0%,#ffffff 100%);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+          <span class="badge badge-green">${svgIcon('sparkles', 13)} ${escapeHtml(t('sidebar_quote_badge'))}</span>
+        </div>
+        <blockquote style="margin:0;font-size:0.84rem;line-height:1.45;font-weight:600;color:var(--text);">“${escapeHtml(q.text)}”</blockquote>
+        <div style="margin-top:5px;font-size:0.74rem;color:var(--text-muted);font-weight:600;">— ${escapeHtml(q.author)} · ${escapeHtml(q.role)}</div>
+      </div>
+    `;
+  }
+
+  function renderMobileSettingsView(user, { roleLabel, extraCardsHtml = '' } = {}) {
+    const { t, renderLangToggle } = window.RabbitI18n;
+    return `
+      <section class="mobile-screen-enter">
+        <div class="card card-pad" style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+          ${renderAvatarDot(user.full_name, user.avatar_color, user.avatar_image)}
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:800;font-size:1rem;">${escapeHtml(user.full_name)} ${renderMedalBadge(user.medal, 'sm')}</div>
+            <div style="font-size:0.8rem;color:var(--text-muted);">${escapeHtml(roleLabel)}</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="m-set-edit-profile">${escapeHtml(t('rail_edit_profile'))}</button>
+        </div>
+
+        ${extraCardsHtml}
+
+        <div class="mobile-settings-stack">
+          <div class="mobile-settings-btn" style="cursor:default;">
+            <div class="mobile-settings-left">
+              <span class="mobile-settings-icon">${svgIcon('sparkles', 18)}</span>
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">${escapeHtml(t('m_settings_lang'))}</div>
+              </div>
+            </div>
+            ${renderLangToggle()}
+          </div>
+
+          <button type="button" class="mobile-settings-btn" id="m-set-password">
+            <div class="mobile-settings-left">
+              <span class="mobile-settings-icon">${svgIcon('lock', 18)}</span>
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">${escapeHtml(t('modal_change_pw'))}</div>
+              </div>
+            </div>
+            <span style="color:var(--text-muted);">→</span>
+          </button>
+
+          <button type="button" class="mobile-settings-btn danger" id="m-set-logout">
+            <div class="mobile-settings-left">
+              <span class="mobile-settings-icon">${svgIcon('logout', 18)}</span>
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">${escapeHtml(t('btn_sign_out'))}</div>
+              </div>
+            </div>
+            <span>→</span>
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  function bindMobileSettingsView(container, user, onLogout) {
+    window.RabbitI18n.bindLangToggle(container);
+    container.querySelector('#m-set-edit-profile')?.addEventListener('click', () => openEditProfileModal(user));
+    container.querySelector('#m-set-password')?.addEventListener('click', openChangePasswordModal);
+    container.querySelector('#m-set-logout')?.addEventListener('click', async () => {
+      stopLiveActivityMonitors();
+      lazyCounts.clear();
+      sessionStorage.removeItem('rabbit_student_tab');
+      sessionStorage.removeItem('rabbit_teacher_tab');
+      sessionStorage.removeItem('rabbit_librarian_tab');
+      sessionStorage.removeItem('rabbit_student_mview');
+      sessionStorage.removeItem('rabbit_teacher_mview');
+      sessionStorage.removeItem('rabbit_lib_mview');
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+      onLogout();
+    });
+  }
+
+  function renderCollapseCard({ id, icon = 'book', title, subtitle = '', badge = '', open = false, bodyHtml = '' }) {
+    return `
+      <div class="rabbit-collapse ${open ? 'is-open' : ''}" data-collapse-wrap="${escapeHtml(id)}">
+        <button type="button" class="rabbit-collapse-trigger" data-collapse-btn="${escapeHtml(id)}" aria-expanded="${open ? 'true' : 'false'}">
+          <div class="rabbit-collapse-left">
+            <span class="rabbit-collapse-icon">${svgIcon(icon, 17)}</span>
+            <div style="min-width:0;">
+              <div class="rabbit-collapse-title">${escapeHtml(title)}</div>
+              ${subtitle ? `<div class="rabbit-collapse-sub">${escapeHtml(subtitle)}</div>` : ''}
+            </div>
+          </div>
+          <div class="rabbit-collapse-right">
+            ${badge !== '' && badge !== null && badge !== undefined ? `<span class="badge badge-neutral">${escapeHtml(badge)}</span>` : ''}
+            <span class="rabbit-collapse-chevron">${svgIcon('chevronDown', 15)}</span>
+          </div>
+        </button>
+        <div class="rabbit-collapse-panel">
+          <div class="rabbit-collapse-inner">
+            <div class="rabbit-collapse-body">${bodyHtml}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindCollapseCards(container, openStateMap = null) {
+    if (!container) return;
+    container.querySelectorAll('[data-collapse-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.collapseBtn;
+        const wrap = container.querySelector(`[data-collapse-wrap="${id}"]`);
+        if (!wrap) return;
+        const nextOpen = !wrap.classList.contains('is-open');
+        wrap.classList.toggle('is-open', nextOpen);
+        btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        if (openStateMap && typeof openStateMap === 'object') {
+          openStateMap[id] = nextOpen;
+        }
+      });
+    });
   }
 
   function renderPeriodFilterPills(activePeriod = 'month', attrName = 'data-rank-period') {
@@ -2847,5 +3181,14 @@ window.RabbitUI = (() => {
     celebrateMilestone,
     renderAppShell,
     bindAppShell,
+    renderMobileSwitchPill,
+    bindMobileSwitchAndSwipe,
+    renderMobileMenuGrid,
+    renderMobileSubpageBar,
+    renderMobileQuoteCompact,
+    renderMobileSettingsView,
+    bindMobileSettingsView,
+    renderCollapseCard,
+    bindCollapseCards,
   };
 })();

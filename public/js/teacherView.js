@@ -35,6 +35,15 @@ window.RabbitTeacherView = (() => {
     celebrateMilestone,
     renderAppShell,
     bindAppShell,
+    renderMobileSwitchPill,
+    bindMobileSwitchAndSwipe,
+    renderMobileMenuGrid,
+    renderMobileSubpageBar,
+    renderMobileQuoteCompact,
+    renderMobileSettingsView,
+    bindMobileSettingsView,
+    renderCollapseCard,
+    bindCollapseCards,
   } = window.RabbitUI;
   const { t, translateTag, translateDay } = window.RabbitI18n;
 
@@ -63,6 +72,23 @@ window.RabbitTeacherView = (() => {
     let checkinSearchQuery = '';
     let checkinListOpen = true;
     let myLogFilter = 'all';
+    const mqMobile = window.matchMedia('(max-width: 900px)');
+    let mobileSwitch = sessionStorage.getItem('rabbit_teacher_mswitch') || 'literasi';
+    let mobileView = sessionStorage.getItem('rabbit_teacher_mview') || 'hub';
+    const collapseState = {};
+
+    let lastIsMobile = mqMobile.matches;
+    const onViewportChange = () => {
+      if (!root.isConnected) {
+        mqMobile.removeEventListener('change', onViewportChange);
+        return;
+      }
+      if (mqMobile.matches !== lastIsMobile && data) {
+        lastIsMobile = mqMobile.matches;
+        draw();
+      }
+    };
+    mqMobile.addEventListener('change', onViewportChange);
 
     async function load() {
       data = await apiFetch(`/api/teacher/dashboard?period=${encodeURIComponent(wallPeriod)}`);
@@ -1223,81 +1249,69 @@ window.RabbitTeacherView = (() => {
         }
       `;
 
-      const mainHtml = `
-          <section class="hero-banner">
-            ${renderHeroIllustration()}
-            <div>
-              <h1>${escapeHtml(t('t_banner_title', { cls: grade_class }))}</h1>
-              <p>${escapeHtml(t('t_banner_sub', { count: summary.total_students, today: summary.logged_today_count }))}</p>
-              ${
-                summary.my_class_rank
-                  ? `<span class="badge badge-orange" style="margin-top:8px;">${svgIcon('trophy', 13)} ${escapeHtml(t('rank_sd_my_badge', { rank: summary.my_class_rank }))}</span>`
-                  : ''
-              }
-            </div>
-            <div class="hero-cta">
-              ${
-                activeTab === 'my-reading' || activeTab === 'teacher-feed'
-                  ? `
-                <button type="button" class="btn btn-accent" id="btn-t-hero-log-personal">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_reading'))}</span></button>
-                <button type="button" class="btn btn-secondary" id="btn-t-hero-add-personal">${escapeHtml(t('btn_add_book'))}</button>
-              `
-                  : `
-                <button type="button" class="btn btn-accent" id="btn-t-session">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span></button>
-                <button type="button" class="btn btn-secondary" id="btn-t-add-student">${escapeHtml(t('t_btn_add_student'))}</button>
-              `
-              }
-            </div>
-          </section>
+      const isMobile = mqMobile.matches;
 
-          <section class="kpi-grid">
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('t_kpi_class_students'))}</div>
-              <div class="kpi-value">${summary.total_students}</div>
-              <div class="kpi-sub">${escapeHtml(t('t_sub_checked_today', { count: summary.logged_today_count }))}</div>
+      const openTeacherFabChooserModal = () => {
+        openModal({
+          title: t('m_fab_teacher'),
+          bodyHtml: `
+            <div style="display:grid;gap:10px;">
+              <button type="button" class="btn btn-primary" id="m-fab-t-session" style="justify-content:flex-start;padding:13px 16px;">
+                ${svgIcon('megaphone', 18)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span>
+              </button>
+              <button type="button" class="btn btn-secondary" id="m-fab-t-checkin" style="justify-content:flex-start;padding:13px 16px;">
+                ${svgIcon('edit', 18)} <span>${escapeHtml(t('m_menu_t_checkin'))}</span>
+              </button>
+              <button type="button" class="btn btn-secondary" id="m-fab-t-personal" style="justify-content:flex-start;padding:13px 16px;">
+                ${svgIcon('bookOpen', 18)} <span>${escapeHtml(t('btn_log_reading'))}</span>
+              </button>
             </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('t_kpi_cart_books'))}</div>
-              <div class="kpi-value">${summary.cart_book_count}</div>
-              <div class="kpi-sub">${escapeHtml(cart ? cart.name : '')}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('t_kpi_total_sessions'))}</div>
-              <div class="kpi-value">${summary.total_logs}</div>
-              <div class="kpi-sub">${escapeHtml(t('t_sub_storytelling_count', { count: summary.total_sessions }))}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_books_finished'))}</div>
-              <div class="kpi-value">${summary.total_books_finished}</div>
-              <div class="kpi-sub">${escapeHtml(t('t_sub_total_pages', { pages: summary.total_pages }))}</div>
-            </div>
-          </section>
+          `,
+          onMount: (body, close) => {
+            body.querySelector('#m-fab-t-session')?.addEventListener('click', () => {
+              close();
+              openSessionModal();
+            });
+            body.querySelector('#m-fab-t-checkin')?.addEventListener('click', () => {
+              close();
+              mobileView = 'checkin';
+              sessionStorage.setItem('rabbit_teacher_mview', 'checkin');
+              draw();
+            });
+            body.querySelector('#m-fab-t-personal')?.addEventListener('click', () => {
+              close();
+              openPersonalLogModal();
+            });
+          },
+        });
+      };
 
-          ${
-            activeTab === 'selasa'
-              ? `
-            ${(() => {
-              const qCheck = checkinSearchQuery.trim().toLowerCase();
-              const filteredCheckinStudents = qCheck
-                ? students.filter((s) => s.full_name.toLowerCase().includes(qCheck))
-                : students;
-              return `
+      const renderCheckinSectionHtml = () => {
+        const qCheck = checkinSearchQuery.trim().toLowerCase();
+        const filteredCheckinStudents = qCheck
+          ? students.filter((s) => s.full_name.toLowerCase().includes(qCheck))
+          : students;
+        return `
             <section style="margin-bottom:26px;">
               <div class="section-header" style="gap:10px;">
                 <div>
                   <h2 class="section-title">${escapeHtml(t('t_checkin_heading'))}</h2>
                   <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('t_checkin_sub'))}</p>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-t-toggle-checkin">
-                  ${escapeHtml(checkinListOpen ? t('t_checkin_toggle_hide') : t('t_checkin_toggle_show', { count: students.length }))}
-                </button>
+                ${
+                  isMobile
+                    ? ''
+                    : `<button type="button" class="btn btn-ghost btn-sm" id="btn-t-toggle-checkin">
+                        ${escapeHtml(checkinListOpen ? t('t_checkin_toggle_hide') : t('t_checkin_toggle_show', { count: students.length }))}
+                      </button>`
+                }
               </div>
 
               ${
-                checkinListOpen
+                checkinListOpen || isMobile
                   ? `
                 ${
-                  students.length > 8
+                  students.length > 6
                     ? `
                   <div style="margin-bottom:12px;max-width:340px;">
                     <input id="t-checkin-search" class="input" type="search" value="${escapeHtml(checkinSearchQuery)}" placeholder="${escapeHtml(t('t_checkin_search_ph'))}" />
@@ -1343,7 +1357,9 @@ window.RabbitTeacherView = (() => {
                   : ''
               }
             </section>`;
-            })()}
+      };
+
+      const renderSelasaSessionsHtml = () => `
 
             <section>
               <div class="section-header">
@@ -1457,9 +1473,9 @@ window.RabbitTeacherView = (() => {
               `
               }
             </section>
-          `
-              : activeTab === 'my-reading'
-                ? `
+      `;
+
+      const renderMyReadingSectionHtml = () => `
             <section style="display:grid;gap:20px;">
               <div class="card card-pad">
                 <div class="section-header" style="margin-bottom:8px;">
@@ -1638,10 +1654,28 @@ window.RabbitTeacherView = (() => {
                 </section>
               </div>
             </section>
-          `
-              : activeTab === 'teacher-feed'
-                ? `
+      `;
+
+      const renderTeacherFeedSectionHtml = () => `
             <section style="display:grid;gap:18px;">
+              ${
+                isMobile
+                  ? renderCollapseCard({
+                      id: 'm_t_peer_rank',
+                      icon: 'award',
+                      title: t('rank_lib_teachers_title'),
+                      subtitle: t('rank_points_formula'),
+                      badge: (data.teacher_rankings?.teachers || []).length,
+                      open: Boolean(collapseState.m_t_peer_rank),
+                      bodyHtml: `
+                        <div style="margin-bottom:10px;">${renderPeriodFilterPills(wallPeriod, 'data-wall-period')}</div>
+                        ${renderTeacherLeaderboardList({
+                          teachers: (data.teacher_rankings && data.teacher_rankings.teachers) || [],
+                          currentUserId: user.id,
+                        })}
+                      `,
+                    })
+                  : `
               <div class="card card-pad">
                 <div class="section-header" style="margin-bottom:10px;gap:10px;flex-wrap:wrap;">
                   <div>
@@ -1655,6 +1689,8 @@ window.RabbitTeacherView = (() => {
                   currentUserId: user.id,
                 })}
               </div>
+              `
+              }
 
               <div class="section-header">
                 <div>
@@ -1769,9 +1805,9 @@ window.RabbitTeacherView = (() => {
               `
               }
             </section>
-          `
-              : activeTab === 'cart'
-                ? `
+      `;
+
+      const renderCartSectionHtml = () => `
             <section>
               <div class="section-header">
                 <div>
@@ -1805,19 +1841,19 @@ window.RabbitTeacherView = (() => {
                   .join('')}
               </div>
             </section>
-          `
-                : activeTab === 'students'
-                  ? (() => {
-                      const q = studentSearchQuery.trim().toLowerCase();
-                      const visibleStudents = q
-                        ? students.filter(
-                            (s) =>
-                              String(s.full_name || '').toLowerCase().includes(q) ||
-                              String(s.username || '').toLowerCase().includes(q)
-                          )
-                        : students;
+      `;
 
-                      return `
+      const renderStudentsSectionHtml = () => {
+        const q = studentSearchQuery.trim().toLowerCase();
+        const visibleStudents = q
+          ? students.filter(
+              (s) =>
+                String(s.full_name || '').toLowerCase().includes(q) ||
+                String(s.username || '').toLowerCase().includes(q)
+            )
+          : students;
+
+        return `
             <section>
               <div class="section-header">
                 <h2 class="section-title">${escapeHtml(t('t_tab_students', { count: students.length }))}</h2>
@@ -1849,7 +1885,36 @@ window.RabbitTeacherView = (() => {
                          <p style="margin-bottom:12px;">${escapeHtml(t('t_empty_student_search', { query: studentSearchQuery }))}</p>
                          <button type="button" class="btn btn-secondary btn-sm" id="t-student-empty-reset">${escapeHtml(t('btn_reset_search'))}</button>
                        </div>`
-                    : `
+                    : isMobile
+                      ? `
+                  <div style="display:grid;gap:10px;padding:12px;">
+                    ${visibleStudents
+                      .map(
+                        (s) => `
+                      <div class="card card-pad" style="padding:12px 14px;">
+                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+                          ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
+                          <div style="min-width:0;flex:1;">
+                            <div style="font-weight:700;font-size:0.94rem;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
+                            <div style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                              ${s.latest_log ? `${escapeHtml(s.latest_log.mood_reaction || '')} ${escapeHtml(s.latest_log.book_title)}` : '-'}
+                            </div>
+                          </div>
+                        </div>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.78rem;">
+                            <span class="badge badge-green">${s.stats.books_finished} ${escapeHtml(t('th_finished'))}</span>
+                            <span class="badge badge-neutral">${s.stats.total_pages_logged} ${escapeHtml(t('unit_pages'))}</span>
+                          </div>
+                          <button type="button" class="btn btn-secondary btn-sm" data-t-view-student="${s.id}">${escapeHtml(t('btn_view_journal'))}</button>
+                        </div>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                `
+                      : `
                 <table class="roster-table">
                   <thead>
                     <tr>
@@ -1890,8 +1955,9 @@ window.RabbitTeacherView = (() => {
               </div>
             </section>
           `;
-                    })()
-                  : (() => {
+      };
+
+      const renderWallSectionHtml = () => {
                       const topBooks = appreciation.top_books || [];
                       const topReaders = appreciation.top_readers || [];
                       const readerCount = topReaders.length;
@@ -2028,9 +2094,216 @@ window.RabbitTeacherView = (() => {
               </div>
             </section>
           `;
-                    })()
+      };
+
+      const desktopMainHtml = `
+          <section class="hero-banner">
+            ${renderHeroIllustration()}
+            <div>
+              <h1>${escapeHtml(t('t_banner_title', { cls: grade_class }))}</h1>
+              <p>${escapeHtml(t('t_banner_sub', { count: summary.total_students, today: summary.logged_today_count }))}</p>
+              ${
+                summary.my_class_rank
+                  ? `<span class="badge badge-orange" style="margin-top:8px;">${svgIcon('trophy', 13)} ${escapeHtml(t('rank_sd_my_badge', { rank: summary.my_class_rank }))}</span>`
+                  : ''
+              }
+            </div>
+            <div class="hero-cta">
+              ${
+                activeTab === 'my-reading' || activeTab === 'teacher-feed'
+                  ? `
+                <button type="button" class="btn btn-accent" id="btn-t-hero-log-personal">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('btn_log_reading'))}</span></button>
+                <button type="button" class="btn btn-secondary" id="btn-t-hero-add-personal">${escapeHtml(t('btn_add_book'))}</button>
+              `
+                  : `
+                <button type="button" class="btn btn-accent" id="btn-t-session">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span></button>
+                <button type="button" class="btn btn-secondary" id="btn-t-add-student">${escapeHtml(t('t_btn_add_student'))}</button>
+              `
+              }
+            </div>
+          </section>
+
+          <section class="kpi-grid">
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('t_kpi_class_students'))}</div>
+              <div class="kpi-value">${summary.total_students}</div>
+              <div class="kpi-sub">${escapeHtml(t('t_sub_checked_today', { count: summary.logged_today_count }))}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('t_kpi_cart_books'))}</div>
+              <div class="kpi-value">${summary.cart_book_count}</div>
+              <div class="kpi-sub">${escapeHtml(cart ? cart.name : '')}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('t_kpi_total_sessions'))}</div>
+              <div class="kpi-value">${summary.total_logs}</div>
+              <div class="kpi-sub">${escapeHtml(t('t_sub_storytelling_count', { count: summary.total_sessions }))}</div>
+            </div>
+            <div class="card kpi-card">
+              <div class="kpi-label">${escapeHtml(t('kpi_books_finished'))}</div>
+              <div class="kpi-value">${summary.total_books_finished}</div>
+              <div class="kpi-sub">${escapeHtml(t('t_sub_total_pages', { pages: summary.total_pages }))}</div>
+            </div>
+          </section>
+
+          ${
+            activeTab === 'selasa'
+              ? `${renderCheckinSectionHtml()}${renderSelasaSessionsHtml()}`
+              : activeTab === 'my-reading'
+                ? renderMyReadingSectionHtml()
+                : activeTab === 'teacher-feed'
+                  ? renderTeacherFeedSectionHtml()
+                  : activeTab === 'cart'
+                    ? renderCartSectionHtml()
+                    : activeTab === 'students'
+                      ? renderStudentsSectionHtml()
+                      : renderWallSectionHtml()
           }
       `;
+
+      const teacherMenuItems = [
+        { id: 'checkin', icon: 'edit', label: t('m_menu_t_checkin') },
+        { id: 'selasa', icon: 'megaphone', label: t('m_menu_t_selasa'), badge: sessions.length || null },
+        { id: 'students', icon: 'users', label: t('m_menu_t_students'), badge: students.length || null },
+        { id: 'cart', icon: 'cart', label: t('m_menu_t_cart'), badge: cart_books.length || null },
+        { id: 'wall', icon: 'trophy', label: t('m_menu_t_wall') },
+        { id: 'my-reading', icon: 'award', label: t('m_menu_t_my_reading') },
+        { id: 'teacher-feed', icon: 'message', label: t('m_menu_t_feed'), badge: teacherFeed.length || null },
+        { id: 'receipt', icon: 'file', label: t('m_menu_t_receipt') },
+      ];
+
+      const renderTeacherMobileMain = () => {
+        if (mobileView === 'checkin') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_checkin'))}
+              ${renderCheckinSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'selasa') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_selasa'))}
+              <div style="margin-bottom:12px;display:flex;justify-content:flex-end;">
+                <button type="button" class="btn btn-accent btn-sm" id="btn-t-session">${svgIcon('megaphone', 14)} <span>${escapeHtml(t('t_btn_storytelling_session'))}</span></button>
+              </div>
+              ${renderSelasaSessionsHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'students') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_students'))}
+              ${renderStudentsSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'cart') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_cart'))}
+              ${renderCartSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'wall') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_wall'))}
+              ${renderWallSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'my-reading') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_my_reading'))}
+              ${renderMyReadingSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'teacher-feed') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_menu_t_feed'))}
+              ${renderTeacherFeedSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'settings') {
+          const extraCardsHtml = `
+            <div class="card card-pad" style="margin-bottom:12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+                <strong>${escapeHtml(t('t_rail_my_progress'))}</strong>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-t-edit-goal">${escapeHtml(t('goal_edit_btn'))}</button>
+              </div>
+              <div class="progress-meta" style="margin-bottom:6px;">
+                <span>${escapeHtml(t('goal_progress_text', { done: myMonthPages, target: myGoalPages, pct: myMonthPct }))}</span>
+                <span>${myMonthPct}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${myMonthPct}%"></div></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="m-t-set-receipt" style="flex:1;">${svgIcon('file', 14)} <span>${escapeHtml(t('btn_monthly_receipt'))}</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-t-add-student" style="flex:1;">${svgIcon('plus', 14)} <span>${escapeHtml(t('t_btn_add_student'))}</span></button>
+            </div>
+          `;
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('m_nav_settings'))}
+              ${renderMobileSettingsView(userWithMedal, { roleLabel: roleText, extraCardsHtml })}
+            </div>
+          `;
+        }
+
+        return `
+          ${renderMobileSwitchPill({
+            activeSwitch: mobileSwitch,
+            leftLabel: t('m_tab_literasi'),
+            rightLabel: t('m_tab_aktivitas'),
+          })}
+          <div class="mobile-swipe-surface">
+            ${
+              mobileSwitch === 'aktivitas'
+                ? `<div class="mobile-screen-enter">${renderTeacherFeedSectionHtml()}</div>`
+                : `
+                <div class="mobile-screen-enter">
+                  <section class="card mobile-hub-summary">
+                    <div class="mobile-hub-top">
+                      <div>
+                        <div class="mobile-hub-title">${escapeHtml(t('t_banner_title', { cls: grade_class }))}</div>
+                        <div class="mobile-hub-sub">
+                          ${escapeHtml(t('t_banner_sub', { count: summary.total_students, today: summary.logged_today_count }))}
+                          ${summary.my_class_rank ? ` · #${summary.my_class_rank}` : ''}
+                        </div>
+                      </div>
+                      <button type="button" class="btn btn-accent btn-sm" id="m-t-quick-session">${svgIcon('megaphone', 13)} <span>Selter</span></button>
+                    </div>
+                    <div class="mobile-hub-stats">
+                      <div class="mobile-hub-stat"><strong>${summary.total_students}</strong><span>${escapeHtml(t('nav_students_short'))}</span></div>
+                      <div class="mobile-hub-stat"><strong>${summary.logged_today_count}</strong><span>Hari Ini</span></div>
+                      <div class="mobile-hub-stat"><strong>${myStats.total_pages_logged}</strong><span>${escapeHtml(t('m_menu_t_my_reading'))}</span></div>
+                    </div>
+                  </section>
+                  ${renderMobileMenuGrid({ title: t('m_menu_title'), items: teacherMenuItems })}
+                  ${renderMobileQuoteCompact()}
+                </div>
+              `
+            }
+          </div>
+        `;
+      };
+
+      const mainHtml = isMobile ? renderTeacherMobileMain() : desktopMainHtml;
+      const mobileBottomItems = [
+        { id: 'home', icon: 'home', label: t('m_nav_home'), active: mobileView === 'hub' && mobileSwitch === 'literasi' },
+        { id: 'students', icon: 'users', label: t('m_nav_students'), active: mobileView === 'students' || mobileView === 'checkin' },
+        { id: 'fab-teacher', icon: 'plus', label: t('m_fab_teacher'), isFab: true },
+        { id: 'wall', icon: 'trophy', label: t('m_nav_wall'), active: mobileView === 'wall' || (mobileView === 'hub' && mobileSwitch === 'aktivitas') },
+        { id: 'settings', icon: 'settings', label: t('m_nav_settings'), active: mobileView === 'settings' },
+      ];
 
       root.innerHTML = renderAppShell({
         user: userWithMedal,
@@ -2042,7 +2315,19 @@ window.RabbitTeacherView = (() => {
         featureItems,
         mainHtml,
         rightRailHtml,
+        mobileBottomItems,
       });
+
+      const setTeacherMobileView = (view, sw = null) => {
+        mobileView = view;
+        sessionStorage.setItem('rabbit_teacher_mview', mobileView);
+        if (sw) {
+          mobileSwitch = sw;
+          sessionStorage.setItem('rabbit_teacher_mswitch', mobileSwitch);
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        draw();
+      };
 
       bindAppShell(root, onLogout, user, {
         onNav: (tabId) => {
@@ -2064,7 +2349,67 @@ window.RabbitTeacherView = (() => {
           }
           if (actionId === 'add-student') openAddStudentModal();
         },
+        onMobileHome: () => setTeacherMobileView('hub', 'literasi'),
+        onMobileBottom: (id) => {
+          if (id === 'home') return setTeacherMobileView('hub', 'literasi');
+          if (id === 'students') return setTeacherMobileView('students');
+          if (id === 'fab-teacher') return openTeacherFabChooserModal();
+          if (id === 'wall') return setTeacherMobileView('wall');
+          if (id === 'settings') return setTeacherMobileView('settings');
+        },
+        onNotifClick: (item) => {
+          const tgt = item?.target_tab || 'selasa';
+          if (isMobile) {
+            setTeacherMobileView(tgt === 'teacher-feed' ? 'hub' : 'selasa', tgt === 'teacher-feed' ? 'aktivitas' : 'literasi');
+            return;
+          }
+          activeTab = tgt === 'teacher-feed' ? 'teacher-feed' : 'selasa';
+          sessionStorage.setItem('rabbit_teacher_tab', activeTab);
+          draw();
+        },
       });
+
+      if (isMobile) {
+        bindMobileSwitchAndSwipe(root, {
+          getActive: () => mobileSwitch,
+          onSwitch: (next) => {
+            mobileSwitch = next;
+            sessionStorage.setItem('rabbit_teacher_mswitch', mobileSwitch);
+            draw();
+          },
+        });
+        bindCollapseCards(root, collapseState);
+        root.querySelector('#m-btn-back-home')?.addEventListener('click', () => setTeacherMobileView('hub'));
+        root.querySelector('#m-t-quick-session')?.addEventListener('click', openSessionModal);
+        root.querySelectorAll('[data-m-tile]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const tileId = btn.dataset.mTile;
+            if (tileId === 'receipt') {
+              window.RabbitReceipts.openReceiptModal({
+                type: 'monthly',
+                user: userWithMedal,
+                books: myBooks,
+                logs: myLogs,
+                stats: myStats,
+              });
+              return;
+            }
+            setTeacherMobileView(tileId);
+          });
+        });
+        if (mobileView === 'settings') {
+          bindMobileSettingsView(root, userWithMedal, onLogout);
+          root.querySelector('#m-t-set-receipt')?.addEventListener('click', () => {
+            window.RabbitReceipts.openReceiptModal({
+              type: 'monthly',
+              user: userWithMedal,
+              books: myBooks,
+              logs: myLogs,
+              stats: myStats,
+            });
+          });
+        }
+      }
 
       root.querySelector('#btn-t-session')?.addEventListener('click', openSessionModal);
       root.querySelector('#btn-t-add-student')?.addEventListener('click', openAddStudentModal);
@@ -2072,7 +2417,7 @@ window.RabbitTeacherView = (() => {
       root.querySelector('#btn-t-hero-add-personal')?.addEventListener('click', () => openPersonalBookModal());
       root.querySelector('#btn-t-edit-goal')?.addEventListener('click', openPersonalGoalModal);
 
-      if (activeTab === 'selasa') {
+      if ((!isMobile && activeTab === 'selasa') || (isMobile && (mobileView === 'selasa' || mobileView === 'checkin'))) {
         root.querySelector('#btn-t-toggle-checkin')?.addEventListener('click', () => {
           checkinListOpen = !checkinListOpen;
           draw();
@@ -2147,7 +2492,7 @@ window.RabbitTeacherView = (() => {
         });
       }
 
-      if (activeTab === 'my-reading') {
+      if ((!isMobile && activeTab === 'my-reading') || (isMobile && mobileView === 'my-reading')) {
         root.querySelector('#btn-t-log-personal')?.addEventListener('click', () => openPersonalLogModal());
         root.querySelector('#t-mylog-filter')?.addEventListener('change', (e) => {
           myLogFilter = e.target.value;
@@ -2231,7 +2576,7 @@ window.RabbitTeacherView = (() => {
         });
       }
 
-      if (activeTab === 'teacher-feed') {
+      if ((!isMobile && activeTab === 'teacher-feed') || (isMobile && (mobileView === 'teacher-feed' || (mobileView === 'hub' && mobileSwitch === 'aktivitas')))) {
         root.querySelectorAll('[data-wall-period]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             wallPeriod = btn.dataset.wallPeriod;
@@ -2250,8 +2595,8 @@ window.RabbitTeacherView = (() => {
         });
       }
 
-      if (activeTab === 'students') {
-        root.querySelector('#btn-t-add-student-2').addEventListener('click', openAddStudentModal);
+      if ((!isMobile && activeTab === 'students') || (isMobile && mobileView === 'students')) {
+        root.querySelector('#btn-t-add-student-2')?.addEventListener('click', openAddStudentModal);
 
         const searchForm = root.querySelector('#t-student-search-form');
         const searchInput = root.querySelector('#t-student-search');
@@ -2289,7 +2634,7 @@ window.RabbitTeacherView = (() => {
         });
       }
 
-      if (activeTab === 'wall') {
+      if ((!isMobile && activeTab === 'wall') || (isMobile && mobileView === 'wall')) {
         const wallEl = root.querySelector('#wall-board-panel');
         const sdMount = root.querySelector('#t-sd-board-mount');
         const periodWrap = root.querySelector('#t-wall-period-wrap');

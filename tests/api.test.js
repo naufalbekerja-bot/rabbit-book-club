@@ -1141,6 +1141,24 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   assert.equal(promptDisable.status, 200);
   assert.equal(promptDisable.json.enabled, false);
+
+  // Student & Teacher personal notification endpoints + mark read
+  const tNotif = await request('/api/club/notifications', { cookie: teacherCookie });
+  assert.equal(tNotif.status, 200);
+  assert.ok(Array.isArray(tNotif.json.notifications));
+  assert.equal(typeof tNotif.json.unread_count, 'number');
+  const tRead = await request('/api/club/notifications/read', { method: 'POST', cookie: teacherCookie, body: {} });
+  assert.equal(tRead.status, 200);
+  const tNotifAfter = await request('/api/club/notifications', { cookie: teacherCookie });
+  assert.equal(tNotifAfter.json.unread_count, 0);
+
+  const sNotif = await request('/api/club/notifications', { cookie: rafaCookie });
+  assert.equal(sNotif.status, 200);
+  assert.ok(Array.isArray(sNotif.json.notifications));
+  const sRead = await request('/api/club/notifications/read', { method: 'POST', cookie: rafaCookie, body: {} });
+  assert.equal(sRead.status, 200);
+  const sNotifAfter = await request('/api/club/notifications', { cookie: rafaCookie });
+  assert.equal(sNotifAfter.json.unread_count, 0);
 });
 
 test('lookupIsbn merges Open Library and Google Books safely', async () => {

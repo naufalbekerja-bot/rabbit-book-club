@@ -1,5 +1,5 @@
 const express = require('express');
-const { validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts } = require('../db');
+const { validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts, getSetting, setSetting } = require('../db');
 const { getUserMedalsMap } = require('../stats');
 const {
   CLAN_BADGE_COLORS,
@@ -919,6 +919,226 @@ function createClubRoutes(db, authMiddleware) {
       events,
       latest_id: Number(maxRow && maxRow.latest_id) || 0,
     });
+  });
+
+  // Personal notifications for Student & Teacher bell icon
+  router.get('/notifications', async (req, res) => {
+    const uid = Number(req.user.id);
+    const showDemo = canSeeDemoData(req.user);
+    const demoUserFilter = showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0';
+    const seenKey = `user_notif_seen_at_${uid}`;
+    const seenAt = await getSetting(db, seenKey, '');
+    const items = [];
+
+    const [feedbackLogs, logLikes, logComments] = await Promise.all([
+      db.all(
+        `SELECT l.id, l.librarian_note, l.librarian_reaction, COALESCE(l.reviewed_at, l.created_at) AS ts, b.title AS book_title
+         FROM reading_logs l
+         JOIN books b ON b.id = l.book_id
+         WHERE l.user_id = ? AND (TRIM(l.librarian_note) != '' OR TRIM(l.librarian_reaction) != '')
+         ORDER BY COALESCE(l.reviewed_at, l.created_at) DESC, l.id DESC
+         LIMIT 8`,
+        uid
+      ),
+      db.all(
+        `SELECT al.id, al.created_at AS ts, u.full_name AS actor_name, b.title AS book_title
+         FROM activity_likes al
+         JOIN reading_logs l ON l.id = al.target_id AND al.target_type = 'reading_log'
+         JOIN books b ON b.id = l.book_id
+         JOIN users u ON u.id = al.user_id
+         WHERE l.user_id = ? AND al.user_id != ? ${demoUserFilter}
+         ORDER BY al.created_at DESC, al.id DESC
+         LIMIT 8`,
+        uid,
+        uid
+      ),
+      db.all(
+        `SELECT ac.id, ac.created_at AS ts, ac.comment_text, u.full_name AS actor_name, b.title AS book_title
+         FROM activity_comments ac
+         JOIN reading_logs l ON l.id = ac.target_id AND ac.target_type = 'reading_log'
+         JOIN books b ON b.id = l.book_id
+         JOIN users u ON u.id = ac.user_id
+         WHERE l.user_id = ? AND ac.user_id != ? ${demoUserFilter}
+         ORDER BY ac.created_at DESC, ac.id DESC
+         LIMIT 8`,
+        uid,
+        uid
+      ),
+    ]);
+
+    for (const r of feedbackLogs) {
+      items.push({
+        id: `fb-${r.id}`,
+        event_type: 'book_review',
+        message_id: `Pustakawan memberi apresiasi ${r.librarian_reaction || '⭐'} pada bacaan "${r.book_title}"`,
+        message_en: `Librarian appreciated ${r.librarian_reaction || '⭐'} your reading log "${r.book_title}"`,
+        created_at: r.ts,
+        target_tab: req.user.role === 'teacher' ? 'my-reading' : 'logs',
+      });
+    }
+    for (const r of logLikes) {
+      items.push({
+        id: `like-${r.id}`,
+        event_type: 'activity_like',
+        message_id: `${r.actor_name} menyukai catatan bacaanmu "${r.book_title}"`,
+        message_en: `${r.actor_name} liked your reading log "${r.book_title}"`,
+        created_at: r.ts,
+        target_tab: req.user.role === 'teacher' ? 'teacher-feed' : 'feed',
+      });
+    }
+    for (const r of logComments) {
+      items.push({
+        id: `cmt-${r.id}`,
+        event_type: 'peer_comment',
+        message_id: `${r.actor_name} mengomentari "${r.book_title}": "${String(r.comment_text || '').slice(0, 48)}"`,
+        message_en: `${r.actor_name} commented on "${r.book_title}": "${String(r.comment_text || '').slice(0, 48)}"`,
+        created_at: r.ts,
+        target_tab: req.user.role === 'teacher' ? 'teacher-feed' : 'feed',
+      });
+    }
+
+    if (req.user.role === 'student') {
+      const [myClan, myReqRows] = await Promise.all([
+        getStudentClanMembership(db, uid),
+        db.all(
+          `SELECT r.id, r.status, COALESCE(r.resolved_at, r.created_at) AS ts, c.name AS clan_name
+           FROM clan_join_requests r
+           JOIN clans c ON c.id = r.clan_id
+           WHERE r.user_id = ? AND r.status IN ('approved', 'rejected')
+           ORDER BY COALESCE(r.resolved_at, r.created_at) DESC
+           LIMIT 5`,
+          uid
+        ),
+      ]);
+      for (const reqRow of myReqRows) {
+        items.push({
+          id: `creq-${reqRow.id}`,
+          event_type: 'clan_join',
+          message_id:
+            reqRow.status === 'approved'
+              ? `Permintaan gabung ke Klan "${reqRow.clan_name}" telah disetujui!`
+              : `Permintaan gabung ke Klan "${reqRow.clan_name}" belum disetujui.`,
+          message_en:
+            reqRow.status === 'approved'
+              ? `Your request to join Klan "${reqRow.clan_name}" was approved!`
+              : `Your request to join Klan "${reqRow.clan_name}" was declined.`,
+          created_at: reqRow.ts,
+          target_tab: 'clan',
+        });
+      }
+      if (myClan && Number(myClan.leader_id) === uid) {
+        const pendingReqs = await db.all(
+          `SELECT r.id, r.created_at AS ts, u.full_name
+           FROM clan_join_requests r
+           JOIN users u ON u.id = r.user_id
+           WHERE r.clan_id = ? AND r.status = 'pending' ${demoUserFilter}
+           ORDER BY r.created_at DESC
+           LIMIT 5`,
+          myClan.id
+        );
+        for (const pr of pendingReqs) {
+          items.push({
+            id: `cpend-${pr.id}`,
+            event_type: 'clan_request',
+            message_id: `${pr.full_name} meminta bergabung ke Klan "${myClan.name}"`,
+            message_en: `${pr.full_name} requested to join Klan "${myClan.name}"`,
+            created_at: pr.ts,
+            target_tab: 'clan',
+          });
+        }
+      }
+    }
+
+    if (req.user.role === 'teacher') {
+      const [sessFb, sessLikes, visits] = await Promise.all([
+        db.all(
+          `SELECT id, book_title, librarian_reaction, COALESCE(reviewed_at, created_at) AS ts
+           FROM classroom_sessions
+           WHERE teacher_id = ? AND (TRIM(librarian_note) != '' OR TRIM(librarian_reaction) != '')
+           ORDER BY COALESCE(reviewed_at, created_at) DESC, id DESC
+           LIMIT 6`,
+          uid
+        ),
+        db.all(
+          `SELECT al.id, al.created_at AS ts, u.full_name AS actor_name, s.book_title
+           FROM activity_likes al
+           JOIN classroom_sessions s ON s.id = al.target_id AND al.target_type = 'teacher_session'
+           JOIN users u ON u.id = al.user_id
+           WHERE s.teacher_id = ? AND al.user_id != ? ${demoUserFilter}
+           ORDER BY al.created_at DESC, al.id DESC
+           LIMIT 6`,
+          uid,
+          uid
+        ),
+        db.all(
+          `SELECT id, grade_class, visit_date, visit_time, student_count, created_at AS ts
+           FROM class_library_visits
+           WHERE LOWER(TRIM(grade_class)) = LOWER(?) OR teacher_id = ?
+           ORDER BY visit_date DESC, id DESC
+           LIMIT 5`,
+          req.user.grade_class || '',
+          uid
+        ),
+      ]);
+      for (const s of sessFb) {
+        items.push({
+          id: `sfb-${s.id}`,
+          event_type: 'selasa_literasi',
+          message_id: `Pustakawan mengapresiasi ${s.librarian_reaction || '⭐'} sesi Selasa Literasi "${s.book_title}"`,
+          message_en: `Librarian appreciated ${s.librarian_reaction || '⭐'} your Selasa Literasi "${s.book_title}"`,
+          created_at: s.ts,
+          target_tab: 'selasa',
+        });
+      }
+      for (const sl of sessLikes) {
+        items.push({
+          id: `slike-${sl.id}`,
+          event_type: 'activity_like',
+          message_id: `${sl.actor_name} menyukai sesi Selasa Literasi "${sl.book_title}"`,
+          message_en: `${sl.actor_name} liked your Selasa Literasi "${sl.book_title}"`,
+          created_at: sl.ts,
+          target_tab: 'selasa',
+        });
+      }
+      for (const v of visits) {
+        items.push({
+          id: `visit-${v.id}`,
+          event_type: 'selasa_literasi',
+          message_id: `Kunjungan Perpustakaan kelas ${v.grade_class} tercatat (${v.student_count} siswa)`,
+          message_en: `Library visit for class ${v.grade_class} recorded (${v.student_count} students)`,
+          created_at: v.ts,
+          target_tab: 'selasa',
+        });
+      }
+    }
+
+    const toEpoch = (v) => {
+      if (!v) return 0;
+      const iso = String(v).includes('T') ? v : `${String(v).replace(' ', 'T')}Z`;
+      const t = Date.parse(iso);
+      return Number.isNaN(t) ? 0 : t;
+    };
+    const seenEpoch = toEpoch(seenAt);
+
+    items.sort((a, b) => toEpoch(b.created_at) - toEpoch(a.created_at));
+    const trimmed = items.slice(0, 18).map((n) => ({
+      ...n,
+      is_unread: !seenAt || toEpoch(n.created_at) > seenEpoch,
+    }));
+    const unread_count = trimmed.filter((n) => n.is_unread).length;
+
+    return res.json({
+      notifications: trimmed,
+      unread_count,
+      seen_at: seenAt,
+    });
+  });
+
+  router.post('/notifications/read', async (req, res) => {
+    const uid = Number(req.user.id);
+    const nowIso = new Date().toISOString();
+    await setSetting(db, `user_notif_seen_at_${uid}`, nowIso);
+    return res.json({ ok: true, seen_at: nowIso, unread_count: 0 });
   });
 
   return router;
