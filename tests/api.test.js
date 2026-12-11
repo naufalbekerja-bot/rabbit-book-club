@@ -1291,6 +1291,30 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     assert.equal(createIndira.status, 201);
     assert.equal(createIndira.json.librarian.is_demo, 0);
 
+    // Create "Pak Naufal" with username 'labbi' -> MUST also be is_demo = 0 (real-data monitor)
+    const createLabbi = await request('/api/librarian/librarians', {
+      method: 'POST',
+      cookie: naufalCookie,
+      body: {
+        full_name: 'Pak Naufal',
+        username: 'labbi',
+        password: 'password123',
+      },
+    });
+    assert.equal(createLabbi.status, 201);
+    assert.equal(createLabbi.json.librarian.is_demo, 0);
+
+    const labbiLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'labbi', password: 'password123' },
+    });
+    assert.equal(labbiLogin.status, 200);
+    assert.equal(labbiLogin.json.user.is_demo, 0);
+    const labbiCookie = extractCookie(labbiLogin.headers.get('set-cookie'));
+    const labbiOverview = await request('/api/librarian/overview', { cookie: labbiCookie });
+    assert.equal(labbiOverview.status, 200);
+    assert.equal(labbiOverview.json.students.length, 2, 'Pak Naufal (labbi) must see ONLY real students');
+
     // 3. Indira logs in -> is_demo === 0, onboarding_seen === 0 initially, sees ONLY real students
     const indiraLogin = await request('/api/auth/login', {
       method: 'POST',

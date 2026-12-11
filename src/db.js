@@ -1912,19 +1912,19 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
     await setSetting(db, 'demo_isolation_v2', '1');
   }
 
-  // 2b. Designate Naufal ('librarian' / 'naufal') as Demo Librarian (is_demo = 1)
-  // while keeping Indira and other real librarians isolated on real data only (is_demo = 0).
+  // 2b. Designate ONLY default username 'librarian' (Naufal) as Demo Librarian (is_demo = 1),
+  // while keeping all personal librarian accounts (Indira, Pak Naufal / labbi, etc.) on real data only (is_demo = 0).
   const libSplitFlag = await getSetting(db, 'demo_librarian_split_v1', '');
   if (!libSplitFlag) {
     await db.run(
       `UPDATE users
        SET is_demo = 1, onboarding_seen = 1
-       WHERE role = 'librarian' AND (LOWER(username) IN ('librarian', 'naufal') OR LOWER(full_name) LIKE '%naufal%')`
+       WHERE role = 'librarian' AND LOWER(username) = 'librarian'`
     );
     await db.run(
       `UPDATE users
        SET is_demo = 0
-       WHERE role = 'librarian' AND LOWER(username) NOT IN ('librarian', 'naufal') AND LOWER(full_name) NOT LIKE '%naufal%'`
+       WHERE role = 'librarian' AND LOWER(username) != 'librarian'`
     );
     await db.run(
       `UPDATE users
@@ -1937,6 +1937,22 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
        WHERE teacher_id IN (SELECT id FROM users WHERE COALESCE(is_demo, 0) = 1)`
     );
     await setSetting(db, 'demo_librarian_split_v1', '1');
+  }
+
+  // 2c. v2 migration: Ensure only username 'librarian' remains demo (fixes accounts named e.g. 'Pak Naufal' / 'labbi')
+  const libSplitV2Flag = await getSetting(db, 'demo_librarian_split_v2', '');
+  if (!libSplitV2Flag) {
+    await db.run(
+      `UPDATE users
+       SET is_demo = 1, onboarding_seen = 1
+       WHERE role = 'librarian' AND LOWER(username) = 'librarian'`
+    );
+    await db.run(
+      `UPDATE users
+       SET is_demo = 0
+       WHERE role = 'librarian' AND LOWER(username) != 'librarian'`
+    );
+    await setSetting(db, 'demo_librarian_split_v2', '1');
   }
 
   // 3. Seed sample likes & 7 comments on a Penjelajah Kata demo log so showcase/presentation demonstrates +5 expand

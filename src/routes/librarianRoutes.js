@@ -1082,12 +1082,7 @@ function createLibrarianRoutes(db, authMiddleware) {
     }
 
     const color = AVATAR_COLORS[0];
-    const isDemoLib =
-      cleanUsername === 'naufal' ||
-      cleanUsername === 'librarian' ||
-      cleanName.toLowerCase().includes('naufal')
-        ? 1
-        : 0;
+    const isDemoLib = cleanUsername === 'librarian' ? 1 : 0;
     const result = await db.run(
       `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo)
        VALUES (?, ?, ?, ?, 'librarian', 'Library Staff', ?, ?)`,
