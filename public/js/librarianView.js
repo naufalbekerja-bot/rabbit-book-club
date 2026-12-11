@@ -197,6 +197,7 @@ window.RabbitLibrarianView = (() => {
     const mqMobile = window.matchMedia('(max-width: 900px)');
     let mobileSwitch = sessionStorage.getItem('rabbit_lib_mswitch') || 'literasi';
     let mobileView = sessionStorage.getItem('rabbit_lib_mview') || 'hub';
+    let mobileSlideDir = '';
     const collapseState = {};
 
     let lastIsMobile = mqMobile.matches;
@@ -1225,12 +1226,15 @@ window.RabbitLibrarianView = (() => {
               </form>
 
               <div>
-                <h4 style="margin-bottom:10px;">${escapeHtml(t('t_tab_cart', { count: books.length }))}</h4>
-                <div class="cart-grid">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                  <h4 style="margin:0;">${escapeHtml(t('t_tab_cart', { count: books.length }))}</h4>
+                  <input id="lcb-search" class="input" type="search" style="max-width:260px;" placeholder="${escapeHtml(t('t_ph_search_cart'))}" />
+                </div>
+                <div class="cart-grid" id="lcb-books-grid">
                   ${books
                     .map(
                       (b) => `
-                    <article class="card book-card">
+                    <article class="card book-card" data-lcb-book-title="${escapeHtml(String(b.title || '').toLowerCase())}" data-lcb-book-author="${escapeHtml(String(b.author || '').toLowerCase())}">
                       <div class="book-spine" style="background:${escapeHtml(b.cover_color)}"></div>
                       <div class="book-body">
                         <div class="book-card-row">
@@ -1282,6 +1286,14 @@ window.RabbitLibrarianView = (() => {
                 errBox.textContent = err.message;
                 errBox.style.display = 'block';
               }
+            });
+
+            body.querySelector('#lcb-search')?.addEventListener('input', (e) => {
+              const q = String(e.target.value || '').trim().toLowerCase();
+              body.querySelectorAll('#lcb-books-grid [data-lcb-book-title]').forEach((card) => {
+                const hay = `${card.dataset.lcbBookTitle || ''} ${card.dataset.lcbBookAuthor || ''}`;
+                card.style.display = !q || hay.includes(q) ? '' : 'none';
+              });
             });
 
             body.querySelectorAll('[data-lib-del-cb]').forEach((btn) => {
@@ -2089,11 +2101,14 @@ window.RabbitLibrarianView = (() => {
     function draw() {
       const { summary, classes, recent_logs } = overview;
       const students = filteredStudents();
+      const unreviewedFeedCount = recent_logs.filter(
+        (l) => !l.librarian_note && !l.librarian_reaction
+      ).length;
 
       const navItems = [
         { id: 'roster', icon: 'users', label: t('nav_roster_short'), badge: overview.students.length },
         { id: 'classes', icon: 'school', label: t('nav_classes_short'), badge: classDirectory.length },
-        { id: 'feed', icon: 'message', label: t('nav_lib_feed_short'), badge: recent_logs.length },
+        { id: 'feed', icon: 'message', label: t('nav_lib_feed_short'), badge: unreviewedFeedCount > 0 ? unreviewedFeedCount : recent_logs.length },
         { id: 'rankings', icon: 'trophy', label: t('lib_tab_rankings') },
         { id: 'settings', icon: 'settings', label: t('tab_settings') },
       ];
@@ -2619,6 +2634,11 @@ window.RabbitLibrarianView = (() => {
                     });
 
                     return `
+            ${
+              unreviewedFeedCount > 0 && feedStatusFilter !== 'unreviewed'
+                ? `<div style="margin-bottom:10px;"><button type="button" class="badge badge-orange" id="lib-feed-unreviewed-chip" style="border:none;cursor:pointer;padding:6px 12px;">${svgIcon('sparkles', 13)} <span>${escapeHtml(t('lib_feed_unreviewed_pill', { count: unreviewedFeedCount }))}</span></button></div>`
+                : ''
+            }
             <div class="filter-bar">
               <input id="lib-feed-search" class="input" type="search" placeholder="${escapeHtml(t('feed_filter_search_ph'))}" value="${escapeHtml(feedSearchQuery)}" />
               <select id="lib-feed-role" class="select">
@@ -3347,18 +3367,27 @@ window.RabbitLibrarianView = (() => {
           `;
         }
 
+        const slideCls =
+          mobileSlideDir === 'right'
+            ? 'mobile-screen-slide-right'
+            : mobileSlideDir === 'left'
+              ? 'mobile-screen-slide-left'
+              : 'mobile-screen-enter';
+        mobileSlideDir = '';
+
         return `
           ${renderMobileSwitchPill({
             activeSwitch: mobileSwitch,
             leftLabel: t('m_tab_literasi'),
             rightLabel: t('m_tab_aktivitas'),
+            rightDot: unreviewedFeedCount > 0,
           })}
           <div class="mobile-swipe-surface">
             ${
               mobileSwitch === 'aktivitas'
-                ? `<div class="mobile-screen-enter">${renderFeedSectionHtml()}</div>`
+                ? `<div class="${slideCls}">${renderFeedSectionHtml()}</div>`
                 : `
-                <div class="mobile-screen-enter">
+                <div class="${slideCls}">
                   <section class="card mobile-hub-summary">
                     <div class="mobile-hub-top">
                       <div>
@@ -3368,9 +3397,9 @@ window.RabbitLibrarianView = (() => {
                       <button type="button" class="btn btn-accent btn-sm" id="m-lib-quick-log">${svgIcon('bookOpen', 13)} <span>Catat</span></button>
                     </div>
                     <div class="mobile-hub-stats">
-                      <div class="mobile-hub-stat"><strong>${summary.total_students}</strong><span>${escapeHtml(t('kpi_club_members'))}</span></div>
-                      <div class="mobile-hub-stat"><strong>${summary.active_this_week}</strong><span>Aktif/Mgg</span></div>
-                      <div class="mobile-hub-stat"><strong>${summary.pages_this_week}</strong><span>Hal/Mgg</span></div>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="roster"><strong>${summary.total_students}</strong><span>${escapeHtml(t('kpi_club_members'))}</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="classes"><strong>${summary.active_this_week}</strong><span>Aktif/Mgg</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="rankings"><strong>${summary.pages_this_week}</strong><span>Hal/Mgg</span></button>
                     </div>
                   </section>
                   ${renderMobileMenuGrid({ title: t('m_menu_title'), items: libMenuItems })}
@@ -3505,6 +3534,7 @@ window.RabbitLibrarianView = (() => {
         bindMobileSwitchAndSwipe(root, {
           getActive: () => mobileSwitch,
           onSwitch: (next) => {
+            mobileSlideDir = next === 'aktivitas' ? 'right' : 'left';
             mobileSwitch = next;
             sessionStorage.setItem('rabbit_lib_mswitch', mobileSwitch);
             draw();
@@ -3513,6 +3543,12 @@ window.RabbitLibrarianView = (() => {
         bindCollapseCards(root, collapseState);
         root.querySelector('#m-btn-back-home')?.addEventListener('click', () => setLibMobileView('hub'));
         root.querySelector('#m-lib-quick-log')?.addEventListener('click', () => openLibraryReadingModal());
+        root.querySelectorAll('[data-m-kpi]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const kpi = btn.dataset.mKpi;
+            if (kpi === 'roster' || kpi === 'classes' || kpi === 'rankings') setLibMobileView(kpi);
+          });
+        });
         root.querySelectorAll('[data-m-tile]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const tileId = btn.dataset.mTile;
@@ -3688,6 +3724,11 @@ window.RabbitLibrarianView = (() => {
         });
         root.querySelector('#lib-feed-class')?.addEventListener('change', (e) => {
           feedClassFilter = e.target.value;
+          resetLazyCount('librarian_feed');
+          draw();
+        });
+        root.querySelector('#lib-feed-unreviewed-chip')?.addEventListener('click', () => {
+          feedStatusFilter = 'unreviewed';
           resetLazyCount('librarian_feed');
           draw();
         });

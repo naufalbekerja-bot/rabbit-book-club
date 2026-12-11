@@ -72,9 +72,11 @@ window.RabbitTeacherView = (() => {
     let checkinSearchQuery = '';
     let checkinListOpen = true;
     let myLogFilter = 'all';
+    let cartSearchQuery = '';
     const mqMobile = window.matchMedia('(max-width: 900px)');
     let mobileSwitch = sessionStorage.getItem('rabbit_teacher_mswitch') || 'literasi';
     let mobileView = sessionStorage.getItem('rabbit_teacher_mview') || 'hub';
+    let mobileSlideDir = '';
     const collapseState = {};
 
     let lastIsMobile = mqMobile.matches;
@@ -1807,17 +1809,34 @@ window.RabbitTeacherView = (() => {
             </section>
       `;
 
-      const renderCartSectionHtml = () => `
+      const renderCartSectionHtml = () => {
+        const qCart = cartSearchQuery.trim().toLowerCase();
+        const filteredCartBooks = qCart
+          ? cart_books.filter(
+              (b) =>
+                String(b.title || '').toLowerCase().includes(qCart) ||
+                String(b.author || '').toLowerCase().includes(qCart) ||
+                String(b.genre || '').toLowerCase().includes(qCart)
+            )
+          : cart_books;
+        return `
             <section>
-              <div class="section-header">
+              <div class="section-header" style="gap:10px;flex-wrap:wrap;">
                 <div>
-                  <h2 class="section-title">${escapeHtml(cart ? cart.name : '')}</h2>
+                  <h2 class="section-title">${escapeHtml(cart ? cart.name : '')} (${filteredCartBooks.length})</h2>
                   <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('t_cart_managed_by_lib'))}</p>
+                </div>
+                <div style="min-width:220px;flex:1;max-width:340px;">
+                  <input id="t-cart-search" class="input" type="search" value="${escapeHtml(cartSearchQuery)}" placeholder="${escapeHtml(t('t_ph_search_cart'))}" />
                 </div>
               </div>
 
+              ${
+                filteredCartBooks.length === 0
+                  ? `<div class="card empty-state"><p>${escapeHtml(t('empty_feed_title'))}</p></div>`
+                  : `
               <div class="cart-grid">
-                ${cart_books
+                ${filteredCartBooks
                   .map(
                     (b) => `
                   <article class="card book-card">
@@ -1840,8 +1859,11 @@ window.RabbitTeacherView = (() => {
                   )
                   .join('')}
               </div>
+              `
+              }
             </section>
       `;
+      };
 
       const renderStudentsSectionHtml = () => {
         const q = studentSearchQuery.trim().toLowerCase();
@@ -2258,18 +2280,34 @@ window.RabbitTeacherView = (() => {
           `;
         }
 
+        const tFeedSeenKey = `rabbit_t_feed_seen_${user.id}`;
+        const maxTFeedId = teacherFeed.reduce((mx, p) => Math.max(mx, Number(p.id) || 0), 0);
+        if (mobileSwitch === 'aktivitas') {
+          localStorage.setItem(tFeedSeenKey, String(maxTFeedId));
+        }
+        const seenTFeedId = Number(localStorage.getItem(tFeedSeenKey) || 0);
+        const hasTFeedDot = mobileSwitch !== 'aktivitas' && maxTFeedId > seenTFeedId;
+        const slideCls =
+          mobileSlideDir === 'right'
+            ? 'mobile-screen-slide-right'
+            : mobileSlideDir === 'left'
+              ? 'mobile-screen-slide-left'
+              : 'mobile-screen-enter';
+        mobileSlideDir = '';
+
         return `
           ${renderMobileSwitchPill({
             activeSwitch: mobileSwitch,
             leftLabel: t('m_tab_literasi'),
             rightLabel: t('m_tab_aktivitas'),
+            rightDot: hasTFeedDot,
           })}
           <div class="mobile-swipe-surface">
             ${
               mobileSwitch === 'aktivitas'
-                ? `<div class="mobile-screen-enter">${renderTeacherFeedSectionHtml()}</div>`
+                ? `<div class="${slideCls}">${renderTeacherFeedSectionHtml()}</div>`
                 : `
-                <div class="mobile-screen-enter">
+                <div class="${slideCls}">
                   <section class="card mobile-hub-summary">
                     <div class="mobile-hub-top">
                       <div>
@@ -2282,9 +2320,9 @@ window.RabbitTeacherView = (() => {
                       <button type="button" class="btn btn-accent btn-sm" id="m-t-quick-session">${svgIcon('megaphone', 13)} <span>Selter</span></button>
                     </div>
                     <div class="mobile-hub-stats">
-                      <div class="mobile-hub-stat"><strong>${summary.total_students}</strong><span>${escapeHtml(t('nav_students_short'))}</span></div>
-                      <div class="mobile-hub-stat"><strong>${summary.logged_today_count}</strong><span>Hari Ini</span></div>
-                      <div class="mobile-hub-stat"><strong>${myStats.total_pages_logged}</strong><span>${escapeHtml(t('m_menu_t_my_reading'))}</span></div>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="students"><strong>${summary.total_students}</strong><span>${escapeHtml(t('nav_students_short'))}</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="checkin"><strong>${summary.logged_today_count}</strong><span>${escapeHtml(t('m_today_badge'))}</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="my-reading"><strong>${myStats.total_pages_logged}</strong><span>${escapeHtml(t('m_menu_t_my_reading'))}</span></button>
                     </div>
                   </section>
                   ${renderMobileMenuGrid({ title: t('m_menu_title'), items: teacherMenuItems })}
@@ -2373,6 +2411,7 @@ window.RabbitTeacherView = (() => {
         bindMobileSwitchAndSwipe(root, {
           getActive: () => mobileSwitch,
           onSwitch: (next) => {
+            mobileSlideDir = next === 'aktivitas' ? 'right' : 'left';
             mobileSwitch = next;
             sessionStorage.setItem('rabbit_teacher_mswitch', mobileSwitch);
             draw();
@@ -2381,6 +2420,12 @@ window.RabbitTeacherView = (() => {
         bindCollapseCards(root, collapseState);
         root.querySelector('#m-btn-back-home')?.addEventListener('click', () => setTeacherMobileView('hub'));
         root.querySelector('#m-t-quick-session')?.addEventListener('click', openSessionModal);
+        root.querySelectorAll('[data-m-kpi]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const kpi = btn.dataset.mKpi;
+            if (kpi === 'students' || kpi === 'checkin' || kpi === 'my-reading') setTeacherMobileView(kpi);
+          });
+        });
         root.querySelectorAll('[data-m-tile]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const tileId = btn.dataset.mTile;
@@ -2592,6 +2637,20 @@ window.RabbitTeacherView = (() => {
           listSelector: '.feed-grid',
           itemSelector: '.journal-card',
           stateKey: 'teacher_peer_feed',
+        });
+      }
+
+      if ((!isMobile && activeTab === 'cart') || (isMobile && mobileView === 'cart')) {
+        const cartSearchEl = root.querySelector('#t-cart-search');
+        cartSearchEl?.addEventListener('input', (e) => {
+          cartSearchQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          draw();
+          const nextEl = root.querySelector('#t-cart-search');
+          if (nextEl) {
+            nextEl.focus();
+            if (pos !== null) nextEl.setSelectionRange(pos, pos);
+          }
         });
       }
 

@@ -14,6 +14,7 @@
   function renderForUser(user) {
     currentUser = user || null;
     if (!currentUser) {
+      window.RabbitUI.stopLiveActivityMonitors?.();
       window.RabbitAuthView.render(appRoot, clubInfo, (loggedInUser) => {
         renderForUser(loggedInUser);
       });

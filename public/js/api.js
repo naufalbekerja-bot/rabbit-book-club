@@ -1172,6 +1172,7 @@ window.RabbitUI = (() => {
         ...(options.headers || {}),
       },
       credentials: 'same-origin',
+      signal: options.signal,
       body: options.body ? JSON.stringify(options.body) : undefined,
     };
 
@@ -1653,6 +1654,7 @@ window.RabbitUI = (() => {
     notifUnread: 0,
     notifLatestId: 0,
     notifDocCleanup: null,
+    pollAbortCtrl: null,
     tickerTimer: null,
     tickerItems: [],
     tickerLatestId: 0,
@@ -1712,6 +1714,10 @@ window.RabbitUI = (() => {
       clearInterval(liveState.quoteTimer);
       liveState.quoteTimer = null;
     }
+    if (liveState.pollAbortCtrl) {
+      liveState.pollAbortCtrl.abort();
+      liveState.pollAbortCtrl = null;
+    }
     liveState.role = null;
     liveState.userId = null;
     liveState.notifItems = [];
@@ -1763,13 +1769,19 @@ window.RabbitUI = (() => {
     try {
       const endpoint =
         liveState.role === 'librarian' ? '/api/librarian/notifications' : '/api/club/notifications';
-      const res = await apiFetch(endpoint, { quiet: true });
+      const res = await apiFetch(endpoint, {
+        quiet: true,
+        signal: liveState.pollAbortCtrl ? liveState.pollAbortCtrl.signal : undefined,
+      });
+      if (!liveState.role) return;
       liveState.notifItems = res.notifications || [];
       liveState.notifUnread = Number(res.unread_count) || 0;
       liveState.notifLatestId = Number(res.latest_id) || 0;
       renderLibrarianNotifMarkup(document);
     } catch (err) {
-      if (err && err.status === 401) stopLiveActivityMonitors();
+      if (err && (err.name === 'AbortError' || err.status === 401 || err.status === 403)) {
+        if (err.status === 401) stopLiveActivityMonitors();
+      }
       // keep silent during background polling
     }
   }
@@ -1894,8 +1906,12 @@ window.RabbitUI = (() => {
       const isInitial = liveState.tickerLatestId === 0;
       const res = await apiFetch(
         `/api/club/activity-stream?sinceId=${encodeURIComponent(liveState.tickerLatestId)}&limit=10`,
-        { quiet: true }
+        {
+          quiet: true,
+          signal: liveState.pollAbortCtrl ? liveState.pollAbortCtrl.signal : undefined,
+        }
       );
+      if (!liveState.role) return;
       const incoming = res.events || [];
       if (res.latest_id && res.latest_id > liveState.tickerLatestId) {
         liveState.tickerLatestId = Number(res.latest_id);
@@ -1926,6 +1942,9 @@ window.RabbitUI = (() => {
 
   function startActiveTimersForRole(role) {
     if (document.visibilityState === 'hidden') return;
+    if (!liveState.pollAbortCtrl || liveState.pollAbortCtrl.signal.aborted) {
+      liveState.pollAbortCtrl = new AbortController();
+    }
     if (!liveState.notifTimer) {
       syncNotifications();
       liveState.notifTimer = setInterval(syncNotifications, 15000);
@@ -2749,6 +2768,42 @@ window.RabbitUI = (() => {
     `;
   }
 
+  let deferredPwaPrompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPwaPrompt = e;
+  });
+
+  async function openPwaInstallModal() {
+    const { t } = window.RabbitI18n;
+    if (deferredPwaPrompt) {
+      try {
+        deferredPwaPrompt.prompt();
+        await deferredPwaPrompt.userChoice;
+        deferredPwaPrompt = null;
+        return;
+      } catch {
+        // fallback to guide modal
+      }
+    }
+    const formatSteps = (str) => escapeHtml(str).replace(/\n/g, '<br/>');
+    openModal({
+      title: t('m_pwa_guide_title'),
+      bodyHtml: `
+        <div style="display:grid;gap:12px;">
+          <div class="card card-pad" style="background:var(--primary-soft);border-color:#bfe0cf;">
+            <strong style="display:block;margin-bottom:6px;color:var(--primary);">${escapeHtml(t('m_pwa_ios_title'))}</strong>
+            <div style="font-size:0.86rem;line-height:1.55;">${formatSteps(t('m_pwa_ios_steps'))}</div>
+          </div>
+          <div class="card card-pad">
+            <strong style="display:block;margin-bottom:6px;color:var(--primary);">${escapeHtml(t('m_pwa_android_title'))}</strong>
+            <div style="font-size:0.86rem;line-height:1.55;">${formatSteps(t('m_pwa_android_steps'))}</div>
+          </div>
+        </div>
+      `,
+    });
+  }
+
   function renderMobileSettingsView(user, { roleLabel, extraCardsHtml = '' } = {}) {
     const { t, renderLangToggle } = window.RabbitI18n;
     return `
@@ -2774,6 +2829,17 @@ window.RabbitUI = (() => {
             </div>
             ${renderLangToggle()}
           </div>
+
+          <button type="button" class="mobile-settings-btn" id="m-set-pwa-install">
+            <div class="mobile-settings-left">
+              <span class="mobile-settings-icon">${svgIcon('download', 18)}</span>
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">${escapeHtml(t('m_pwa_install_title'))}</div>
+                <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(t('m_pwa_install_sub'))}</div>
+              </div>
+            </div>
+            <span class="badge badge-green">${escapeHtml(t('m_pwa_install_btn'))}</span>
+          </button>
 
           <button type="button" class="mobile-settings-btn" id="m-set-password">
             <div class="mobile-settings-left">
@@ -2802,6 +2868,7 @@ window.RabbitUI = (() => {
   function bindMobileSettingsView(container, user, onLogout) {
     window.RabbitI18n.bindLangToggle(container);
     container.querySelector('#m-set-edit-profile')?.addEventListener('click', () => openEditProfileModal(user));
+    container.querySelector('#m-set-pwa-install')?.addEventListener('click', openPwaInstallModal);
     container.querySelector('#m-set-password')?.addEventListener('click', openChangePasswordModal);
     container.querySelector('#m-set-logout')?.addEventListener('click', async () => {
       stopLiveActivityMonitors();
@@ -3162,6 +3229,7 @@ window.RabbitUI = (() => {
     apiFetch,
     startLoading,
     stopLoading,
+    stopLiveActivityMonitors,
     flashLoader,
     initLazyReflections,
     resetLazyCount,
@@ -3188,6 +3256,7 @@ window.RabbitUI = (() => {
     renderMobileQuoteCompact,
     renderMobileSettingsView,
     bindMobileSettingsView,
+    openPwaInstallModal,
     renderCollapseCard,
     bindCollapseCards,
   };

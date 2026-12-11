@@ -5016,9 +5016,17 @@ body.has-live-ticker .global-loader {
   padding-top: 12px;
 }
 
-/* Mobile Screen Enter Animation */
+/* Mobile Screen Enter & Directional Switch Animations */
 .mobile-screen-enter {
   animation: rabbit-mobile-slide 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mobile-screen-slide-right {
+  animation: rabbit-slide-from-right 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mobile-screen-slide-left {
+  animation: rabbit-slide-from-left 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes rabbit-mobile-slide {
@@ -5029,6 +5037,28 @@ body.has-live-ticker .global-loader {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes rabbit-slide-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes rabbit-slide-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 
@@ -5087,10 +5117,11 @@ body.has-live-ticker .global-loader {
 }
 
 .mobile-switch-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #d94452;
+  background: #e11d48;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
   display: inline-block;
 }
 
@@ -5162,6 +5193,59 @@ body.has-live-ticker .global-loader {
   justify-content: center;
   gap: 3px;
   text-align: center;
+  color: #ffffff;
+  font-family: inherit;
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+
+button.mobile-hub-stat {
+  cursor: pointer;
+}
+
+button.mobile-hub-stat:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+button.mobile-hub-stat:active {
+  transform: scale(0.95);
+}
+
+/* Quick-pick book strip inside Student Log Modal */
+.quick-pick-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+}
+
+.quick-pick-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  max-width: 210px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.quick-pick-chip.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.quick-pick-chip-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mobile-hub-kpi strong,
@@ -5541,11 +5625,17 @@ body.has-live-ticker .global-loader {
   }
 
   .mobile-activity-popup {
-    bottom: calc(82px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(94px + env(safe-area-inset-bottom)) !important;
+    max-width: min(310px, calc(100vw - 28px)) !important;
+    transition: bottom 0.2s ease, transform 0.2s ease;
+  }
+
+  body:has(.global-loader.visible) .mobile-activity-popup {
+    bottom: calc(138px + env(safe-area-inset-bottom)) !important;
   }
 
   .global-loader {
-    bottom: calc(84px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(88px + env(safe-area-inset-bottom)) !important;
     left: 50% !important;
     right: auto !important;
     transform: translate(-50%, 14px) scale(0.96);

@@ -89,6 +89,7 @@ window.RabbitStudentView = (() => {
     const mqMobile = window.matchMedia('(max-width: 900px)');
     let mobileSwitch = sessionStorage.getItem('rabbit_student_mswitch') || 'literasi';
     let mobileView = sessionStorage.getItem('rabbit_student_mview') || 'hub';
+    let mobileSlideDir = '';
     const collapseState = {};
 
     let lastIsMobile = mqMobile.matches;
@@ -523,12 +524,35 @@ window.RabbitStudentView = (() => {
         state.books.find((b) => b.id === preselectedBookId) ||
         state.books.find((b) => b.status === 'reading') ||
         state.books[0];
+      const readingBooks = state.books.filter((b) => b.status === 'reading');
+      const quickPickBooks = readingBooks.length > 0 ? readingBooks : state.books.slice(0, 4);
 
       openModal({
         title: t('modal_log_reading'),
         bodyHtml: `
           <form id="log-form" class="form-grid">
             <div id="log-err" class="form-error" style="display:none"></div>
+            ${
+              !preselectedBookId && quickPickBooks.length > 1
+                ? `
+              <div class="field">
+                <label>${escapeHtml(t('m_quick_pick_reading'))}</label>
+                <div class="quick-pick-strip">
+                  ${quickPickBooks
+                    .map(
+                      (b) => `
+                    <button type="button" class="quick-pick-chip ${b.id === defaultBook.id ? 'is-active' : ''}" data-quick-pick-book="${b.id}">
+                      ${renderBookThumb(b.cover_image, b.title, true)}
+                      <span class="quick-pick-chip-title">${escapeHtml(b.title)}</span>
+                    </button>
+                  `
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+                : ''
+            }
             <div class="field">
               <label for="l-book">${escapeHtml(t('lbl_book'))}</label>
               <select id="l-book" class="select">
@@ -587,6 +611,17 @@ window.RabbitStudentView = (() => {
               });
               logStarCtrl.setRating(chosen.rating || 0);
             }
+            body.querySelectorAll('[data-quick-pick-book]').forEach((chip) => {
+              chip.classList.toggle('is-active', Number(chip.dataset.quickPickBook) === Number(bookSelect.value));
+            });
+          });
+
+          body.querySelectorAll('[data-quick-pick-book]').forEach((chip) => {
+            chip.addEventListener('click', () => {
+              bookSelect.value = chip.dataset.quickPickBook;
+              bookSelect.dispatchEvent(new Event('change'));
+              pageInput.focus();
+            });
           });
 
           const form = body.querySelector('#log-form');
@@ -1594,18 +1629,35 @@ window.RabbitStudentView = (() => {
         }
 
         // Hub view (Literasi / Aktivitas sliding switch + swipe surface)
+        const feedSeenKey = `rabbit_stu_feed_seen_${user.id}`;
+        const maxFeedId = feedPosts.reduce((mx, p) => Math.max(mx, Number(p.id) || 0), 0);
+        if (mobileSwitch === 'aktivitas') {
+          localStorage.setItem(feedSeenKey, String(maxFeedId));
+        }
+        const seenFeedId = Number(localStorage.getItem(feedSeenKey) || 0);
+        const hasFeedDot = mobileSwitch !== 'aktivitas' && maxFeedId > seenFeedId;
+        const slideCls =
+          mobileSlideDir === 'right'
+            ? 'mobile-screen-slide-right'
+            : mobileSlideDir === 'left'
+              ? 'mobile-screen-slide-left'
+              : 'mobile-screen-enter';
+        mobileSlideDir = '';
+        const streakUnit = stats.streak_days === 1 ? t('unit_day') : t('unit_days');
+
         return `
           ${renderMobileSwitchPill({
             activeSwitch: mobileSwitch,
             leftLabel: t('m_tab_literasi'),
             rightLabel: t('m_tab_aktivitas'),
+            rightDot: hasFeedDot,
           })}
           <div class="mobile-swipe-surface">
             ${
               mobileSwitch === 'aktivitas'
-                ? `<div class="mobile-screen-enter">${renderFeedSectionHtml()}</div>`
+                ? `<div class="${slideCls}">${renderFeedSectionHtml()}</div>`
                 : `
-                <div class="mobile-screen-enter">
+                <div class="${slideCls}">
                   <section class="card mobile-hub-summary">
                     <div class="mobile-hub-top">
                       <div>
@@ -1616,9 +1668,9 @@ window.RabbitStudentView = (() => {
                     </div>
                     <div class="progress-track" style="height:6px;margin-bottom:10px;"><div class="progress-fill" style="width:${monthlyPct}%"></div></div>
                     <div class="mobile-hub-stats">
-                      <div class="mobile-hub-stat"><strong>${stats.streak_days}h</strong><span>${escapeHtml(t('kpi_streak'))}</span></div>
-                      <div class="mobile-hub-stat"><strong>${stats.books_finished}</strong><span>${escapeHtml(t('kpi_books_finished'))}</span></div>
-                      <div class="mobile-hub-stat"><strong>${stats.total_pages_logged}</strong><span>${escapeHtml(t('kpi_total_pages'))}</span></div>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="streak"><strong>${stats.streak_days} ${escapeHtml(streakUnit)}</strong><span>${escapeHtml(t('kpi_streak'))}</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="finished"><strong>${stats.books_finished}</strong><span>${escapeHtml(t('kpi_books_finished'))}</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="pages"><strong>${stats.total_pages_logged}</strong><span>${escapeHtml(t('kpi_total_pages'))}</span></button>
                     </div>
                   </section>
                   ${renderMobileMenuGrid({ title: t('m_menu_title'), items: studentMenuItems })}
@@ -1709,6 +1761,7 @@ window.RabbitStudentView = (() => {
         bindMobileSwitchAndSwipe(root, {
           getActive: () => mobileSwitch,
           onSwitch: (next) => {
+            mobileSlideDir = next === 'aktivitas' ? 'right' : 'left';
             mobileSwitch = next;
             sessionStorage.setItem('rabbit_student_mswitch', mobileSwitch);
             draw();
@@ -1717,6 +1770,20 @@ window.RabbitStudentView = (() => {
         bindCollapseCards(root, collapseState);
         root.querySelector('#m-btn-back-home')?.addEventListener('click', () => setStudentMobileView('hub'));
         root.querySelector('#m-btn-add-book-inline')?.addEventListener('click', () => openBookModal());
+        root.querySelectorAll('[data-m-kpi]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const kpi = btn.dataset.mKpi;
+            if (kpi === 'streak') {
+              collapseState.m_stu_habit = true;
+              return setStudentMobileView('badges');
+            }
+            if (kpi === 'finished') {
+              shelfFilter = 'finished';
+              return setStudentMobileView('books');
+            }
+            if (kpi === 'pages') return setStudentMobileView('logs');
+          });
+        });
         root.querySelectorAll('[data-m-tile]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const tileId = btn.dataset.mTile;
