@@ -843,28 +843,59 @@ window.RabbitUI = (() => {
         const [targetType, targetIdStr] = String(key || '').split(':');
         const targetId = Number(targetIdStr);
         if (!targetType || !targetId) return;
+        if (btn.dataset.likeBusy === '1') return;
+        btn.dataset.likeBusy = '1';
+
+        const p = postMap.get(key);
+        const prevLiked = p ? Boolean(p.liked_by_me) : btn.classList.contains('liked');
+        const prevCount = p ? Number(p.likes_count) || 0 : 0;
+        const paintLike = (liked, count, animate) => {
+          btn.classList.toggle('liked', liked);
+          btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
+          btn.classList.remove('pop');
+          if (animate) {
+            void btn.offsetWidth;
+            btn.classList.add('pop');
+          }
+          btn.innerHTML = `
+            ${svgHeartIcon(liked, 15)}
+            <span>${escapeHtml(liked ? t('btn_liked') : t('btn_like'))}</span>
+            ${count > 0 ? `<span data-like-count="1">(${count})</span>` : '<span data-like-count="1" style="display:none">(0)</span>'}
+          `;
+        };
+
+        // Optimistic UI: update instantly, reconcile with the server response afterwards
+        const optimisticLiked = !prevLiked;
+        const optimisticCount = Math.max(0, prevCount + (optimisticLiked ? 1 : -1));
+        if (p) {
+          p.liked_by_me = optimisticLiked;
+          p.likes_count = optimisticCount;
+        }
+        paintLike(optimisticLiked, optimisticCount, optimisticLiked);
+
         try {
           const res = await apiFetch(`/api/club/activities/${encodeURIComponent(targetType)}/${targetId}/like`, {
             method: 'POST',
             quiet: true,
           });
-          const p = postMap.get(key);
+          const serverLiked = Boolean(res.liked);
+          const serverCount = Number(res.likes_count) || 0;
           if (p) {
-            p.liked_by_me = Boolean(res.liked);
-            p.likes_count = Number(res.likes_count) || 0;
+            p.liked_by_me = serverLiked;
+            p.likes_count = serverCount;
           }
-          btn.classList.toggle('liked', Boolean(res.liked));
-          btn.setAttribute('aria-pressed', res.liked ? 'true' : 'false');
-          btn.classList.remove('pop');
-          void btn.offsetWidth;
-          if (res.liked) btn.classList.add('pop');
-          btn.innerHTML = `
-            ${svgHeartIcon(Boolean(res.liked), 15)}
-            <span>${escapeHtml(res.liked ? t('btn_liked') : t('btn_like'))}</span>
-            ${res.likes_count > 0 ? `<span data-like-count="1">(${res.likes_count})</span>` : '<span data-like-count="1" style="display:none">(0)</span>'}
-          `;
+          if (serverLiked !== optimisticLiked || serverCount !== optimisticCount) {
+            paintLike(serverLiked, serverCount, false);
+          }
         } catch (err) {
+          if (p) {
+            p.liked_by_me = prevLiked;
+            p.likes_count = prevCount;
+          }
+          paintLike(prevLiked, prevCount, false);
           showToast(err.message, true);
+        } finally {
+          btn.dataset.likeBusy = '0';
         }
       });
     });

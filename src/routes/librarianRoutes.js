@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const ExcelJS = require('exceljs');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts, canSeeDemoData } = require('../db');
-const { computeStudentStats, shiftDateISO, getUserMedalsMap } = require('../stats');
+const { computeStudentStats, computeStatsForUsers, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
   getSchoolLeaderboards,
@@ -92,20 +92,34 @@ function createLibrarianRoutes(db, authMiddleware) {
 
     const classSet = new Set();
 
+    // Batch-load stats + current book for ALL students in a few grouped queries (instead of ~6 queries per student)
+    const studentIds = students.map((s) => s.id);
+    const [statsMap, currentBookRows] = await Promise.all([
+      computeStatsForUsers(db, studentIds),
+      studentIds.length
+        ? db.all(
+            `SELECT user_id, id, title, author, total_pages, current_page, status, cover_color, cover_image, updated_at
+             FROM books
+             WHERE user_id IN (${studentIds.map(() => '?').join(',')})
+             ORDER BY user_id ASC, CASE status WHEN 'reading' THEN 0 WHEN 'finished' THEN 1 ELSE 2 END, updated_at DESC, id DESC`,
+            ...studentIds
+          )
+        : Promise.resolve([]),
+    ]);
+    const currentBookByUser = new Map();
+    for (const bk of currentBookRows) {
+      const uid = Number(bk.user_id);
+      if (!currentBookByUser.has(uid)) {
+        const { user_id: _omit, ...bookFields } = bk;
+        currentBookByUser.set(uid, bookFields);
+      }
+    }
+
     const roster = await Promise.all(
       students.map(async (student) => {
         if (student.grade_class) classSet.add(student.grade_class);
-        const [stats, currentBook] = await Promise.all([
-          computeStudentStats(db, student.id),
-          db.get(
-            `SELECT id, title, author, total_pages, current_page, status, cover_color, cover_image, updated_at
-             FROM books
-             WHERE user_id = ?
-             ORDER BY CASE status WHEN 'reading' THEN 0 WHEN 'finished' THEN 1 ELSE 2 END, updated_at DESC, id DESC
-             LIMIT 1`,
-            student.id
-          ),
-        ]);
+        const stats = statsMap.get(Number(student.id));
+        const currentBook = currentBookByUser.get(Number(student.id)) || null;
 
         if (stats.logs_this_week > 0) activeThisWeek++;
         totalPagesLogged += stats.total_pages_logged;
@@ -1737,10 +1751,11 @@ function createLibrarianRoutes(db, authMiddleware) {
 
     const isElementary = isElementaryClass(canonicalName, teacherClassSet);
 
+    const classStatsMap = await computeStatsForUsers(db, studentsRaw.map((st) => st.id));
     const students = await Promise.all(
       studentsRaw.map(async (st) => {
         const [stats, currentBook] = await Promise.all([
-          computeStudentStats(db, st.id),
+          Promise.resolve(classStatsMap.get(Number(st.id))),
           db.get(
             `SELECT id, title, author, total_pages, current_page, status, cover_color, cover_image
              FROM books

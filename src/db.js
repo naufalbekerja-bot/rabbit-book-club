@@ -89,13 +89,18 @@ function createSqliteAdapter(dbPath) {
   };
 }
 
+const DB_SCHEMA_VERSION = '20261213-1';
+
 function createPostgresAdapter(connectionString) {
   const { Pool } = require('pg');
   const isLocal = /localhost|127\.0\.0\.1/i.test(connectionString);
   const pool = new Pool({
     connectionString,
     ssl: isLocal ? false : { rejectUnauthorized: false },
-    max: 5,
+    max: 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+    keepAlive: true,
   });
 
   return {
@@ -725,6 +730,16 @@ async function initDatabase(options = {}) {
   let db;
   if (databaseUrl) {
     db = createPostgresAdapter(databaseUrl);
+    // Fast path for serverless cold starts: when this exact schema/migration version was already applied,
+    // skip ~100+ DDL/migration round-trips. BUMP DB_SCHEMA_VERSION whenever schema or migrations change.
+    let alreadyReady = false;
+    try {
+      const row = await db.get("SELECT value FROM settings WHERE key = 'schema_ready_version'");
+      alreadyReady = Boolean(row && row.value === DB_SCHEMA_VERSION);
+    } catch {
+      alreadyReady = false;
+    }
+    if (alreadyReady) return db;
     await initPostgresSchema(db);
   } else {
     const dbPath = options.dbPath || process.env.RABBIT_DB_PATH || DEFAULT_DB_PATH;
@@ -738,6 +753,10 @@ async function initDatabase(options = {}) {
     await ensureInitialActivityEvents(db);
   }
   await ensureSocialAndDemoState(db, { seedDemo });
+
+  if (databaseUrl) {
+    await setSetting(db, 'schema_ready_version', DB_SCHEMA_VERSION);
+  }
 
   return db;
 }

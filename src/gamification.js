@@ -100,7 +100,31 @@ async function getStudentClanMembership(db, userId) {
 /**
  * Batch-compute student reading totals for a period ('week' | 'month' | 'all').
  */
+const periodMetricsCache = new Map();
+const PERIOD_METRICS_TTL_MS = 10000;
+
+/**
+ * Cached wrapper (Postgres/serverless only): leaderboards call this several times per request and
+ * across concurrent users; a 10s TTL removes dozens of redundant round-trips. SQLite (tests/local) is never cached.
+ */
 async function getAllStudentsPeriodMetrics(db, rawPeriod = 'month', viewerUser = null) {
+  if (!db || db.dialect !== 'postgres') {
+    return computeAllStudentsPeriodMetrics(db, rawPeriod, viewerUser);
+  }
+  const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
+  const key = `${normalizePeriod(rawPeriod)}|${showDemo ? 1 : 0}`;
+  const now = Date.now();
+  const hit = periodMetricsCache.get(key);
+  if (hit && now - hit.at < PERIOD_METRICS_TTL_MS) return hit.promise;
+  const promise = computeAllStudentsPeriodMetrics(db, rawPeriod, viewerUser).catch((err) => {
+    periodMetricsCache.delete(key);
+    throw err;
+  });
+  periodMetricsCache.set(key, { at: now, promise });
+  return promise;
+}
+
+async function computeAllStudentsPeriodMetrics(db, rawPeriod = 'month', viewerUser = null) {
   const { period, startDate } = getPeriodBounds(rawPeriod);
   const showDemo = viewerUser ? canSeeDemoData(viewerUser) : true;
   const teacherClassSet = await getTeacherClassSet(db, viewerUser);

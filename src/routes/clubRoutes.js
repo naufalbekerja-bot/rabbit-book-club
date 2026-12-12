@@ -227,24 +227,27 @@ function createClubRoutes(db, authMiddleware) {
       return res.status(403).json({ error: 'Activity is not accessible.' });
     }
 
-    if (targetType === 'reading_log' && req.user.role === 'student' && Number(target.owner_id) !== Number(req.user.id)) {
-      const [myMember, authorMember] = await Promise.all([
-        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id),
-        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', target.owner_id),
-      ]);
-      if (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id)) {
-        return res.status(403).json({ error: 'You can only like activities within your own Klan.' });
-      }
+    const needsClanCheck =
+      targetType === 'reading_log' && req.user.role === 'student' && Number(target.owner_id) !== Number(req.user.id);
+    const showDemo = canSeeDemoData(req.user);
+
+    // Independent lookups run in parallel (1 round-trip instead of 3 sequential ones)
+    const [myMember, authorMember, existing] = await Promise.all([
+      needsClanCheck ? db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id) : null,
+      needsClanCheck ? db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', target.owner_id) : null,
+      db.get(
+        'SELECT id FROM activity_likes WHERE target_type = ? AND target_id = ? AND user_id = ?',
+        targetType,
+        targetId,
+        req.user.id
+      ),
+    ]);
+    if (needsClanCheck && (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id))) {
+      return res.status(403).json({ error: 'You can only like activities within your own Klan.' });
     }
 
-    const existing = await db.get(
-      'SELECT id FROM activity_likes WHERE target_type = ? AND target_id = ? AND user_id = ?',
-      targetType,
-      targetId,
-      req.user.id
-    );
-
     let liked = false;
+    const pending = [];
     if (existing) {
       await db.run('DELETE FROM activity_likes WHERE id = ?', existing.id);
       liked = false;
@@ -260,26 +263,30 @@ function createClubRoutes(db, authMiddleware) {
       liked = true;
       const bookTitle = target.book_title || 'aktivitas membaca';
       if (Number(target.owner_id) !== Number(req.user.id)) {
-        await recordActivity(db, {
-          user: req.user,
-          eventType: 'activity_like',
-          targetId,
-          targetTitle: bookTitle,
-          messageId: `${req.user.full_name} menyukai aktivitas bacaan "${bookTitle}"`,
-          messageEn: `${req.user.full_name} liked reading activity "${bookTitle}"`,
-        });
+        pending.push(
+          recordActivity(db, {
+            user: req.user,
+            eventType: 'activity_like',
+            targetId,
+            targetTitle: bookTitle,
+            messageId: `${req.user.full_name} menyukai aktivitas bacaan "${bookTitle}"`,
+            messageEn: `${req.user.full_name} liked reading activity "${bookTitle}"`,
+          })
+        );
       }
     }
 
-    const showDemo = canSeeDemoData(req.user);
-    const cntRow = await db.get(
-      `SELECT COUNT(*) AS cnt
-       FROM activity_likes al
-       JOIN users u ON u.id = al.user_id
-       WHERE al.target_type = ? AND al.target_id = ? ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}`,
-      targetType,
-      targetId
-    );
+    const [cntRow] = await Promise.all([
+      db.get(
+        `SELECT COUNT(*) AS cnt
+         FROM activity_likes al
+         JOIN users u ON u.id = al.user_id
+         WHERE al.target_type = ? AND al.target_id = ? ${showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0'}`,
+        targetType,
+        targetId
+      ),
+      ...pending,
+    ]);
     return res.json({
       ok: true,
       target_type: targetType,

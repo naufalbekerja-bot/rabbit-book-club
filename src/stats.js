@@ -84,15 +84,16 @@ function computeStreakFromSet(dateSet, today) {
   return streakDays;
 }
 
-async function computeStudentStats(db, userId) {
-  const today = todayISO();
-  const weekStart = shiftDateISO(today, -6);
-
-  const bookRows = await db.all(
-    'SELECT status, total_pages, current_page FROM books WHERE user_id = ?',
-    userId
-  );
-
+function assembleStudentStats({
+  today,
+  weekStart,
+  monthStart,
+  bookRows = [],
+  logSummary = {},
+  distinctDates = [],
+  weekLogs = [],
+  visitSummary = {},
+}) {
   let booksReading = 0;
   let booksFinished = 0;
   let booksWant = 0;
@@ -102,34 +103,6 @@ async function computeStudentStats(db, userId) {
     else if (b.status === 'want_to_read') booksWant++;
   }
 
-  const monthStart = `${today.slice(0, 7)}-01`;
-
-  const logSummary =
-    (await db.get(
-      `SELECT
-         COALESCE(SUM(pages_read), 0) AS total_pages_logged,
-         COUNT(*) AS total_logs,
-         MAX(log_date) AS last_log_date,
-         COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_week,
-         COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week,
-         COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month,
-         COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS review_count,
-         COALESCE(SUM(CASE WHEN activity_mode = 'library_visit' THEN 1 ELSE 0 END), 0) AS library_visit_count
-       FROM reading_logs
-       WHERE user_id = ?`,
-      weekStart,
-      weekStart,
-      monthStart,
-      userId
-    )) || {};
-
-  const distinctDates = (
-    await db.all(
-      'SELECT DISTINCT log_date FROM reading_logs WHERE user_id = ? ORDER BY log_date DESC',
-      userId
-    )
-  ).map((r) => r.log_date);
-
   const dateSet = new Set(distinctDates);
 
   let streakDays = 0;
@@ -138,15 +111,6 @@ async function computeStudentStats(db, userId) {
     streakDays++;
     cursor = shiftDateISO(cursor, -1);
   }
-
-  const weekLogs = await db.all(
-    `SELECT log_date, COALESCE(SUM(pages_read), 0) AS pages
-     FROM reading_logs
-     WHERE user_id = ? AND log_date >= ?
-     GROUP BY log_date`,
-    userId,
-    weekStart
-  );
 
   const pagesByDate = new Map(weekLogs.map((r) => [r.log_date, Number(r.pages) || 0]));
   const weeklyActivity = [];
@@ -161,14 +125,6 @@ async function computeStudentStats(db, userId) {
       isToday: d === today,
     });
   }
-
-  const visitSummary =
-    (await db.get(
-      `SELECT COUNT(*) AS visits_count, COALESCE(SUM(points), 0) AS visit_points
-       FROM class_library_visit_attendees
-       WHERE user_id = ?`,
-      userId
-    )) || {};
 
   const totalPagesLogged = Number(logSummary.total_pages_logged) || 0;
   const totalLogs = Number(logSummary.total_logs) || 0;
@@ -213,10 +169,166 @@ async function computeStudentStats(db, userId) {
   };
 }
 
+async function computeStudentStats(db, userId) {
+  const today = todayISO();
+  const weekStart = shiftDateISO(today, -6);
+  const monthStart = `${today.slice(0, 7)}-01`;
+
+  // All 5 lookups are independent -> run in parallel (1 round-trip depth instead of 5)
+  const [bookRows, logSummary, dateRows, weekLogs, visitSummary] = await Promise.all([
+    db.all('SELECT status, total_pages, current_page FROM books WHERE user_id = ?', userId),
+    db.get(
+      `SELECT
+         COALESCE(SUM(pages_read), 0) AS total_pages_logged,
+         COUNT(*) AS total_logs,
+         MAX(log_date) AS last_log_date,
+         COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_week,
+         COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week,
+         COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month,
+         COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS review_count,
+         COALESCE(SUM(CASE WHEN activity_mode = 'library_visit' THEN 1 ELSE 0 END), 0) AS library_visit_count
+       FROM reading_logs
+       WHERE user_id = ?`,
+      weekStart,
+      weekStart,
+      monthStart,
+      userId
+    ),
+    db.all('SELECT DISTINCT log_date FROM reading_logs WHERE user_id = ? ORDER BY log_date DESC', userId),
+    db.all(
+      `SELECT log_date, COALESCE(SUM(pages_read), 0) AS pages
+       FROM reading_logs
+       WHERE user_id = ? AND log_date >= ?
+       GROUP BY log_date`,
+      userId,
+      weekStart
+    ),
+    db.get(
+      `SELECT COUNT(*) AS visits_count, COALESCE(SUM(points), 0) AS visit_points
+       FROM class_library_visit_attendees
+       WHERE user_id = ?`,
+      userId
+    ),
+  ]);
+
+  return assembleStudentStats({
+    today,
+    weekStart,
+    monthStart,
+    bookRows,
+    logSummary: logSummary || {},
+    distinctDates: dateRows.map((r) => r.log_date),
+    weekLogs,
+    visitSummary: visitSummary || {},
+  });
+}
+
+/**
+ * Batch version: computes stats for MANY users with only 5 grouped queries total
+ * (instead of 5 queries per user). Returns Map<userId, stats>.
+ */
+async function computeStatsForUsers(db, userIds = []) {
+  const ids = Array.from(new Set((userIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0)));
+  const result = new Map();
+  if (!ids.length) return result;
+
+  const today = todayISO();
+  const weekStart = shiftDateISO(today, -6);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const ph = ids.map(() => '?').join(',');
+
+  const [bookRows, logRows, dateRows, weekRows, visitRows] = await Promise.all([
+    db.all(`SELECT user_id, status, total_pages, current_page FROM books WHERE user_id IN (${ph})`, ...ids),
+    db.all(
+      `SELECT user_id,
+              COALESCE(SUM(pages_read), 0) AS total_pages_logged,
+              COUNT(*) AS total_logs,
+              MAX(log_date) AS last_log_date,
+              COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_week,
+              COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week,
+              COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month,
+              COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS review_count,
+              COALESCE(SUM(CASE WHEN activity_mode = 'library_visit' THEN 1 ELSE 0 END), 0) AS library_visit_count
+       FROM reading_logs
+       WHERE user_id IN (${ph})
+       GROUP BY user_id`,
+      weekStart,
+      weekStart,
+      monthStart,
+      ...ids
+    ),
+    db.all(`SELECT DISTINCT user_id, log_date FROM reading_logs WHERE user_id IN (${ph})`, ...ids),
+    db.all(
+      `SELECT user_id, log_date, COALESCE(SUM(pages_read), 0) AS pages
+       FROM reading_logs
+       WHERE user_id IN (${ph}) AND log_date >= ?
+       GROUP BY user_id, log_date`,
+      ...ids,
+      weekStart
+    ),
+    db.all(
+      `SELECT user_id, COUNT(*) AS visits_count, COALESCE(SUM(points), 0) AS visit_points
+       FROM class_library_visit_attendees
+       WHERE user_id IN (${ph})
+       GROUP BY user_id`,
+      ...ids
+    ),
+  ]);
+
+  const groupRows = (rows) => {
+    const m = new Map();
+    for (const r of rows) {
+      const k = Number(r.user_id);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(r);
+    }
+    return m;
+  };
+  const booksBy = groupRows(bookRows);
+  const datesBy = groupRows(dateRows);
+  const weekBy = groupRows(weekRows);
+  const logBy = new Map(logRows.map((r) => [Number(r.user_id), r]));
+  const visitBy = new Map(visitRows.map((r) => [Number(r.user_id), r]));
+
+  for (const id of ids) {
+    result.set(
+      id,
+      assembleStudentStats({
+        today,
+        weekStart,
+        monthStart,
+        bookRows: booksBy.get(id) || [],
+        logSummary: logBy.get(id) || {},
+        distinctDates: (datesBy.get(id) || []).map((r) => r.log_date),
+        weekLogs: weekBy.get(id) || [],
+        visitSummary: visitBy.get(id) || {},
+      })
+    );
+  }
+  return result;
+}
+
 /**
  * Batch-compute highest earned medal ('gold' | 'silver' | 'bronze' | null) per user ID.
  */
+const medalsCache = { at: 0, promise: null };
+const MEDALS_TTL_MS = 10000;
+
 async function getUserMedalsMap(db) {
+  if (db && db.dialect === 'postgres') {
+    const now = Date.now();
+    if (medalsCache.promise && now - medalsCache.at < MEDALS_TTL_MS) return medalsCache.promise;
+    medalsCache.at = now;
+    medalsCache.promise = computeUserMedalsMap(db).catch((err) => {
+      medalsCache.promise = null;
+      throw err;
+    });
+    return medalsCache.promise;
+  }
+  return computeUserMedalsMap(db);
+}
+
+async function computeUserMedalsMap(db) {
   const today = todayISO();
   const monthStart = `${today.slice(0, 7)}-01`;
 
@@ -271,5 +383,6 @@ module.exports = {
   evaluateTieredBadges,
   shiftDateISO,
   computeStudentStats,
+  computeStatsForUsers,
   getUserMedalsMap,
 };

@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, todayISO, validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts } = require('../db');
-const { computeStudentStats, getUserMedalsMap } = require('../stats');
+const { computeStudentStats, computeStatsForUsers, getUserMedalsMap } = require('../stats');
 const { getElementaryClassLeaderboard, getTeacherLeaderboards } = require('../gamification');
 const { attachPersonalReadingRoutes } = require('./personalRoutes');
 
@@ -108,10 +108,11 @@ function createTeacherRoutes(db, authMiddleware) {
       gradeClass
     );
 
+    const rosterStatsMap = await computeStatsForUsers(db, students.map((s) => s.id));
     const studentRoster = await Promise.all(
       students.map(async (s) => {
         const [stats, latestLog, todayLogs, latestBook] = await Promise.all([
-          computeStudentStats(db, s.id),
+          Promise.resolve(rosterStatsMap.get(Number(s.id))),
           db.get(
             `SELECT l.log_date, l.mood_reaction, l.activity_mode, l.pages_read, b.title AS book_title
              FROM reading_logs l

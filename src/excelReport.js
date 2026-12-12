@@ -1,6 +1,6 @@
 const ExcelJS = require('exceljs');
 const JSZip = require('jszip');
-const { computeStudentStats, shiftDateISO } = require('./stats');
+const { computeStudentStats, computeStatsForUsers, shiftDateISO } = require('./stats');
 const { todayISO, canSeeDemoData } = require('./db');
 const {
   getClanLeaderboards,
@@ -260,10 +260,11 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
      ORDER BY grade_class ASC, LOWER(full_name) ASC`
   );
 
+  const exportStatsMap = await computeStatsForUsers(db, students.map((s) => s.id));
   const studentRows = await Promise.all(
     students.map(async (s) => {
       const [stats, currentBook, recent30] = await Promise.all([
-        computeStudentStats(db, s.id),
+        Promise.resolve(exportStatsMap.get(Number(s.id))),
         db.get(
           `SELECT title, author, current_page, total_pages, status, book_source
            FROM books
