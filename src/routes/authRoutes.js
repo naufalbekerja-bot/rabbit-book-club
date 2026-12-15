@@ -108,11 +108,22 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
     );
 
     const newUser = await db.get(
-      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, COALESCE(is_demo, 0) AS is_demo, COALESCE(onboarding_seen, 0) AS onboarding_seen, created_at
+      `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image,
+              monthly_goal_pages,
+              COALESCE(daily_goal_pages, 15) AS daily_goal_pages,
+              COALESCE(weekly_goal_pages, 100) AS weekly_goal_pages,
+              COALESCE(monthly_goal_books, 2) AS monthly_goal_books,
+              COALESCE(yearly_goal_books, 24) AS yearly_goal_books,
+              COALESCE(is_demo, 0) AS is_demo, COALESCE(onboarding_seen, 0) AS onboarding_seen, created_at
        FROM users WHERE id = ?`,
       result.lastInsertRowid
     );
     if (newUser) {
+      newUser.monthly_goal_pages = Number(newUser.monthly_goal_pages) || 200;
+      newUser.daily_goal_pages = Number(newUser.daily_goal_pages) || 15;
+      newUser.weekly_goal_pages = Number(newUser.weekly_goal_pages) || 100;
+      newUser.monthly_goal_books = Number(newUser.monthly_goal_books) || 2;
+      newUser.yearly_goal_books = Number(newUser.yearly_goal_books) || 24;
       newUser.is_demo = Number(newUser.is_demo) || 0;
       newUser.onboarding_seen = Number(newUser.onboarding_seen) || 0;
     }
@@ -150,6 +161,10 @@ function createAuthRoutes(db, sessionSecret, authMiddleware) {
       avatar_color: userRow.avatar_color,
       avatar_image: userRow.avatar_image || '',
       monthly_goal_pages: Number(userRow.monthly_goal_pages) || 200,
+      daily_goal_pages: Number(userRow.daily_goal_pages) || 15,
+      weekly_goal_pages: Number(userRow.weekly_goal_pages) || 100,
+      monthly_goal_books: Number(userRow.monthly_goal_books) || 2,
+      yearly_goal_books: Number(userRow.yearly_goal_books) || 24,
       is_demo: Number(userRow.is_demo) || 0,
       onboarding_seen: Number(userRow.onboarding_seen) || 0,
       created_at: userRow.created_at,

@@ -29,6 +29,9 @@ window.RabbitTeacherView = (() => {
     openSubModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderReadingTargetsPanel,
+    renderTeacherClassTargetPanel,
+    openReadingTargetsModal,
     renderMedalBadge,
     renderTieredBadgesSection,
     renderHeroIllustration,
@@ -1134,42 +1137,27 @@ window.RabbitTeacherView = (() => {
       });
     }
 
-    function openPersonalGoalModal() {
-      const curGoal = Number(data.teacher?.monthly_goal_pages || user.monthly_goal_pages) || 200;
-      openModal({
-        title: t('goal_modal_title'),
-        bodyHtml: `
-          <form id="t-goal-form" class="form-grid">
-            <div id="tg-err" class="form-error" style="display:none"></div>
-            <div class="field">
-              <label for="tg-pages-input">${escapeHtml(t('goal_input_lbl'))}</label>
-              <input id="tg-pages-input" class="input" type="number" min="50" max="5000" step="10" required value="${curGoal}" />
-            </div>
-            <div style="display:flex;justify-content:flex-end;">
-              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
-            </div>
-          </form>
-        `,
-        onMount: (body, close) => {
-          const errBox = body.querySelector('#tg-err');
-          body.querySelector('#t-goal-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            errBox.style.display = 'none';
-            try {
-              const goalVal = Number.parseInt(body.querySelector('#tg-pages-input').value, 10);
-              const res = await apiFetch('/api/teacher/personal/goal', {
-                method: 'PATCH',
-                body: { monthly_goal_pages: goalVal },
-              });
-              user.monthly_goal_pages = res.monthly_goal_pages;
-              showToast(t('goal_saved_toast'));
-              close();
-              await load();
-            } catch (err) {
-              errBox.textContent = err.message;
-              errBox.style.display = 'block';
-            }
-          });
+    function openPersonalTargetsModal() {
+      const targets = data.personal_targets || data.teacher || user;
+      openReadingTargetsModal({
+        mode: 'personal',
+        endpoint: '/api/teacher/personal/goal',
+        initialTargets: targets,
+        onSaved: async (res) => {
+          Object.assign(user, res);
+          await load();
+        },
+      });
+    }
+
+    function openClassTargetsModal() {
+      openReadingTargetsModal({
+        mode: 'class',
+        endpoint: '/api/teacher/class-target',
+        initialTargets: data.class_target || {},
+        gradeClass: data.grade_class || user.grade_class,
+        onSaved: async () => {
+          await load();
         },
       });
     }
@@ -1525,6 +1513,15 @@ window.RabbitTeacherView = (() => {
                   </div>
                 </div>
               </div>
+
+              ${renderReadingTargetsPanel({
+                title: t('target_panel_title'),
+                subtitle: t('target_panel_sub'),
+                targets: data.personal_targets || data.teacher || user,
+                stats: myStats,
+                editButtonId: 'btn-t-edit-goal-panel',
+                compact: isMobile,
+              })}
 
               ${renderTieredBadgesSection({
                 title: t('badges_title'),
@@ -2186,7 +2183,12 @@ window.RabbitTeacherView = (() => {
 
           ${
             activeTab === 'selasa'
-              ? `${renderCheckinSectionHtml()}${renderSelasaSessionsHtml()}`
+              ? `${renderTeacherClassTargetPanel({
+                  gradeClass: grade_class,
+                  classTarget: data.class_target || {},
+                  summary: data.class_target_summary || {},
+                  editButtonId: 'btn-t-edit-class-goal',
+                })}${renderCheckinSectionHtml()}${renderSelasaSessionsHtml()}`
               : activeTab === 'my-reading'
                 ? renderMyReadingSectionHtml()
                 : activeTab === 'teacher-feed'
@@ -2206,6 +2208,7 @@ window.RabbitTeacherView = (() => {
         { id: 'cart', icon: 'cart', label: t('m_menu_t_cart'), badge: cart_books.length || null },
         { id: 'wall', icon: 'trophy', label: t('m_menu_t_wall') },
         { id: 'my-reading', icon: 'award', label: t('m_menu_t_my_reading') },
+        { id: 'class-target', icon: 'target', label: t('target_class_edit_btn') },
         { id: 'teacher-feed', icon: 'message', label: t('m_menu_t_feed'), badge: teacherFeed.length || null },
         { id: 'receipt', icon: 'file', label: t('m_menu_t_receipt') },
       ];
@@ -2267,6 +2270,19 @@ window.RabbitTeacherView = (() => {
             <div class="mobile-screen-enter">
               ${renderMobileSubpageBar(t('m_menu_t_feed'))}
               ${renderTeacherFeedSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'class-target') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('target_class_panel_title', { cls: grade_class || '-' }))}
+              ${renderTeacherClassTargetPanel({
+                gradeClass: grade_class,
+                classTarget: data.class_target || {},
+                summary: data.class_target_summary || {},
+                editButtonId: 'btn-t-edit-class-goal',
+              })}
             </div>
           `;
         }
@@ -2476,7 +2492,9 @@ window.RabbitTeacherView = (() => {
       root.querySelector('#btn-t-add-student')?.addEventListener('click', openAddStudentModal);
       root.querySelector('#btn-t-hero-log-personal')?.addEventListener('click', () => openPersonalLogModal());
       root.querySelector('#btn-t-hero-add-personal')?.addEventListener('click', () => openPersonalBookModal());
-      root.querySelector('#btn-t-edit-goal')?.addEventListener('click', openPersonalGoalModal);
+      root.querySelector('#btn-t-edit-goal')?.addEventListener('click', openPersonalTargetsModal);
+      root.querySelector('#btn-t-edit-goal-panel')?.addEventListener('click', openPersonalTargetsModal);
+      root.querySelector('#btn-t-edit-class-goal')?.addEventListener('click', openClassTargetsModal);
 
       if ((!isMobile && activeTab === 'selasa') || (isMobile && (mobileView === 'selasa' || mobileView === 'checkin'))) {
         root.querySelector('#btn-t-toggle-checkin')?.addEventListener('click', () => {

@@ -273,6 +273,46 @@ async function getSchoolLeaderboards(db, { period = 'month', limit = 10, viewerU
   };
 }
 
+/**
+ * Rank all students within a single specific class (e.g. a student's own class).
+ */
+async function getStudentClassLeaderboard(db, gradeClass, rawPeriod = 'month', viewerUser = null) {
+  const metrics = await getAllStudentsPeriodMetrics(db, rawPeriod, viewerUser);
+  const cleanCls = String(gradeClass || '').trim();
+  const key = cleanCls.toLowerCase();
+  const classmates = key
+    ? metrics.rows.filter((s) => String(s.grade_class || '').trim().toLowerCase() === key)
+    : [];
+  const ranked = [...classmates]
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.pages_read - a.pages_read ||
+        b.books_finished - a.books_finished ||
+        b.logs_count - a.logs_count ||
+        a.full_name.localeCompare(b.full_name)
+    )
+    .map((st, idx) => ({
+      rank: idx + 1,
+      id: Number(st.id),
+      full_name: st.full_name,
+      username: st.username,
+      grade_class: st.grade_class,
+      avatar_color: st.avatar_color,
+      avatar_image: st.avatar_image || '',
+      medal: st.medal || null,
+      pages_read: st.pages_read,
+      points: st.points || 0,
+      books_finished: st.books_finished,
+      logs_count: st.logs_count,
+    }));
+  return {
+    period: metrics.period,
+    grade_class: cleanCls || '-',
+    students: ranked,
+  };
+}
+
 async function getClanMemberLeaderboards(db, clanId, period = 'month', viewerUser = null) {
   const metrics = await getAllStudentsPeriodMetrics(db, period, viewerUser);
   const members = metrics.rows.filter((s) => s.clan_id === Number(clanId));
@@ -766,6 +806,7 @@ module.exports = {
   getStudentClanMembership,
   getAllStudentsPeriodMetrics,
   getSchoolLeaderboards,
+  getStudentClassLeaderboard,
   getClanLeaderboards,
   getClanMemberLeaderboards,
   getElementaryClassLeaderboard,

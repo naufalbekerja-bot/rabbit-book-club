@@ -7,7 +7,6 @@ const { computeStudentStats, computeStatsForUsers, shiftDateISO, getUserMedalsMa
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
   getSchoolLeaderboards,
-  getClanLeaderboards,
   getElementaryClassLeaderboard,
   getAllClassesStudentRankings,
   getTeacherLeaderboards,
@@ -203,18 +202,12 @@ function createLibrarianRoutes(db, authMiddleware) {
       }));
     const recentLogs = await attachSocialToPosts(db, mergedRecentLogs, req.user);
 
-    const [schoolRank, clanRank, sdRank, classBreakdown, teacherRank] = await Promise.all([
+    const [schoolRank, sdRank, classBreakdown, teacherRank] = await Promise.all([
       getSchoolLeaderboards(db, { period, limit: 10, viewerUser: req.user }),
-      getClanLeaderboards(db, period, req.user),
       getElementaryClassLeaderboard(db, period, req.user),
       getAllClassesStudentRankings(db, period, req.user),
       getTeacherLeaderboards(db, period, req.user),
     ]);
-
-    const clansWithMembers = clanRank.clans.map((c) => ({
-      ...c,
-      members: membersByClan.get(Number(c.id)) || [],
-    }));
 
     res.json({
       summary: {
@@ -236,13 +229,13 @@ function createLibrarianRoutes(db, authMiddleware) {
         school_top_books: schoolRank.top_by_books,
         school_top_pages: schoolRank.top_by_pages,
         school_top_points: schoolRank.top_by_points,
-        clan_rankings: clanRank.clans,
+        clan_rankings: [],
         elementary_classes: sdRank.classes,
         elementary_by_grade: sdRank.by_grade || [],
         class_rankings: classBreakdown.classes,
         teacher_rankings: teacherRank.teachers,
       },
-      clans: clansWithMembers,
+      clans: [],
     });
   });
 

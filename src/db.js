@@ -89,7 +89,7 @@ function createSqliteAdapter(dbPath) {
   };
 }
 
-const DB_SCHEMA_VERSION = '20261213-1';
+const DB_SCHEMA_VERSION = '20261215-2';
 
 function createPostgresAdapter(connectionString) {
   const { Pool } = require('pg');
@@ -159,6 +159,10 @@ async function initSqliteSchema(db) {
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       avatar_image TEXT NOT NULL DEFAULT '',
       monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
+      daily_goal_pages INTEGER NOT NULL DEFAULT 15,
+      weekly_goal_pages INTEGER NOT NULL DEFAULT 100,
+      monthly_goal_books INTEGER NOT NULL DEFAULT 2,
+      yearly_goal_books INTEGER NOT NULL DEFAULT 24,
       class_confirmed_epoch TEXT NOT NULL DEFAULT '',
       is_demo INTEGER NOT NULL DEFAULT 0,
       onboarding_seen INTEGER NOT NULL DEFAULT 0,
@@ -339,6 +343,16 @@ async function initSqliteSchema(db) {
       points INTEGER NOT NULL DEFAULT 15
     );
 
+    CREATE TABLE IF NOT EXISTS class_reading_targets (
+      grade_class TEXT PRIMARY KEY,
+      daily_goal_pages INTEGER NOT NULL DEFAULT 10,
+      weekly_goal_pages INTEGER NOT NULL DEFAULT 60,
+      monthly_goal_books INTEGER NOT NULL DEFAULT 2,
+      yearly_goal_books INTEGER NOT NULL DEFAULT 20,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -476,6 +490,18 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('users', 'onboarding_seen'))) {
     await db.exec('ALTER TABLE users ADD COLUMN onboarding_seen INTEGER NOT NULL DEFAULT 0;');
   }
+  if (!(await hasCol('users', 'daily_goal_pages'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN daily_goal_pages INTEGER NOT NULL DEFAULT 15;');
+  }
+  if (!(await hasCol('users', 'weekly_goal_pages'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN weekly_goal_pages INTEGER NOT NULL DEFAULT 100;');
+  }
+  if (!(await hasCol('users', 'monthly_goal_books'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN monthly_goal_books INTEGER NOT NULL DEFAULT 2;');
+  }
+  if (!(await hasCol('users', 'yearly_goal_books'))) {
+    await db.exec('ALTER TABLE users ADD COLUMN yearly_goal_books INTEGER NOT NULL DEFAULT 24;');
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -497,6 +523,10 @@ async function initPostgresSchema(db) {
       avatar_color TEXT NOT NULL DEFAULT '#1F4D3A',
       avatar_image TEXT NOT NULL DEFAULT '',
       monthly_goal_pages INTEGER NOT NULL DEFAULT 200,
+      daily_goal_pages INTEGER NOT NULL DEFAULT 15,
+      weekly_goal_pages INTEGER NOT NULL DEFAULT 100,
+      monthly_goal_books INTEGER NOT NULL DEFAULT 2,
+      yearly_goal_books INTEGER NOT NULL DEFAULT 24,
       class_confirmed_epoch TEXT NOT NULL DEFAULT '',
       is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
@@ -676,6 +706,16 @@ async function initPostgresSchema(db) {
       points INTEGER NOT NULL DEFAULT 15
     );
 
+    CREATE TABLE IF NOT EXISTS class_reading_targets (
+      grade_class TEXT PRIMARY KEY,
+      daily_goal_pages INTEGER NOT NULL DEFAULT 10,
+      weekly_goal_pages INTEGER NOT NULL DEFAULT 60,
+      monthly_goal_books INTEGER NOT NULL DEFAULT 2,
+      yearly_goal_books INTEGER NOT NULL DEFAULT 20,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -716,6 +756,10 @@ async function initPostgresSchema(db) {
     ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE class_library_visits ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_seen INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_goal_pages INTEGER NOT NULL DEFAULT 15;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS weekly_goal_pages INTEGER NOT NULL DEFAULT 100;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_goal_books INTEGER NOT NULL DEFAULT 2;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS yearly_goal_books INTEGER NOT NULL DEFAULT 24;
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }
@@ -1437,66 +1481,6 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     }
   }
 
-  // Seed all 4 demo Klans, members, and 1 sample join request idempotently
-  const demoClans = buildDemoClans();
-  for (const dc of demoClans) {
-    const leaderId = userIdsByUsername.get(dc.leader_username);
-    if (!leaderId) continue;
-
-    let clanRow = await db.get('SELECT id FROM clans WHERE LOWER(name) = ?', dc.name.toLowerCase());
-    if (!clanRow) {
-      // If leader already belongs to another clan, skip creating conflicting demo clan
-      const leaderMembership = await db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', leaderId);
-      if (leaderMembership) continue;
-
-      const cRes = await db.run(
-        `INSERT INTO clans (name, description, badge_color, invite_code, leader_id)
-         VALUES (?, ?, ?, ?, ?)`,
-        dc.name,
-        dc.description,
-        dc.badge_color,
-        dc.invite_code,
-        leaderId
-      );
-      clanRow = { id: cRes.lastInsertRowid };
-    }
-
-    for (const uname of dc.member_usernames) {
-      const uid = userIdsByUsername.get(uname);
-      if (!uid) continue;
-      const existingMember = await db.get('SELECT id FROM clan_members WHERE user_id = ?', uid);
-      if (!existingMember) {
-        const role = uname === dc.leader_username ? 'leader' : 'member';
-        await db.run(
-          'INSERT INTO clan_members (clan_id, user_id, role) VALUES (?, ?, ?)',
-          clanRow.id,
-          uid,
-          role
-        );
-      }
-    }
-
-    for (const reqUname of dc.pending_request_usernames || []) {
-      const uid = userIdsByUsername.get(reqUname);
-      if (!uid) continue;
-      const alreadyInClan = await db.get('SELECT id FROM clan_members WHERE user_id = ?', uid);
-      if (alreadyInClan) continue;
-      const existingReq = await db.get(
-        'SELECT id FROM clan_join_requests WHERE clan_id = ? AND user_id = ?',
-        clanRow.id,
-        uid
-      );
-      if (!existingReq) {
-        await db.run(
-          `INSERT INTO clan_join_requests (clan_id, user_id, status, message)
-           VALUES (?, ?, 'pending', 'Halo Kak Nadia, aku ingin ikut gabung ke Klan Penjelajah Kata!')`,
-          clanRow.id,
-          uid
-        );
-      }
-    }
-  }
-
   await setSetting(db, 'demo_clans_pack_v2', '1');
   await ensureGamificationShowcaseData(db);
 
@@ -2022,6 +2006,14 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
     }
   }
 
+  // Clear Klans (including Nadia Putri's & demo/test klans) when switching to Open SMP/SMA Feed mode
+  if (await claimMigrationOnce('remove_klans_mode_v1')) {
+    await db.run('DELETE FROM clan_join_requests');
+    await db.run('DELETE FROM clan_members');
+    await db.run('DELETE FROM clans');
+    await db.run("DELETE FROM activity_events WHERE event_type IN ('clan_create', 'clan_join', 'clan_request')");
+  }
+
   if (!seedDemo) return;
 
   // 2. Mark all seeded demo accounts, demo clans, and demo ticker events with is_demo = 1
@@ -2108,9 +2100,9 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
           { uname: 'bima.santoso', text: 'Setuju banget! Aku juga lagi lanjut baca seri Bumi nih.' },
           { uname: 'raka.maulana', text: 'Ali memang jenius banget karakter favoritku.' },
           { uname: 'kirana.dewi', text: 'Langsung masuk daftar bacaan minggu ini!' },
-          { uname: 'dina.9a', text: 'Semangat menamatkan seri berikutnya ya Nadia!' },
-          { uname: 'reno.8b', text: 'Plot twist-nya memang tidak ketebak dari awal.' },
-          { uname: 'tasya.10a', text: 'Jadi kangen baca Bumi lagi dari bab satu.' },
+          { uname: 'alya.kurnia', text: 'Semangat menamatkan seri berikutnya ya Nadia!' },
+          { uname: 'siti.rahma', text: 'Plot twist-nya memang tidak ketebak dari awal.' },
+          { uname: 'fajar.ramadhan', text: 'Jadi kangen baca Bumi lagi dari bab satu.' },
         ];
         for (const item of clanCommenters) {
           const u = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', item.uname);

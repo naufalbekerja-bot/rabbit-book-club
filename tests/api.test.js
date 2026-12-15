@@ -204,13 +204,11 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   const dashAfter = await request('/api/student/dashboard', { cookie: studentCookie });
   assert.equal(dashAfter.json.logs[0].librarian_note, 'Great observation, Siti! Share this on Friday.');
 
-  // 7b. Klan Feed Isolation, Rankings & single peer comment rules
-  const soloFeedRes = await request('/api/club/feed', { cookie: studentCookie });
-  assert.equal(soloFeedRes.status, 200);
-  assert.equal(soloFeedRes.json.in_clan, false);
-  // Solo student sees only their own reflections in feed
-  assert.ok(soloFeedRes.json.posts.every((p) => p.username === 'dewi.lestari' || p.student_username === 'dewi.lestari'));
-  const dewiPost = soloFeedRes.json.posts.find((p) => p.id === logId);
+  // 7b. Open SMP/SMA Feed (No Klans), SD Feed Isolation, Rankings (TOP READER & Own Class) & single peer comment rules
+  const dewiFeedRes = await request('/api/club/feed', { cookie: studentCookie });
+  assert.equal(dewiFeedRes.status, 200);
+  assert.equal(dewiFeedRes.json.in_clan, false);
+  const dewiPost = dewiFeedRes.json.posts.find((p) => p.id === logId);
   assert.ok(dewiPost);
   assert.equal(dewiPost.book_cover_image, tinyJpeg);
   assert.equal(dewiPost.book_source, 'school_library');
@@ -223,25 +221,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   assert.equal(selfComment.status, 403);
 
-  // Nadia (in Penjelajah Kata Klan) cannot comment on solo Dewi's post
-  const nadiaLogin = await request('/api/auth/login', {
-    method: 'POST',
-    body: { identifier: 'nadia.putri', password: 'student123' },
-  });
-  const nadiaCookie = extractCookie(nadiaLogin.headers.get('set-cookie'));
-
-  const blockedCrossClan = await request(`/api/club/posts/${logId}/comment`, {
-    method: 'POST',
-    cookie: nadiaCookie,
-    body: { comment: 'Should fail across klans' },
-  });
-  assert.equal(blockedCrossClan.status, 403);
-
-  // Clean slate for newly registered real students (is_demo = 0 sees 0 demo clans/events while demo/librarian keep demo pack)
-  const clansDir = await request('/api/club/clans', { cookie: studentCookie });
-  assert.equal(clansDir.status, 200);
-  assert.equal(clansDir.json.clans.length, 0);
-
+  // Clean slate for newly registered real students (is_demo = 0 sees 0 demo posts/events while demo/librarian keep demo pack)
   const cleanTicker = await request('/api/club/activity-stream', { cookie: studentCookie });
   assert.equal(cleanTicker.status, 200);
   assert.ok(!cleanTicker.json.events.some((ev) => ev.actor_name === 'Nadia Putri'));
@@ -249,20 +229,25 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   const cleanRank = await request('/api/club/rankings?period=month', { cookie: studentCookie });
   assert.equal(cleanRank.status, 200);
   assert.ok(!cleanRank.json.school_top_points.some((s) => s.username === 'kevin.8b' || s.username === 'nadia.putri' || s.username === 'rafa.9a'));
+  assert.deepEqual(cleanRank.json.clan_rankings, []);
+  assert.ok(cleanRank.json.my_class_rankings && cleanRank.json.my_class_rankings.grade_class === '7A');
 
-  // Demo account Nadia & Librarian still retain demo Klans for presentation
+  // Demo account Nadia Putri has NO clan (Klans removed), sees ALL demo SMP/SMA posts (e.g. alya.kurnia) in one open feed
+  const nadiaLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { identifier: 'nadia.putri', password: 'student123' },
+  });
+  const nadiaCookie = extractCookie(nadiaLogin.headers.get('set-cookie'));
   const nadiaClansDir = await request('/api/club/clans', { cookie: nadiaCookie });
   assert.equal(nadiaClansDir.status, 200);
-  const penjelajah = nadiaClansDir.json.clans.find((c) => c.name === 'Penjelajah Kata');
-  assert.ok(penjelajah);
-  assert.equal(penjelajah.invite_code, undefined); // invite code hidden from public directory
+  assert.equal(nadiaClansDir.json.clans.length, 0);
+  assert.equal(nadiaClansDir.json.my_clan, null);
 
-  // Multi-comment (1 per user) & Instagram-style Like toggle inside Penjelajah Kata Klan
   const nadiaFeed = await request('/api/club/feed', { cookie: nadiaCookie });
   assert.equal(nadiaFeed.status, 200);
-  assert.equal(nadiaFeed.json.in_clan, true);
-  // Feed excludes members of other Klans (e.g. alya.kurnia is in Lentera Aksara)
-  assert.ok(!nadiaFeed.json.posts.some((p) => p.student_username === 'alya.kurnia'));
+  assert.equal(nadiaFeed.json.in_clan, false);
+  // Open SMP/SMA feed includes students across classes (e.g. alya.kurnia alongside nadia.putri)
+  assert.ok(nadiaFeed.json.posts.some((p) => p.student_username === 'alya.kurnia'));
   // Seeded demo showcase includes >= 7 comments for +5 pagination
   const paginatedPost = nadiaFeed.json.posts.find((p) => (p.comments || []).length >= 7);
   assert.ok(paginatedPost);
@@ -273,22 +258,13 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   const rafiCookie = extractCookie(rafiLogin.headers.get('set-cookie'));
 
-  // Real student Dewi creates a real Klan; second real student Adi joins, likes, and comments
-  const createdClan = await request('/api/club/clans', {
-    method: 'POST',
-    cookie: studentCookie,
-    body: { name: 'Pencinta Sains', description: 'Suka baca sains', badge_color: '#2E6F95' },
-  });
-  assert.equal(createdClan.status, 201);
-  const newInvite = createdClan.json.clan.invite_code;
-  assert.ok(newInvite);
-
+  // Real SMP student Adi (class 8B) sees Dewi's (class 7A) post without joining any Klan, likes, and comments
   const adiReg = await request('/api/auth/register', {
     method: 'POST',
     body: {
       full_name: 'Adi Pratama',
       username: 'adi.real',
-      grade_class: '7A',
+      grade_class: '8B',
       password: 'password123',
     },
   });
@@ -296,12 +272,32 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(adiReg.json.user.is_demo, 0);
   const adiCookie = extractCookie(adiReg.headers.get('set-cookie'));
 
-  const joinByCode = await request('/api/club/clans/join-code', {
+  // SD real student (class 2 Matahari) remains isolated from SMP/SMA open feed
+  const sdRealReg = await request('/api/auth/register', {
     method: 'POST',
-    cookie: adiCookie,
-    body: { invite_code: newInvite },
+    body: {
+      full_name: 'Bima SD',
+      username: 'bima.sd.real',
+      grade_class: '2 Matahari',
+      password: 'password123',
+    },
   });
-  assert.equal(joinByCode.status, 200);
+  assert.equal(sdRealReg.status, 201);
+  const sdRealCookie = extractCookie(sdRealReg.headers.get('set-cookie'));
+  const sdRealFeed = await request('/api/club/feed', { cookie: sdRealCookie });
+  assert.equal(sdRealFeed.status, 200);
+  assert.ok(!sdRealFeed.json.posts.some((p) => p.id === logId));
+  const sdCrossLike = await request(`/api/club/activities/reading_log/${logId}/like`, {
+    method: 'POST',
+    cookie: sdRealCookie,
+  });
+  assert.equal(sdCrossLike.status, 403);
+  const sdCrossComment = await request(`/api/club/posts/${logId}/comment`, {
+    method: 'POST',
+    cookie: sdRealCookie,
+    body: { comment: 'SD should not comment on SMP feed' },
+  });
+  assert.equal(sdCrossComment.status, 403);
 
   const adiFeed = await request('/api/club/feed', { cookie: adiCookie });
   assert.equal(adiFeed.status, 200);
@@ -345,54 +341,17 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(adiCommentEdit.status, 200);
   assert.equal(adiCommentEdit.json.comments_count, 1);
 
-  // Non-leader (Adi) cannot change Klan profile photo
-  const nonLeaderClanEdit = await request(`/api/club/clans/${createdClan.json.clan.id}/profile`, {
-    method: 'PATCH',
-    cookie: adiCookie,
-    body: { avatar_image: tinyJpeg },
-  });
-  assert.equal(nonLeaderClanEdit.status, 403);
-
-  // Leader (Dewi) updates Klan profile photo & description
-  const leaderClanEdit = await request(`/api/club/clans/${createdClan.json.clan.id}/profile`, {
-    method: 'PATCH',
-    cookie: studentCookie,
-    body: { avatar_image: tinyJpeg, description: 'Suka baca sains dan teknologi' },
-  });
-  assert.equal(leaderClanEdit.status, 200);
-  assert.equal(leaderClanEdit.json.clan.avatar_image, tinyJpeg);
-
-  // Revert Dewi name back to Dewi Lestari so CSV assertion stays clean
-  await request('/api/auth/profile', {
-    method: 'PATCH',
-    cookie: studentCookie,
-    body: { full_name: 'Dewi Lestari', grade_class: '7A' },
-  });
-
-  // Rankings endpoint checks (week / month / all)
-  const rankMonth = await request('/api/club/rankings?period=month', { cookie: studentCookie });
+  // Rankings endpoint checks (week / month / all) + my_class_rankings
+  const rankMonth = await request('/api/club/rankings?period=month', { cookie: nadiaCookie });
   assert.equal(rankMonth.status, 200);
   assert.ok(Array.isArray(rankMonth.json.school_top_books));
   assert.ok(Array.isArray(rankMonth.json.school_top_pages));
-  assert.ok(Array.isArray(rankMonth.json.clan_rankings));
+  assert.deepEqual(rankMonth.json.clan_rankings, []);
   assert.ok(Array.isArray(rankMonth.json.elementary_classes));
+  assert.ok(rankMonth.json.my_class_rankings && rankMonth.json.my_class_rankings.grade_class === '8A');
+  assert.ok(rankMonth.json.my_class_rankings.students.some((s) => s.username === 'nadia.putri'));
   // SD 1 Bintang students should NOT appear in SMP/SMA school top 10
   assert.ok(!rankMonth.json.school_top_pages.some((s) => /^1\s/.test(s.grade_class)));
-
-  // Librarian renames Klan, kicks member, and deletes Klan
-  const renClan = await request(`/api/librarian/clans/${createdClan.json.clan.id}`, {
-    method: 'PATCH',
-    cookie: libCookie,
-    body: { name: 'Jelajah Sains' },
-  });
-  assert.equal(renClan.status, 200);
-  assert.equal(renClan.json.clan.name, 'Jelajah Sains');
-
-  const delClan = await request(`/api/librarian/clans/${createdClan.json.clan.id}`, {
-    method: 'DELETE',
-    cookie: libCookie,
-  });
-  assert.equal(delClan.status, 200);
 
   // 8. Librarian exports CSV safely
   const csv = await request('/api/librarian/export.csv', { cookie: libCookie });
@@ -426,7 +385,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       'Siswa SMP',
       'Siswa SMA',
       'Jurnal Bacaan Lengkap',
-      'Peringkat & Klan',
+      'TOP READER Sekolah',
       'Performa Kelas SD',
       'Kunjungan & Peringkat Guru',
     ]
@@ -793,7 +752,7 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
     assert.equal(t2Comment.status, 200);
   }
 
-  // Verify Gold Student (rafa.9a) + Silver (nadia.putri) + Clan tiered 6 badges & medal
+  // Verify Gold Student (rafa.9a) retains 6 tiered badges & Gold medal while Klans are removed
   const rafaLogin = await request('/api/auth/login', {
     method: 'POST',
     body: { identifier: 'rafa.9a', password: 'student123' },
@@ -807,9 +766,8 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
 
   const rafaClans = await request('/api/club/clans', { cookie: rafaCookie });
   assert.equal(rafaClans.status, 200);
-  assert.ok(rafaClans.json.my_clan);
-  assert.equal(rafaClans.json.my_clan.badges.length, 6);
-  assert.ok(['bronze', 'silver', 'gold'].includes(rafaClans.json.my_clan.medal));
+  assert.equal(rafaClans.json.my_clan, null);
+  assert.equal(rafaClans.json.clans.length, 0);
 
   // Verify UX flow fixes: teacher personal log edit, filtered student activity-stream, and teacher log in librarian feed
   const tEditLogRes = await request(`/api/teacher/personal/logs/${tAddLog.json.log.id}`, {
@@ -1536,5 +1494,124 @@ test('Double-click idempotency guard and dedup_book_progress_logs_v1 cleanup rem
     } catch {
       // Windows WAL file handle may release shortly after process exit
     }
+  }
+});
+
+test('Personal reading targets (daily/weekly pages, monthly/yearly books) for Students & Teachers plus Class Targets', async () => {
+  const { server, request, db } = await startTestServer();
+  try {
+    // Register a real SMP student and verify stats & all 4 personal targets
+    const sReg = await request('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Rani Target',
+        username: 'rani.target',
+        grade_class: '7A',
+        password: 'password123',
+      },
+    });
+    assert.equal(sReg.status, 201);
+    const sCookie = extractCookie(sReg.headers.get('set-cookie'));
+
+    const sGoal = await request('/api/student/goal', {
+      method: 'PATCH',
+      cookie: sCookie,
+      body: {
+        daily_goal_pages: 25,
+        weekly_goal_pages: 150,
+        monthly_goal_books: 3,
+        yearly_goal_books: 36,
+      },
+    });
+    assert.equal(sGoal.status, 200);
+    assert.equal(sGoal.json.daily_goal_pages, 25);
+    assert.equal(sGoal.json.weekly_goal_pages, 150);
+    assert.equal(sGoal.json.monthly_goal_books, 3);
+    assert.equal(sGoal.json.yearly_goal_books, 36);
+
+    const sBook = await request('/api/student/books', {
+      method: 'POST',
+      cookie: sCookie,
+      body: { title: 'Cerpen Pilihan', total_pages: 90, current_page: 90, status: 'finished' },
+    });
+    assert.equal(sBook.status, 201);
+
+    const sDash = await request('/api/student/dashboard', { cookie: sCookie });
+    assert.equal(sDash.status, 200);
+    assert.equal(sDash.json.personal_targets.daily_goal_pages, 25);
+    assert.equal(sDash.json.personal_targets.weekly_goal_pages, 150);
+    assert.equal(sDash.json.personal_targets.monthly_goal_books, 3);
+    assert.equal(sDash.json.personal_targets.yearly_goal_books, 36);
+    assert.equal(sDash.json.stats.pages_today, 90);
+    assert.equal(sDash.json.stats.books_finished_this_month, 1);
+    assert.equal(sDash.json.stats.books_finished_this_year, 1);
+
+    // Teacher sets personal 4 targets + class reading targets for 1 Bintang
+    const tLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'guru.1bintang', password: 'guru123' },
+    });
+    assert.equal(tLogin.status, 200);
+    const tCookie = extractCookie(tLogin.headers.get('set-cookie'));
+
+    const tGoal = await request('/api/teacher/personal/goal', {
+      method: 'PATCH',
+      cookie: tCookie,
+      body: {
+        daily_goal_pages: 30,
+        weekly_goal_pages: 180,
+        monthly_goal_books: 4,
+        yearly_goal_books: 40,
+      },
+    });
+    assert.equal(tGoal.status, 200);
+    assert.equal(tGoal.json.daily_goal_pages, 30);
+    assert.equal(tGoal.json.yearly_goal_books, 40);
+
+    const tClassGoal = await request('/api/teacher/class-target', {
+      method: 'PATCH',
+      cookie: tCookie,
+      body: {
+        daily_goal_pages: 12,
+        weekly_goal_pages: 75,
+        monthly_goal_books: 2,
+        yearly_goal_books: 22,
+      },
+    });
+    assert.equal(tClassGoal.status, 200);
+    assert.equal(tClassGoal.json.class_target.grade_class, '1 Bintang');
+    assert.equal(tClassGoal.json.class_target.daily_goal_pages, 12);
+
+    const tDash = await request('/api/teacher/dashboard', { cookie: tCookie });
+    assert.equal(tDash.status, 200);
+    assert.equal(tDash.json.personal_targets.yearly_goal_books, 40);
+    assert.equal(tDash.json.class_target.is_configured, true);
+    assert.equal(tDash.json.class_target.weekly_goal_pages, 75);
+    assert.ok(tDash.json.class_target_summary && tDash.json.class_target_summary.total_students >= 1);
+
+    // Student registered in 1 Bintang sees teacher's class_target on dashboard
+    const sdStu = await request('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Kiki 1B',
+        username: 'kiki.1b.target',
+        grade_class: '1 Bintang',
+        password: 'password123',
+      },
+    });
+    assert.equal(sdStu.status, 201);
+    const sdCookie = extractCookie(sdStu.headers.get('set-cookie'));
+    const sdDash = await request('/api/student/dashboard', { cookie: sdCookie });
+    assert.equal(sdDash.status, 200);
+    assert.ok(sdDash.json.class_target);
+    assert.equal(sdDash.json.class_target.daily_goal_pages, 12);
+    assert.equal(sdDash.json.class_target.weekly_goal_pages, 75);
+    assert.equal(sdDash.json.class_target.monthly_goal_books, 2);
+    assert.equal(sdDash.json.class_target.yearly_goal_books, 22);
+    assert.ok(sdDash.json.class_target.updated_by_name);
+
+    await db.close();
+  } finally {
+    server.close();
   }
 });

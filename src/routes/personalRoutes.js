@@ -579,13 +579,87 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
   });
 
   router.patch(`${prefix}/goal`, async (req, res) => {
-    const rawGoal = req.body && req.body.monthly_goal_pages;
-    const goal = Number.parseInt(rawGoal, 10);
-    if (!Number.isInteger(goal) || goal < 50 || goal > 5000) {
-      return res.status(400).json({ error: 'Monthly reading target must be between 50 and 5,000 pages.' });
+    const body = req.body || {};
+    const hasNewFields =
+      body.daily_goal_pages !== undefined ||
+      body.weekly_goal_pages !== undefined ||
+      body.monthly_goal_books !== undefined ||
+      body.yearly_goal_books !== undefined;
+
+    if (!hasNewFields) {
+      const rawGoal = body.monthly_goal_pages;
+      const goal = Number.parseInt(rawGoal, 10);
+      if (!Number.isInteger(goal) || goal < 50 || goal > 5000) {
+        return res.status(400).json({ error: 'Monthly reading target must be between 50 and 5,000 pages.' });
+      }
+      await db.run('UPDATE users SET monthly_goal_pages = ? WHERE id = ?', goal, req.user.id);
+      return res.json({ monthly_goal_pages: goal });
     }
-    await db.run('UPDATE users SET monthly_goal_pages = ? WHERE id = ?', goal, req.user.id);
-    return res.json({ monthly_goal_pages: goal });
+
+    const daily =
+      body.daily_goal_pages !== undefined
+        ? Number.parseInt(body.daily_goal_pages, 10)
+        : Number(req.user.daily_goal_pages) || 15;
+    const weekly =
+      body.weekly_goal_pages !== undefined
+        ? Number.parseInt(body.weekly_goal_pages, 10)
+        : Number(req.user.weekly_goal_pages) || 100;
+    const monthlyBooks =
+      body.monthly_goal_books !== undefined
+        ? Number.parseInt(body.monthly_goal_books, 10)
+        : Number(req.user.monthly_goal_books) || 2;
+    const yearlyBooks =
+      body.yearly_goal_books !== undefined
+        ? Number.parseInt(body.yearly_goal_books, 10)
+        : Number(req.user.yearly_goal_books) || 24;
+
+    if (!Number.isInteger(daily) || daily < 1 || daily > 1000) {
+      return res.status(400).json({ error: 'Daily target must be between 1 and 1,000 pages.' });
+    }
+    if (!Number.isInteger(weekly) || weekly < 5 || weekly > 5000) {
+      return res.status(400).json({ error: 'Weekly target must be between 5 and 5,000 pages.' });
+    }
+    if (!Number.isInteger(monthlyBooks) || monthlyBooks < 1 || monthlyBooks > 100) {
+      return res.status(400).json({ error: 'Monthly book target must be between 1 and 100 books.' });
+    }
+    if (!Number.isInteger(yearlyBooks) || yearlyBooks < 1 || yearlyBooks > 500) {
+      return res.status(400).json({ error: 'Yearly book target must be between 1 and 500 books.' });
+    }
+
+    let monthlyPages = Number(req.user.monthly_goal_pages) || 200;
+    if (body.monthly_goal_pages !== undefined) {
+      const parsedMonthly = Number.parseInt(body.monthly_goal_pages, 10);
+      if (Number.isInteger(parsedMonthly) && parsedMonthly >= 50 && parsedMonthly <= 5000) {
+        monthlyPages = parsedMonthly;
+      }
+    } else if (body.weekly_goal_pages !== undefined) {
+      monthlyPages = Math.min(5000, Math.max(50, weekly * 4));
+    }
+
+    await db.run(
+      `UPDATE users
+       SET daily_goal_pages = ?,
+           weekly_goal_pages = ?,
+           monthly_goal_books = ?,
+           yearly_goal_books = ?,
+           monthly_goal_pages = ?
+       WHERE id = ?`,
+      daily,
+      weekly,
+      monthlyBooks,
+      yearlyBooks,
+      monthlyPages,
+      req.user.id
+    );
+
+    const targets = {
+      daily_goal_pages: daily,
+      weekly_goal_pages: weekly,
+      monthly_goal_books: monthlyBooks,
+      yearly_goal_books: yearlyBooks,
+      monthly_goal_pages: monthlyPages,
+    };
+    return res.json({ ...targets, targets });
   });
 }
 

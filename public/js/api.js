@@ -3104,8 +3104,8 @@ window.RabbitUI = (() => {
         desc: t('tour_s3_desc'),
       },
       {
-        desktopSel: '[data-shell-nav="clan"], [data-shell-nav="rankings"]',
-        mobileSel: '[data-m-tile="clan"], [data-m-tile="rankings"]',
+        desktopSel: '[data-shell-nav="rankings"]',
+        mobileSel: '[data-m-tile="rankings"]',
         title: t('tour_s4_title'),
         desc: t('tour_s4_desc'),
       },
@@ -3644,6 +3644,333 @@ window.RabbitUI = (() => {
     `;
   }
 
+  const READING_TARGET_PRESETS = {
+    personal: [
+      { id: 'light', labelKey: 'target_preset_light', daily_goal_pages: 10, weekly_goal_pages: 60, monthly_goal_books: 1, yearly_goal_books: 12 },
+      { id: 'regular', labelKey: 'target_preset_regular', daily_goal_pages: 15, weekly_goal_pages: 100, monthly_goal_books: 2, yearly_goal_books: 24 },
+      { id: 'challenge', labelKey: 'target_preset_challenge', daily_goal_pages: 30, weekly_goal_pages: 200, monthly_goal_books: 4, yearly_goal_books: 40 },
+    ],
+    class: [
+      { id: 'light', labelKey: 'target_preset_light', daily_goal_pages: 8, weekly_goal_pages: 40, monthly_goal_books: 1, yearly_goal_books: 12 },
+      { id: 'regular', labelKey: 'target_preset_regular', daily_goal_pages: 10, weekly_goal_pages: 60, monthly_goal_books: 2, yearly_goal_books: 20 },
+      { id: 'challenge', labelKey: 'target_preset_challenge', daily_goal_pages: 20, weekly_goal_pages: 120, monthly_goal_books: 3, yearly_goal_books: 30 },
+    ],
+  };
+
+  function normalizeTargetsObj(raw = {}, fallback = {}) {
+    return {
+      daily_goal_pages: Number(raw.daily_goal_pages) || Number(fallback.daily_goal_pages) || 15,
+      weekly_goal_pages: Number(raw.weekly_goal_pages) || Number(fallback.weekly_goal_pages) || 100,
+      monthly_goal_books: Number(raw.monthly_goal_books) || Number(fallback.monthly_goal_books) || 2,
+      yearly_goal_books: Number(raw.yearly_goal_books) || Number(fallback.yearly_goal_books) || 24,
+    };
+  }
+
+  function renderReadingTargetsPanel({
+    title,
+    subtitle,
+    targets = {},
+    stats = {},
+    editButtonId = 'btn-edit-goal',
+    classTarget = null,
+    compact = false,
+  }) {
+    const { t } = window.RabbitI18n;
+    const tgt = normalizeTargetsObj(targets);
+    const metrics = [
+      {
+        label: t('target_daily_pages_lbl'),
+        done: Number(stats.pages_today) || 0,
+        goal: tgt.daily_goal_pages,
+        unit: t('target_unit_pages'),
+      },
+      {
+        label: t('target_weekly_pages_lbl'),
+        done: Number(stats.pages_this_week) || 0,
+        goal: tgt.weekly_goal_pages,
+        unit: t('target_unit_pages'),
+      },
+      {
+        label: t('target_monthly_books_lbl'),
+        done: Number(stats.books_finished_this_month) || 0,
+        goal: tgt.monthly_goal_books,
+        unit: t('target_unit_books'),
+      },
+      {
+        label: t('target_yearly_books_lbl'),
+        done: Number(stats.books_finished_this_year) || 0,
+        goal: tgt.yearly_goal_books,
+        unit: t('target_unit_books'),
+      },
+    ];
+
+    const classStripHtml = classTarget
+      ? `
+        <div class="target-class-strip">
+          <div class="target-class-strip-head">
+            <strong>${svgIcon('school', 14)} <span>${escapeHtml(t('target_class_strip_title', { cls: classTarget.grade_class || '-' }))}</span></strong>
+            ${
+              classTarget.updated_by_name
+                ? `<span class="target-class-strip-by">${escapeHtml(t('target_class_strip_by', { teacher: classTarget.updated_by_name }))}</span>`
+                : ''
+            }
+          </div>
+          <div class="target-class-chips">
+            <span class="badge ${Number(stats.pages_today || 0) >= Number(classTarget.daily_goal_pages || 10) ? 'badge-success' : 'badge-neutral'}">
+              ${Number(stats.pages_today || 0)}/${Number(classTarget.daily_goal_pages || 10)} ${escapeHtml(t('target_unit_pages'))}/hr
+            </span>
+            <span class="badge ${Number(stats.pages_this_week || 0) >= Number(classTarget.weekly_goal_pages || 60) ? 'badge-success' : 'badge-neutral'}">
+              ${Number(stats.pages_this_week || 0)}/${Number(classTarget.weekly_goal_pages || 60)} ${escapeHtml(t('target_unit_pages'))}/mgg
+            </span>
+            <span class="badge ${Number(stats.books_finished_this_month || 0) >= Number(classTarget.monthly_goal_books || 2) ? 'badge-success' : 'badge-neutral'}">
+              ${Number(stats.books_finished_this_month || 0)}/${Number(classTarget.monthly_goal_books || 2)} ${escapeHtml(t('target_unit_books'))}/bln
+            </span>
+            <span class="badge ${Number(stats.books_finished_this_year || 0) >= Number(classTarget.yearly_goal_books || 20) ? 'badge-success' : 'badge-neutral'}">
+              ${Number(stats.books_finished_this_year || 0)}/${Number(classTarget.yearly_goal_books || 20)} ${escapeHtml(t('target_unit_books'))}/thn
+            </span>
+          </div>
+        </div>
+      `
+      : '';
+
+    return `
+      <section class="card target-panel ${compact ? 'compact' : ''}">
+        <div class="target-panel-head">
+          <div>
+            <h3 class="section-heading-row" style="margin:0;font-size:${compact ? '0.96rem' : '1.04rem'};">
+              ${svgIcon('target', 17)} <span>${escapeHtml(title || t('target_panel_title'))}</span>
+            </h3>
+            ${subtitle ? `<p class="target-panel-sub">${escapeHtml(subtitle)}</p>` : ''}
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="${escapeHtml(editButtonId)}">
+            ${svgIcon('edit', 13)} <span>${escapeHtml(t('goal_edit_btn'))}</span>
+          </button>
+        </div>
+        <div class="target-metrics-grid">
+          ${metrics
+            .map((m) => {
+              const safeGoal = Math.max(1, m.goal);
+              const pct = Math.min(100, Math.round((m.done / safeGoal) * 100));
+              const met = m.done >= safeGoal;
+              return `
+                <div class="target-metric-card ${met ? 'met' : ''}">
+                  <div class="target-metric-top">
+                    <span class="target-metric-lbl">${escapeHtml(m.label)}</span>
+                    <span class="target-metric-pct ${met ? 'met' : ''}">${met ? '✓ ' : ''}${pct}%</span>
+                  </div>
+                  <div class="target-metric-val">
+                    <strong>${m.done}</strong><span>/ ${m.goal} ${escapeHtml(m.unit)}</span>
+                  </div>
+                  <div class="progress-track" style="height:6px;">
+                    <div class="progress-fill ${met ? 'finished' : ''}" style="width:${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+        ${classStripHtml}
+      </section>
+    `;
+  }
+
+  function renderTeacherClassTargetPanel({
+    gradeClass,
+    classTarget = {},
+    summary = {},
+    editButtonId = 'btn-t-edit-class-goal',
+  }) {
+    const { t } = window.RabbitI18n;
+    const tgt = normalizeTargetsObj(classTarget, {
+      daily_goal_pages: 10,
+      weekly_goal_pages: 60,
+      monthly_goal_books: 2,
+      yearly_goal_books: 20,
+    });
+    const total = Number(summary.total_students) || 0;
+    const items = [
+      { label: t('target_daily_pages_lbl'), goalText: `${tgt.daily_goal_pages} ${t('target_unit_pages')}`, met: Number(summary.students_met_daily) || 0 },
+      { label: t('target_weekly_pages_lbl'), goalText: `${tgt.weekly_goal_pages} ${t('target_unit_pages')}`, met: Number(summary.students_met_weekly) || 0 },
+      { label: t('target_monthly_books_lbl'), goalText: `${tgt.monthly_goal_books} ${t('target_unit_books')}`, met: Number(summary.students_met_monthly_books) || 0 },
+      { label: t('target_yearly_books_lbl'), goalText: `${tgt.yearly_goal_books} ${t('target_unit_books')}`, met: Number(summary.students_met_yearly_books) || 0 },
+    ];
+    return `
+      <section class="card target-panel">
+        <div class="target-panel-head">
+          <div>
+            <h3 class="section-heading-row" style="margin:0;font-size:1.02rem;">
+              ${svgIcon('target', 17)} <span>${escapeHtml(t('target_class_panel_title', { cls: gradeClass || '-' }))}</span>
+            </h3>
+            <p class="target-panel-sub">
+              ${escapeHtml(
+                classTarget.is_configured
+                  ? t('target_class_panel_sub', { cls: gradeClass || '-' })
+                  : t('target_class_default_hint')
+              )}
+            </p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="${escapeHtml(editButtonId)}">
+            ${svgIcon('edit', 13)} <span>${escapeHtml(t('target_class_edit_btn'))}</span>
+          </button>
+        </div>
+        <div class="target-metrics-grid">
+          ${items
+            .map((item) => {
+              const pct = total ? Math.min(100, Math.round((item.met / total) * 100)) : 0;
+              return `
+                <div class="target-metric-card">
+                  <div class="target-metric-top">
+                    <span class="target-metric-lbl">${escapeHtml(item.label)}</span>
+                    <span class="target-metric-pct">${pct}%</span>
+                  </div>
+                  <div class="target-metric-val"><strong>${escapeHtml(item.goalText)}</strong></div>
+                  <div class="progress-track" style="height:6px;margin-bottom:4px;">
+                    <div class="progress-fill" style="width:${pct}%"></div>
+                  </div>
+                  <div style="font-size:0.74rem;color:var(--text-muted);">
+                    ${escapeHtml(t('target_class_met_count', { met: item.met, total }))}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  function openReadingTargetsModal({
+    mode = 'personal',
+    endpoint,
+    initialTargets = {},
+    title = '',
+    gradeClass = '',
+    onSaved,
+  }) {
+    const { t } = window.RabbitI18n;
+    const presets = READING_TARGET_PRESETS[mode] || READING_TARGET_PRESETS.personal;
+    const cur = normalizeTargetsObj(
+      initialTargets,
+      mode === 'class' ? READING_TARGET_PRESETS.class[1] : READING_TARGET_PRESETS.personal[1]
+    );
+    const modalTitle =
+      title ||
+      (mode === 'class' ? t('target_class_modal_title', { cls: gradeClass || '-' }) : t('goal_modal_title'));
+
+    openModal({
+      title: modalTitle,
+      bodyHtml: `
+        <form id="reading-targets-form" class="form-grid">
+          <div id="rt-err" class="form-error" style="display:none"></div>
+          <div>
+            <div style="font-size:0.82rem;font-weight:700;color:var(--text-muted);margin-bottom:8px;">
+              ${escapeHtml(t('target_presets_lbl'))}
+            </div>
+            <div class="target-preset-row">
+              ${presets
+                .map(
+                  (p) => `
+                <button type="button" class="target-preset-btn" data-rt-preset="${p.id}">
+                  <strong>${escapeHtml(t(p.labelKey))}</strong>
+                  <small>${p.daily_goal_pages} hal/hr · ${p.weekly_goal_pages} hal/mgg · ${p.monthly_goal_books} buku/bln · ${p.yearly_goal_books} buku/thn</small>
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+          <div class="target-form-grid">
+            <div class="field">
+              <label for="rt-daily">${escapeHtml(t('target_inp_daily'))}</label>
+              <input id="rt-daily" class="input" type="number" min="1" max="1000" required value="${cur.daily_goal_pages}" />
+            </div>
+            <div class="field">
+              <label for="rt-weekly">${escapeHtml(t('target_inp_weekly'))}</label>
+              <input id="rt-weekly" class="input" type="number" min="5" max="5000" required value="${cur.weekly_goal_pages}" />
+            </div>
+            <div class="field">
+              <label for="rt-monthly-books">${escapeHtml(t('target_inp_monthly_books'))}</label>
+              <input id="rt-monthly-books" class="input" type="number" min="1" max="100" required value="${cur.monthly_goal_books}" />
+            </div>
+            <div class="field">
+              <label for="rt-yearly-books">${escapeHtml(t('target_inp_yearly_books'))}</label>
+              <input id="rt-yearly-books" class="input" type="number" min="1" max="500" required value="${cur.yearly_goal_books}" />
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
+          </div>
+        </form>
+      `,
+      onMount: (body, close) => {
+        const errBox = body.querySelector('#rt-err');
+        const dailyInp = body.querySelector('#rt-daily');
+        const weeklyInp = body.querySelector('#rt-weekly');
+        const mBooksInp = body.querySelector('#rt-monthly-books');
+        const yBooksInp = body.querySelector('#rt-yearly-books');
+
+        const syncPresetHighlight = () => {
+          const d = Number.parseInt(dailyInp.value, 10);
+          const w = Number.parseInt(weeklyInp.value, 10);
+          const m = Number.parseInt(mBooksInp.value, 10);
+          const y = Number.parseInt(yBooksInp.value, 10);
+          body.querySelectorAll('[data-rt-preset]').forEach((btn) => {
+            const p = presets.find((item) => item.id === btn.dataset.rtPreset);
+            const active =
+              p &&
+              d === p.daily_goal_pages &&
+              w === p.weekly_goal_pages &&
+              m === p.monthly_goal_books &&
+              y === p.yearly_goal_books;
+            btn.classList.toggle('active', Boolean(active));
+          });
+        };
+        syncPresetHighlight();
+
+        body.querySelectorAll('[data-rt-preset]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const p = presets.find((item) => item.id === btn.dataset.rtPreset);
+            if (!p) return;
+            dailyInp.value = p.daily_goal_pages;
+            weeklyInp.value = p.weekly_goal_pages;
+            mBooksInp.value = p.monthly_goal_books;
+            yBooksInp.value = p.yearly_goal_books;
+            syncPresetHighlight();
+          });
+        });
+        [dailyInp, weeklyInp, mBooksInp, yBooksInp].forEach((inp) =>
+          inp.addEventListener('input', syncPresetHighlight)
+        );
+
+        body.querySelector('#reading-targets-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          errBox.style.display = 'none';
+          try {
+            const res = await apiFetch(endpoint, {
+              method: 'PATCH',
+              body: {
+                daily_goal_pages: Number.parseInt(dailyInp.value, 10),
+                weekly_goal_pages: Number.parseInt(weeklyInp.value, 10),
+                monthly_goal_books: Number.parseInt(mBooksInp.value, 10),
+                yearly_goal_books: Number.parseInt(yBooksInp.value, 10),
+              },
+            });
+            showToast(
+              mode === 'class'
+                ? t('target_class_saved_toast', { cls: gradeClass || '-' })
+                : t('goal_saved_toast')
+            );
+            close();
+            if (onSaved) await onSaved(res);
+          } catch (err) {
+            errBox.textContent = err.message;
+            errBox.style.display = 'block';
+          }
+        });
+      },
+    });
+  }
+
   return {
     escapeHtml,
     initials,
@@ -3689,6 +4016,9 @@ window.RabbitUI = (() => {
     bindTopbarEvents,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderReadingTargetsPanel,
+    renderTeacherClassTargetPanel,
+    openReadingTargetsModal,
     renderMedalBadge,
     renderBadgeArtwork,
     renderTieredBadgesSection,

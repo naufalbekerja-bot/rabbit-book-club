@@ -5,9 +5,11 @@ const {
   CLAN_BADGE_COLORS,
   getTeacherClassSet,
   isElementaryClass,
+  classifySchoolUnit,
   generateClanInviteCode,
   getStudentClanMembership,
   getSchoolLeaderboards,
+  getStudentClassLeaderboard,
   getClanLeaderboards,
   getClanMemberLeaderboards,
   getElementaryClassLeaderboard,
@@ -35,44 +37,13 @@ function createClubRoutes(db, authMiddleware) {
     const isStudent = req.user.role === 'student';
     const showDemo = canSeeDemoData(req.user);
     const demoUserFilter = showDemo ? '' : 'AND COALESCE(u.is_demo, 0) = 0';
-    const myClan = isStudent ? await getStudentClanMembership(db, req.user.id) : null;
 
     if (isStudent) {
+      const teacherClassSet = await getTeacherClassSet(db, req.user);
+      const isElem = isElementaryClass(req.user.grade_class, teacherClassSet);
       let studentPosts = [];
-      if (myClan) {
-        studentPosts = await db.all(
-          `SELECT l.*,
-                  'student_log' AS feed_type,
-                  u.full_name AS student_name,
-                  u.username AS student_username,
-                  u.grade_class AS student_class,
-                  u.avatar_color AS student_color,
-                  u.avatar_image AS student_avatar_image,
-                  b.title AS book_title,
-                  b.author AS book_author,
-                  b.genre AS book_genre,
-                  b.total_pages AS book_total_pages,
-                  b.current_page AS book_current_page,
-                  b.status AS book_status,
-                  b.cover_color AS book_cover_color,
-                  b.cover_image AS book_cover_image,
-                  b.book_source AS book_source,
-                  p.full_name AS peer_comment_author,
-                  p.grade_class AS peer_comment_class
-           FROM reading_logs l
-           JOIN users u ON u.id = l.user_id
-           JOIN clan_members cm ON cm.user_id = u.id
-           JOIN books b ON b.id = l.book_id
-           LEFT JOIN users p ON p.id = l.peer_comment_by
-           WHERE u.role = 'student'
-             AND cm.clan_id = ?
-             AND l.activity_mode != 'storytelling'
-             ${demoUserFilter}
-           ORDER BY l.log_date DESC, l.id DESC
-           LIMIT 50`,
-          myClan.id
-        );
-      } else {
+      if (isElem) {
+        // SD students stay separated from SMP/SMA open social feed
         studentPosts = await db.all(
           `SELECT l.*,
                   'student_log' AS feed_type,
@@ -102,6 +73,44 @@ function createClubRoutes(db, authMiddleware) {
            LIMIT 50`,
           req.user.id
         );
+      } else {
+        // Open Reading Feed for all SMP & SMA students combined (filterable in UI by All / My Class / SMP / SMA)
+        const rawSecPosts = await db.all(
+          `SELECT l.*,
+                  'student_log' AS feed_type,
+                  u.full_name AS student_name,
+                  u.username AS student_username,
+                  u.grade_class AS student_class,
+                  u.avatar_color AS student_color,
+                  u.avatar_image AS student_avatar_image,
+                  b.title AS book_title,
+                  b.author AS book_author,
+                  b.genre AS book_genre,
+                  b.total_pages AS book_total_pages,
+                  b.current_page AS book_current_page,
+                  b.status AS book_status,
+                  b.cover_color AS book_cover_color,
+                  b.cover_image AS book_cover_image,
+                  b.book_source AS book_source,
+                  p.full_name AS peer_comment_author,
+                  p.grade_class AS peer_comment_class
+           FROM reading_logs l
+           JOIN users u ON u.id = l.user_id
+           JOIN books b ON b.id = l.book_id
+           LEFT JOIN users p ON p.id = l.peer_comment_by
+           WHERE u.role = 'student'
+             AND l.activity_mode != 'storytelling'
+             ${demoUserFilter}
+           ORDER BY l.log_date DESC, l.id DESC
+           LIMIT 400`
+        );
+        studentPosts = rawSecPosts
+          .filter((row) => !isElementaryClass(row.student_class, teacherClassSet))
+          .slice(0, 120)
+          .map((row) => ({
+            ...row,
+            school_unit: classifySchoolUnit(row.student_class, teacherClassSet),
+          }));
       }
 
       const medalsMap = await getUserMedalsMap(db);
@@ -115,8 +124,9 @@ function createClubRoutes(db, authMiddleware) {
       );
       return res.json({
         posts: enriched,
-        in_clan: Boolean(myClan),
-        clan: myClan,
+        is_elementary: isElem,
+        in_clan: false,
+        clan: null,
       });
     }
 
@@ -205,6 +215,7 @@ function createClubRoutes(db, authMiddleware) {
               'student_log' AS feed_type,
               l.user_id AS owner_id,
               u.role AS owner_role,
+              u.grade_class AS owner_class,
               COALESCE(u.is_demo, 0) AS owner_is_demo,
               b.title AS book_title
        FROM reading_logs l
@@ -227,14 +238,12 @@ function createClubRoutes(db, authMiddleware) {
       return res.status(403).json({ error: 'Activity is not accessible.' });
     }
 
-    const needsClanCheck =
+    const needsTierCheck =
       targetType === 'reading_log' && req.user.role === 'student' && Number(target.owner_id) !== Number(req.user.id);
     const showDemo = canSeeDemoData(req.user);
 
-    // Independent lookups run in parallel (1 round-trip instead of 3 sequential ones)
-    const [myMember, authorMember, existing] = await Promise.all([
-      needsClanCheck ? db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id) : null,
-      needsClanCheck ? db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', target.owner_id) : null,
+    const [teacherClassSet, existing] = await Promise.all([
+      needsTierCheck ? getTeacherClassSet(db, req.user) : null,
       db.get(
         'SELECT id FROM activity_likes WHERE target_type = ? AND target_id = ? AND user_id = ?',
         targetType,
@@ -242,8 +251,12 @@ function createClubRoutes(db, authMiddleware) {
         req.user.id
       ),
     ]);
-    if (needsClanCheck && (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id))) {
-      return res.status(403).json({ error: 'You can only like activities within your own Klan.' });
+    if (needsTierCheck) {
+      const actorIsElem = isElementaryClass(req.user.grade_class, teacherClassSet);
+      const ownerIsElem = isElementaryClass(target.owner_class, teacherClassSet);
+      if (actorIsElem !== ownerIsElem || target.owner_role !== 'student') {
+        return res.status(403).json({ error: 'You can only like peer reading activities in your school level.' });
+      }
     }
 
     let liked = false;
@@ -314,16 +327,15 @@ function createClubRoutes(db, authMiddleware) {
     }
 
     if (req.user.role === 'student') {
-      if (targetType !== 'reading_log') {
-        return res.status(403).json({ error: 'Students can only comment on peer reading posts.' });
+      if (targetType !== 'reading_log' || existing.owner_role !== 'student') {
+        return res.status(403).json({ error: 'Students can only comment on peer student reading posts.' });
       }
-      const [myMember, authorMember] = await Promise.all([
-        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', req.user.id),
-        db.get('SELECT clan_id FROM clan_members WHERE user_id = ?', existing.owner_id),
-      ]);
-      if (!myMember || !authorMember || Number(myMember.clan_id) !== Number(authorMember.clan_id)) {
+      const teacherClassSet = await getTeacherClassSet(db, req.user);
+      const actorIsElem = isElementaryClass(req.user.grade_class, teacherClassSet);
+      const ownerIsElem = isElementaryClass(existing.owner_class, teacherClassSet);
+      if (actorIsElem !== ownerIsElem) {
         return res.status(403).json({
-          error: 'You can only comment on posts within your own Klan.',
+          error: 'You can only comment on posts within your school level (SD vs SMP/SMA).',
         });
       }
     }
@@ -480,15 +492,13 @@ function createClubRoutes(db, authMiddleware) {
   // Leaderboards: School Top 10 (SMP/SMA), Inter-Clan, My Clan Members, Elementary Class Rankings
   router.get('/rankings', async (req, res) => {
     const period = req.query.period || 'month';
-    const [teacherClassSet, schoolRank, clanRank, sdRank, myClan] = await Promise.all([
+    const [teacherClassSet, schoolRank, sdRank, myClassRank] = await Promise.all([
       getTeacherClassSet(db, req.user),
       getSchoolLeaderboards(db, { period, limit: 10, viewerUser: req.user }),
-      getClanLeaderboards(db, period, req.user),
       getElementaryClassLeaderboard(db, period, req.user),
-      req.user.role === 'student' ? getStudentClanMembership(db, req.user.id) : null,
+      req.user.role === 'student' ? getStudentClassLeaderboard(db, req.user.grade_class, period, req.user) : null,
     ]);
 
-    const myClanRankings = myClan ? await getClanMemberLeaderboards(db, myClan.id, period, req.user) : null;
     const isElementaryStudent =
       req.user.role === 'student' && isElementaryClass(req.user.grade_class, teacherClassSet);
 
@@ -497,11 +507,12 @@ function createClubRoutes(db, authMiddleware) {
       school_top_books: schoolRank.top_by_books,
       school_top_pages: schoolRank.top_by_pages,
       school_top_points: schoolRank.top_by_points,
-      clan_rankings: clanRank.clans.map(({ invite_code, ...rest }) => rest),
+      clan_rankings: [],
       elementary_classes: sdRank.classes,
       elementary_by_grade: sdRank.by_grade || [],
-      my_clan_id: myClan ? Number(myClan.id) : null,
-      my_clan_rankings: myClanRankings,
+      my_class_rankings: myClassRank,
+      my_clan_id: null,
+      my_clan_rankings: null,
       is_elementary_student: isElementaryStudent,
     });
   });

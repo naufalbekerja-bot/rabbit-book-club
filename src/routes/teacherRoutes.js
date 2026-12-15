@@ -270,7 +270,7 @@ function createTeacherRoutes(db, authMiddleware) {
         total_pages_logged: s.stats.total_pages_logged,
       }));
 
-    const [elemBoard, teacherBoard, libraryVisits] = await Promise.all([
+    const [elemBoard, teacherBoard, libraryVisits, classTargetRow] = await Promise.all([
       getElementaryClassLeaderboard(db, period, req.user),
       getTeacherLeaderboards(db, period, req.user),
       db.all(
@@ -284,17 +284,75 @@ function createTeacherRoutes(db, authMiddleware) {
         gradeClass,
         req.user.id
       ),
+      db.get(
+        `SELECT ct.*, u.full_name AS updated_by_name
+         FROM class_reading_targets ct
+         LEFT JOIN users u ON u.id = ct.updated_by
+         WHERE LOWER(TRIM(ct.grade_class)) = LOWER(TRIM(?))
+         LIMIT 1`,
+        gradeClass
+      ),
     ]);
     const myClassRank = elemBoard.classes.find(
       (c) => c.grade_class.toLowerCase() === gradeClass.trim().toLowerCase()
     );
 
+    const personalTargets = {
+      daily_goal_pages: Number(req.user.daily_goal_pages) || 15,
+      weekly_goal_pages: Number(req.user.weekly_goal_pages) || 100,
+      monthly_goal_books: Number(req.user.monthly_goal_books) || 2,
+      yearly_goal_books: Number(req.user.yearly_goal_books) || 24,
+      monthly_goal_pages: Number(req.user.monthly_goal_pages) || 200,
+    };
+
+    const classTarget = {
+      grade_class: classTargetRow ? classTargetRow.grade_class : gradeClass,
+      daily_goal_pages: Number(classTargetRow?.daily_goal_pages) || 10,
+      weekly_goal_pages: Number(classTargetRow?.weekly_goal_pages) || 60,
+      monthly_goal_books: Number(classTargetRow?.monthly_goal_books) || 2,
+      yearly_goal_books: Number(classTargetRow?.yearly_goal_books) || 20,
+      is_configured: Boolean(classTargetRow),
+      updated_by_name: classTargetRow?.updated_by_name || '',
+      updated_at: classTargetRow?.updated_at || '',
+    };
+
+    const totalRosterCount = studentRosterWithMedals.length;
+    const classTargetSummary = {
+      total_students: totalRosterCount,
+      students_met_daily: studentRosterWithMedals.filter(
+        (s) => (Number(s.stats?.pages_today) || 0) >= classTarget.daily_goal_pages
+      ).length,
+      students_met_weekly: studentRosterWithMedals.filter(
+        (s) => (Number(s.stats?.pages_this_week) || 0) >= classTarget.weekly_goal_pages
+      ).length,
+      students_met_monthly_books: studentRosterWithMedals.filter(
+        (s) => (Number(s.stats?.books_finished_this_month) || 0) >= classTarget.monthly_goal_books
+      ).length,
+      students_met_yearly_books: studentRosterWithMedals.filter(
+        (s) => (Number(s.stats?.books_finished_this_year) || 0) >= classTarget.yearly_goal_books
+      ).length,
+      avg_pages_today: totalRosterCount
+        ? Math.round(
+            studentRosterWithMedals.reduce((sum, s) => sum + (Number(s.stats?.pages_today) || 0), 0) / totalRosterCount
+          )
+        : 0,
+      avg_pages_week: totalRosterCount
+        ? Math.round(
+            studentRosterWithMedals.reduce((sum, s) => sum + (Number(s.stats?.pages_this_week) || 0), 0) /
+              totalRosterCount
+          )
+        : 0,
+    };
+
     res.json({
       teacher: {
         ...req.user,
-        monthly_goal_pages: Number(req.user.monthly_goal_pages) || 200,
+        ...personalTargets,
         medal: myStats.medal || null,
       },
+      personal_targets: personalTargets,
+      class_target: classTarget,
+      class_target_summary: classTargetSummary,
       grade_class: gradeClass,
       summary: {
         total_students: studentRosterWithMedals.length,
@@ -325,6 +383,78 @@ function createTeacherRoutes(db, authMiddleware) {
   });
 
   attachPersonalReadingRoutes(router, db, '/personal');
+
+  router.patch('/class-target', async (req, res) => {
+    const gradeClass = String(req.user.grade_class || '1 Bintang').trim();
+    const body = req.body || {};
+    const daily = Number.parseInt(body.daily_goal_pages, 10);
+    const weekly = Number.parseInt(body.weekly_goal_pages, 10);
+    const monthlyBooks = Number.parseInt(body.monthly_goal_books, 10);
+    const yearlyBooks = Number.parseInt(body.yearly_goal_books, 10);
+
+    if (!Number.isInteger(daily) || daily < 1 || daily > 1000) {
+      return res.status(400).json({ error: 'Class daily target must be between 1 and 1,000 pages.' });
+    }
+    if (!Number.isInteger(weekly) || weekly < 5 || weekly > 5000) {
+      return res.status(400).json({ error: 'Class weekly target must be between 5 and 5,000 pages.' });
+    }
+    if (!Number.isInteger(monthlyBooks) || monthlyBooks < 1 || monthlyBooks > 100) {
+      return res.status(400).json({ error: 'Class monthly book target must be between 1 and 100 books.' });
+    }
+    if (!Number.isInteger(yearlyBooks) || yearlyBooks < 1 || yearlyBooks > 500) {
+      return res.status(400).json({ error: 'Class yearly book target must be between 1 and 500 books.' });
+    }
+
+    const existing = await db.get(
+      'SELECT grade_class FROM class_reading_targets WHERE LOWER(TRIM(grade_class)) = LOWER(TRIM(?)) LIMIT 1',
+      gradeClass
+    );
+    if (existing) {
+      await db.run(
+        `UPDATE class_reading_targets
+         SET daily_goal_pages = ?, weekly_goal_pages = ?, monthly_goal_books = ?, yearly_goal_books = ?,
+             updated_by = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE grade_class = ?`,
+        daily,
+        weekly,
+        monthlyBooks,
+        yearlyBooks,
+        req.user.id,
+        existing.grade_class
+      );
+    } else {
+      await db.run(
+        `INSERT INTO class_reading_targets (grade_class, daily_goal_pages, weekly_goal_pages, monthly_goal_books, yearly_goal_books, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        gradeClass,
+        daily,
+        weekly,
+        monthlyBooks,
+        yearlyBooks,
+        req.user.id
+      );
+    }
+
+    await recordActivity(db, {
+      user: req.user,
+      eventType: 'class_target',
+      targetTitle: gradeClass,
+      messageId: `${req.user.full_name} menetapkan target membaca kelas ${gradeClass}: ${daily} hal/hari · ${monthlyBooks} buku/bulan`,
+      messageEn: `${req.user.full_name} set reading targets for ${gradeClass}: ${daily} pages/day · ${monthlyBooks} books/month`,
+    });
+
+    return res.json({
+      class_target: {
+        grade_class: existing ? existing.grade_class : gradeClass,
+        daily_goal_pages: daily,
+        weekly_goal_pages: weekly,
+        monthly_goal_books: monthlyBooks,
+        yearly_goal_books: yearlyBooks,
+        is_configured: true,
+        updated_by_name: req.user.full_name,
+      },
+    });
+  });
 
   // Add a student to the teacher's class
   router.post('/students', async (req, res) => {

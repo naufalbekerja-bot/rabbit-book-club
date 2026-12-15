@@ -45,7 +45,14 @@ function createStudentRoutes(db, authMiddleware) {
     const enrichedLogs = await attachSocialToPosts(db, logs, req.user);
     const isElementary = isElementaryClass(req.user.grade_class, teacherClassSet);
     const monthlyGoal = Number(req.user.monthly_goal_pages) || 200;
-    const [promptEnabled, promptEpoch, allowedClassesRaw, secClassRows] = await Promise.all([
+    const personalTargets = {
+      daily_goal_pages: Number(req.user.daily_goal_pages) || 15,
+      weekly_goal_pages: Number(req.user.weekly_goal_pages) || 100,
+      monthly_goal_books: Number(req.user.monthly_goal_books) || 2,
+      yearly_goal_books: Number(req.user.yearly_goal_books) || 24,
+      monthly_goal_pages: monthlyGoal,
+    };
+    const [promptEnabled, promptEpoch, allowedClassesRaw, secClassRows, classTargetRow] = await Promise.all([
       getSetting(db, 'class_update_prompt_enabled', '0'),
       getSetting(db, 'class_update_prompt_epoch', ''),
       getSetting(db, 'class_update_allowed_classes', ''),
@@ -55,6 +62,16 @@ function createStudentRoutes(db, authMiddleware) {
          WHERE role = 'student' AND grade_class != '' ${showDemo ? '' : 'AND COALESCE(is_demo, 0) = 0'}
          ORDER BY grade_class ASC`
       ),
+      req.user.grade_class
+        ? db.get(
+            `SELECT ct.*, u.full_name AS updated_by_name
+             FROM class_reading_targets ct
+             LEFT JOIN users u ON u.id = ct.updated_by
+             WHERE LOWER(TRIM(ct.grade_class)) = LOWER(TRIM(?))
+             LIMIT 1`,
+            req.user.grade_class
+          )
+        : Promise.resolve(null),
     ]);
 
     const configuredOptions = String(allowedClassesRaw || '')
@@ -71,13 +88,27 @@ function createStudentRoutes(db, authMiddleware) {
       Boolean(promptEpoch) &&
       String(req.user.class_confirmed_epoch || '') !== String(promptEpoch);
 
+    const classTarget = classTargetRow
+      ? {
+          grade_class: classTargetRow.grade_class,
+          daily_goal_pages: Number(classTargetRow.daily_goal_pages) || 10,
+          weekly_goal_pages: Number(classTargetRow.weekly_goal_pages) || 60,
+          monthly_goal_books: Number(classTargetRow.monthly_goal_books) || 2,
+          yearly_goal_books: Number(classTargetRow.yearly_goal_books) || 20,
+          updated_by_name: classTargetRow.updated_by_name || '',
+          updated_at: classTargetRow.updated_at || '',
+        }
+      : null;
+
     res.json({
       user: {
         ...req.user,
-        monthly_goal_pages: monthlyGoal,
+        ...personalTargets,
         is_elementary: isElementary,
         medal: stats.medal || null,
       },
+      personal_targets: personalTargets,
+      class_target: classTarget,
       class_update_prompt: {
         required: needsClassUpdate,
         epoch: promptEpoch,

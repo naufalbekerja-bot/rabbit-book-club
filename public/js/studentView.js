@@ -31,6 +31,8 @@ window.RabbitStudentView = (() => {
     openModal,
     renderRightProfileCard,
     renderRightProgressCard,
+    renderReadingTargetsPanel,
+    openReadingTargetsModal,
     renderMedalBadge,
     renderTieredBadgesSection,
     renderHeroIllustration,
@@ -72,15 +74,15 @@ window.RabbitStudentView = (() => {
       books: [],
       logs: [],
       feedPosts: [],
-      feedInClan: false,
-      feedClan: null,
-      clansData: null,
+      isElementary: false,
       rankings: null,
     };
     let studentTab = sessionStorage.getItem('rabbit_student_tab') || 'journal';
+    if (studentTab === 'clan') studentTab = 'feed';
     let shelfFilter = 'all';
     let feedQuery = '';
     let feedSourceFilter = 'all';
+    let feedScopeFilter = 'all';
     let rankPeriod = 'month';
     let sdBoardMode = 'all';
     let sdSelectedGrade = (() => {
@@ -186,18 +188,15 @@ window.RabbitStudentView = (() => {
     }
 
     async function load() {
-      const [dash, feed, clansRes, rankRes] = await Promise.all([
+      const [dash, feed, rankRes] = await Promise.all([
         apiFetch('/api/student/dashboard'),
         apiFetch('/api/club/feed'),
-        apiFetch(`/api/club/clans?period=${encodeURIComponent(rankPeriod)}`),
         apiFetch(`/api/club/rankings?period=${encodeURIComponent(rankPeriod)}`),
       ]);
       state = {
         ...dash,
         feedPosts: feed.posts || [],
-        feedInClan: Boolean(feed.in_clan),
-        feedClan: feed.clan || null,
-        clansData: clansRes,
+        isElementary: Boolean(feed.is_elementary ?? dash.user?.is_elementary),
         rankings: rankRes,
       };
       draw();
@@ -736,42 +735,15 @@ window.RabbitStudentView = (() => {
       });
     }
 
-    function openMonthlyGoalModal() {
-      const currentGoal = Number(state.user?.monthly_goal_pages || user.monthly_goal_pages) || 200;
-      openModal({
-        title: t('goal_modal_title'),
-        bodyHtml: `
-          <form id="goal-form" class="form-grid">
-            <div id="goal-err" class="form-error" style="display:none"></div>
-            <div class="field">
-              <label for="goal-pages-input">${escapeHtml(t('goal_input_lbl'))}</label>
-              <input id="goal-pages-input" class="input" type="number" min="50" max="5000" step="10" required value="${currentGoal}" />
-            </div>
-            <div style="display:flex;justify-content:flex-end;gap:10px;">
-              <button type="submit" class="btn btn-primary">${escapeHtml(t('btn_save_changes'))}</button>
-            </div>
-          </form>
-        `,
-        onMount: (body, close) => {
-          const errBox = body.querySelector('#goal-err');
-          body.querySelector('#goal-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            errBox.style.display = 'none';
-            try {
-              const goalVal = Number.parseInt(body.querySelector('#goal-pages-input').value, 10);
-              const res = await apiFetch('/api/student/goal', {
-                method: 'PATCH',
-                body: { monthly_goal_pages: goalVal },
-              });
-              user.monthly_goal_pages = res.monthly_goal_pages;
-              showToast(t('goal_saved_toast'));
-              close();
-              await load();
-            } catch (err) {
-              errBox.textContent = err.message;
-              errBox.style.display = 'block';
-            }
-          });
+    function openPersonalTargetsModal() {
+      const targets = state.personal_targets || state.user || user;
+      openReadingTargetsModal({
+        mode: 'personal',
+        endpoint: '/api/student/goal',
+        initialTargets: targets,
+        onSaved: async (res) => {
+          Object.assign(user, res);
+          await load();
         },
       });
     }
@@ -828,8 +800,18 @@ window.RabbitStudentView = (() => {
 
     function filteredFeedPosts() {
       const q = feedQuery.trim().toLowerCase();
+      const myClsKey = String(user.grade_class || '').trim().toLowerCase();
       return state.feedPosts.filter((p) => {
         if (feedSourceFilter === 'school_library' && p.book_source !== 'school_library') {
+          return false;
+        }
+        if (feedScopeFilter === 'my_class' && String(p.student_class || '').trim().toLowerCase() !== myClsKey) {
+          return false;
+        }
+        if (feedScopeFilter === 'smp' && p.school_unit !== 'SMP') {
+          return false;
+        }
+        if (feedScopeFilter === 'sma' && p.school_unit !== 'SMA') {
           return false;
         }
         if (!q) return true;
@@ -837,6 +819,7 @@ window.RabbitStudentView = (() => {
           p.book_title.toLowerCase().includes(q) ||
           (p.book_author || '').toLowerCase().includes(q) ||
           p.student_name.toLowerCase().includes(q) ||
+          (p.student_class || '').toLowerCase().includes(q) ||
           (p.reflection || '').toLowerCase().includes(q)
         );
       });
@@ -853,23 +836,16 @@ window.RabbitStudentView = (() => {
           ? t('student_streak_active', { days: stats.streak_days })
           : t('student_streak_start');
 
+      const isElementaryStudent = Boolean(state.user?.is_elementary || state.isElementary || state.rankings?.is_elementary_student);
       const navItems = [
         { id: 'journal', icon: 'book', label: t('student_tab_journal') },
         { id: 'feed', icon: 'school', label: t('nav_feed_short'), badge: feedPosts.length },
+        { id: 'rankings', icon: 'trophy', label: t('student_tab_rankings') },
       ];
-      if (!state.clansData?.is_elementary) {
-        navItems.push({
-          id: 'clan',
-          icon: 'shield',
-          label: state.clansData?.my_clan ? state.clansData.my_clan.name : t('student_tab_clan'),
-        });
-      } else if (studentTab === 'clan') {
-        studentTab = 'journal';
+      if (studentTab === 'clan') {
+        studentTab = 'feed';
         sessionStorage.setItem('rabbit_student_tab', studentTab);
       }
-      navItems.push({ id: 'rankings', icon: 'trophy', label: t('student_tab_rankings') });
-
-      const isElementaryStudent = Boolean(state.user?.is_elementary || state.clansData?.is_elementary);
 
       const featureItems = [
         { id: 'log-reading', icon: 'bookOpen', label: t('btn_log_reading'), accent: true },
@@ -889,7 +865,6 @@ window.RabbitStudentView = (() => {
       const monthlyGoal = Number(state.user?.monthly_goal_pages || user.monthly_goal_pages) || 200;
       const pagesThisMonth = Number(stats.pages_this_month) || 0;
       const monthlyPct = Math.min(100, Math.round((pagesThisMonth / Math.max(1, monthlyGoal)) * 100));
-      const myClanObj = state.clansData?.my_clan || null;
       const rightRailHtml = `
         ${renderRightProfileCard(userWithMedal, roleText, [
           { value: `${stats.streak_days}h`, label: t('kpi_streak') },
@@ -913,28 +888,6 @@ window.RabbitStudentView = (() => {
             </div>
             <p class="rail-card-sub">${escapeHtml(t('card_modal_sub'))}</p>
             <button type="button" class="btn btn-secondary btn-sm" id="rail-open-qr-card" style="width:100%;">${svgIcon('qrCode', 14)} <span>${escapeHtml(t('card_btn_open'))}</span></button>
-          </div>
-          <div class="card rail-card">
-            <div class="rail-card-head">
-              <h4 class="section-heading-row">${svgIcon('shield', 16)} <span>${escapeHtml(t('rail_clan_card'))}</span></h4>
-            </div>
-            ${
-              myClanObj
-                ? `
-              <div style="display:flex;align-items:center;gap:10px;">
-                ${renderClanEmblem(myClanObj.name, myClanObj.badge_color, myClanObj.avatar_image)}
-                <div style="min-width:0;flex:1;">
-                  <strong style="display:block;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(myClanObj.name)}</strong>
-                  <small style="font-size:0.76rem;color:var(--text-muted);">${escapeHtml(t('clan_members_list_title', { count: (state.clansData?.my_members || []).length }))}</small>
-                </div>
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="rail-open-clan" style="width:100%;">${escapeHtml(t('rail_open_clan'))}</button>
-            `
-                : `
-              <p class="rail-card-sub">${escapeHtml(t('rail_solo_desc'))}</p>
-              <button type="button" class="btn btn-primary btn-sm" id="rail-open-clan" style="width:100%;">${escapeHtml(t('rail_find_clan'))}</button>
-            `
-            }
           </div>
         `
             : ''
@@ -1149,13 +1102,21 @@ window.RabbitStudentView = (() => {
               <div class="section-header">
                 <div>
                   <h2 class="section-title">${escapeHtml(t('feed_banner_title'))}</h2>
-                  ${
-                    state.feedInClan && state.feedClan
-                      ? `<span class="badge" style="margin-top:4px;background:${escapeHtml(state.feedClan.badge_color || '#1F4D3A')}18;color:${escapeHtml(state.feedClan.badge_color || '#1F4D3A')};">${svgIcon('shield', 13)} ${escapeHtml(t('clan_feed_badge', { name: state.feedClan.name }))}</span>`
-                      : `<p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('feed_banner_sub'))}</p>`
-                  }
+                  <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(isElementaryStudent ? t('feed_banner_sub') : t('feed_banner_sub_open'))}</p>
                 </div>
                 <div class="feed-filter-controls">
+                  ${
+                    !isElementaryStudent
+                      ? `
+                    <select id="feed-scope" class="select">
+                      <option value="all" ${feedScopeFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('feed_scope_all'))}</option>
+                      <option value="my_class" ${feedScopeFilter === 'my_class' ? 'selected' : ''}>${escapeHtml(t('feed_scope_my_class', { cls: user.grade_class || '-' }))}</option>
+                      <option value="smp" ${feedScopeFilter === 'smp' ? 'selected' : ''}>${escapeHtml(t('feed_scope_smp'))}</option>
+                      <option value="sma" ${feedScopeFilter === 'sma' ? 'selected' : ''}>${escapeHtml(t('feed_scope_sma'))}</option>
+                    </select>
+                  `
+                      : ''
+                  }
                   <select id="feed-source" class="select">
                     <option value="all" ${feedSourceFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('filter_feed_all'))}</option>
                     <option value="school_library" ${feedSourceFilter === 'school_library' ? 'selected' : ''}>${escapeHtml(t('filter_feed_library'))}</option>
@@ -1163,23 +1124,6 @@ window.RabbitStudentView = (() => {
                   <input id="feed-search" class="input" type="search" placeholder="${escapeHtml(t('ph_search_feed'))}" value="${escapeHtml(feedQuery)}" />
                 </div>
               </div>
-
-              ${
-                !state.feedInClan && !state.clansData?.is_elementary
-                  ? `
-                <div class="card clan-solo-banner">
-                  <div>
-                    <strong class="section-heading-row">${svgIcon('shield', 16)} <span>${escapeHtml(t('clan_solo_banner_title'))}</span></strong>
-                    <p>${escapeHtml(t('clan_solo_banner_desc'))}</p>
-                  </div>
-                  <div class="clan-solo-actions">
-                    <button type="button" class="btn btn-accent btn-sm" id="btn-solo-go-clan">${escapeHtml(t('clan_btn_go_clan'))}</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-solo-go-rank">${escapeHtml(t('clan_btn_go_rankings'))}</button>
-                  </div>
-                </div>
-              `
-                  : ''
-              }
 
               ${
                 visibleFeed.length === 0
@@ -1446,11 +1390,13 @@ window.RabbitStudentView = (() => {
 
       const renderRankingsSectionHtml = () => {
         const rk = state.rankings || {};
+        const myClassRank = rk.my_class_rankings || null;
+        const myClassStudents = (myClassRank && myClassRank.students) || [];
         return `
                         <section>
                           <div class="section-header">
                             <div>
-                              <h2 class="section-title">${escapeHtml(t('rank_title_school'))}</h2>
+                              <h2 class="section-title section-heading-row">${svgIcon('trophy', 20)} <span>${escapeHtml(t('rank_title_school'))}</span></h2>
                               <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_sub_school'))}</p>
                             </div>
                             ${renderPeriodFilterPills(rankPeriod, 'data-rank-period')}
@@ -1476,19 +1422,49 @@ window.RabbitStudentView = (() => {
                         </section>
 
                         ${
-                          !rk.is_elementary_student
+                          !rk.is_elementary_student && myClassStudents.length > 0
                             ? `
                           <section style="margin-top:26px;">
                             <div class="section-header">
                               <div>
-                                <h2 class="section-title">${escapeHtml(t('rank_inter_clan_title'))}</h2>
-                                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_inter_clan_sub'))}</p>
+                                <h2 class="section-title section-heading-row">${svgIcon('graduation', 19)} <span>${escapeHtml(t('rank_my_class_title', { cls: myClassRank.grade_class || user.grade_class || '-' }))}</span></h2>
+                                <p style="font-size:0.88rem;color:var(--text-muted);">${escapeHtml(t('rank_my_class_sub', { cls: myClassRank.grade_class || user.grade_class || '-' }))}</p>
                               </div>
                             </div>
-                            ${renderClanLeaderboardCards({
-                              clans: rk.clan_rankings || [],
-                              myClanId: rk.my_clan_id,
-                            })}
+                            <div class="card card-pad">
+                              <div class="rank-list">
+                                ${myClassStudents
+                                  .map((st) => {
+                                    const isMe = Number(st.id) === Number(user.id);
+                                    const pill =
+                                      st.rank === 1
+                                        ? `<span class="wall-rank-pill top-1">${svgIcon('trophy', 14)}</span>`
+                                        : `<span class="wall-rank-pill ${st.rank <= 3 ? `top-${st.rank}` : ''}">#${st.rank}</span>`;
+                                    return `
+                                      <div class="rank-row ${isMe ? 'me' : ''}">
+                                        <span class="wall-rank">${pill}</span>
+                                        ${renderAvatarDot(st.full_name, st.avatar_color, st.avatar_image)}
+                                        <div style="flex:1;min-width:0;">
+                                          <div class="rank-name-row">
+                                            <strong>${escapeHtml(st.full_name)}</strong>
+                                            ${renderMedalBadge(st.medal, 'sm')}
+                                            ${isMe ? `<span class="badge badge-green">${escapeHtml(t('rank_you_badge'))}</span>` : ''}
+                                          </div>
+                                          <div class="clan-sub-line">
+                                            <span>${escapeHtml(t('role_class_prefix', { cls: st.grade_class }))}</span>
+                                            <span>·</span>
+                                            <span>${escapeHtml(t('rank_unit_pages', { count: st.pages_read || 0 }))}</span>
+                                            <span>·</span>
+                                            <span>${escapeHtml(t('rank_unit_books', { count: st.books_finished || 0 }))}</span>
+                                          </div>
+                                        </div>
+                                        <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: st.points || 0 }))}</span>
+                                      </div>
+                                    `;
+                                  })
+                                  .join('')}
+                              </div>
+                            </div>
                           </section>
                         `
                             : ''
@@ -1535,6 +1511,14 @@ window.RabbitStudentView = (() => {
                 <div class="kpi-sub">${escapeHtml(t('sub_journal_entries', { count: stats.total_logs }))} · <strong>${escapeHtml(t('rank_unit_points', { count: stats.points || 0 }))}</strong></div>
               </div>
             </section>
+            ${renderReadingTargetsPanel({
+              title: t('target_panel_title'),
+              subtitle: t('target_panel_sub'),
+              targets: state.personal_targets || state.user || user,
+              stats,
+              editButtonId: 'btn-edit-goal-panel',
+              classTarget: state.class_target || null,
+            })}
             ${habitCardHtml}
             ${badgesSectionHtml}
             <div class="student-layout">
@@ -1544,9 +1528,7 @@ window.RabbitStudentView = (() => {
           `
             : studentTab === 'feed'
               ? renderFeedSectionHtml()
-              : studentTab === 'clan'
-                ? renderClanSectionHtml()
-                : renderRankingsSectionHtml()
+              : renderRankingsSectionHtml()
         }
       `;
 
@@ -1555,7 +1537,6 @@ window.RabbitStudentView = (() => {
         { id: 'logs', icon: 'edit', label: t('m_menu_logs'), badge: logs.length || null },
         { id: 'badges', icon: 'award', label: t('m_menu_badges') },
         { id: 'rankings', icon: 'trophy', label: t('m_menu_rankings') },
-        ...(!isElementaryStudent ? [{ id: 'clan', icon: 'shield', label: t('m_menu_clan') }] : []),
         { id: 'receipt', icon: 'file', label: t('m_menu_receipt') },
         { id: 'goal', icon: 'target', label: t('m_menu_goal') },
         ...(!isElementaryStudent
@@ -1603,18 +1584,29 @@ window.RabbitStudentView = (() => {
           `;
         }
         if (mobileView === 'clan') {
-          return `
-            <div class="mobile-screen-enter">
-              ${renderMobileSubpageBar(t('m_menu_clan'))}
-              ${renderClanSectionHtml()}
-            </div>
-          `;
+          mobileView = 'hub';
+          mobileSwitch = 'aktivitas';
         }
         if (mobileView === 'rankings') {
           return `
             <div class="mobile-screen-enter">
               ${renderMobileSubpageBar(t('m_menu_rankings'))}
               ${renderRankingsSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'targets') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('target_panel_title'))}
+              ${renderReadingTargetsPanel({
+                title: t('target_panel_title'),
+                subtitle: t('target_panel_sub'),
+                targets: state.personal_targets || state.user || user,
+                stats,
+                editButtonId: 'btn-edit-goal-panel',
+                classTarget: state.class_target || null,
+              })}
             </div>
           `;
         }
@@ -1703,7 +1695,7 @@ window.RabbitStudentView = (() => {
         { id: 'home', icon: 'home', label: t('m_nav_home'), active: mobileView === 'hub' && mobileSwitch === 'literasi' },
         { id: 'books', icon: 'book', label: t('m_nav_books'), active: mobileView === 'books' },
         { id: 'fab-log', icon: 'plus', label: t('m_fab_log'), isFab: true },
-        { id: 'aktivitas', icon: 'school', label: t('m_nav_activity'), active: (mobileView === 'hub' && mobileSwitch === 'aktivitas') || mobileView === 'clan' || mobileView === 'rankings' },
+        { id: 'aktivitas', icon: 'school', label: t('m_nav_activity'), active: (mobileView === 'hub' && mobileSwitch === 'aktivitas') || mobileView === 'rankings' },
         { id: 'settings', icon: 'settings', label: t('m_nav_settings'), active: mobileView === 'settings' },
       ];
 
@@ -1762,12 +1754,11 @@ window.RabbitStudentView = (() => {
         onNotifClick: (item) => {
           const tgt = item?.target_tab || 'feed';
           if (isMobile) {
-            if (tgt === 'clan' && !isElementaryStudent) setStudentMobileView('clan');
-            else if (tgt === 'journal') setStudentMobileView('logs');
+            if (tgt === 'journal' || tgt === 'logs') setStudentMobileView('logs');
             else setStudentMobileView('hub', 'aktivitas');
             return;
           }
-          studentTab = tgt === 'clan' && !isElementaryStudent ? 'clan' : tgt === 'journal' ? 'journal' : 'feed';
+          studentTab = tgt === 'journal' ? 'journal' : 'feed';
           sessionStorage.setItem('rabbit_student_tab', studentTab);
           draw();
         },
@@ -1803,7 +1794,7 @@ window.RabbitStudentView = (() => {
         root.querySelectorAll('[data-m-tile]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const tileId = btn.dataset.mTile;
-            if (tileId === 'books' || tileId === 'logs' || tileId === 'badges' || tileId === 'rankings' || tileId === 'clan') {
+            if (tileId === 'books' || tileId === 'logs' || tileId === 'badges' || tileId === 'rankings') {
               setStudentMobileView(tileId);
             } else if (tileId === 'receipt') {
               window.RabbitReceipts.openReceiptModal({
@@ -1814,7 +1805,7 @@ window.RabbitStudentView = (() => {
                 stats: state.stats,
               });
             } else if (tileId === 'goal') {
-              openMonthlyGoalModal();
+              setStudentMobileView('targets');
             } else if (tileId === 'qr-card') {
               openMemberCardModal();
             } else if (tileId === 'add-book') {
@@ -1847,16 +1838,9 @@ window.RabbitStudentView = (() => {
           stats: state.stats,
         });
       });
-      root.querySelector('#btn-edit-goal')?.addEventListener('click', openMonthlyGoalModal);
+      root.querySelector('#btn-edit-goal')?.addEventListener('click', openPersonalTargetsModal);
+      root.querySelector('#btn-edit-goal-panel')?.addEventListener('click', openPersonalTargetsModal);
       root.querySelector('#rail-open-qr-card')?.addEventListener('click', openMemberCardModal);
-      const railClanBtn = root.querySelector('#rail-open-clan');
-      if (railClanBtn) {
-        railClanBtn.addEventListener('click', () => {
-          studentTab = 'clan';
-          sessionStorage.setItem('rabbit_student_tab', studentTab);
-          draw();
-        });
-      }
 
       if ((!isMobile && studentTab === 'journal') || (isMobile && (mobileView === 'books' || mobileView === 'logs'))) {
         const emptyBtn = root.querySelector('#btn-empty-add-book');
@@ -1946,24 +1930,11 @@ window.RabbitStudentView = (() => {
       }
 
       if ((!isMobile && studentTab === 'feed') || (isMobile && mobileView === 'hub' && mobileSwitch === 'aktivitas')) {
-        const soloClanBtn = root.querySelector('#btn-solo-go-clan');
-        if (soloClanBtn) {
-          soloClanBtn.addEventListener('click', () => {
-            if (isMobile) return setStudentMobileView('clan');
-            studentTab = 'clan';
-            sessionStorage.setItem('rabbit_student_tab', studentTab);
-            draw();
-          });
-        }
-        const soloRankBtn = root.querySelector('#btn-solo-go-rank');
-        if (soloRankBtn) {
-          soloRankBtn.addEventListener('click', () => {
-            if (isMobile) return setStudentMobileView('rankings');
-            studentTab = 'rankings';
-            sessionStorage.setItem('rabbit_student_tab', studentTab);
-            draw();
-          });
-        }
+        root.querySelector('#feed-scope')?.addEventListener('change', (e) => {
+          feedScopeFilter = e.target.value;
+          resetLazyCount('student_feed');
+          draw();
+        });
 
         root.querySelector('#feed-source')?.addEventListener('change', (e) => {
           feedSourceFilter = e.target.value;
@@ -1995,7 +1966,7 @@ window.RabbitStudentView = (() => {
         });
       }
 
-      if ((!isMobile && (studentTab === 'clan' || studentTab === 'rankings')) || (isMobile && (mobileView === 'clan' || mobileView === 'rankings'))) {
+      if ((!isMobile && studentTab === 'rankings') || (isMobile && mobileView === 'rankings')) {
         root.querySelectorAll('[data-rank-period]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             rankPeriod = btn.dataset.rankPeriod;

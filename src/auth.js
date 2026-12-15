@@ -124,11 +124,25 @@ function createAuthMiddleware(db, sessionSecret) {
         return next();
       }
       const user = await db.get(
-        `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image, monthly_goal_pages, class_confirmed_epoch, COALESCE(is_demo, 0) AS is_demo, COALESCE(onboarding_seen, 0) AS onboarding_seen, created_at
+        `SELECT id, username, email, full_name, role, grade_class, avatar_color, avatar_image,
+                monthly_goal_pages,
+                COALESCE(daily_goal_pages, 15) AS daily_goal_pages,
+                COALESCE(weekly_goal_pages, 100) AS weekly_goal_pages,
+                COALESCE(monthly_goal_books, 2) AS monthly_goal_books,
+                COALESCE(yearly_goal_books, 24) AS yearly_goal_books,
+                class_confirmed_epoch,
+                COALESCE(is_demo, 0) AS is_demo,
+                COALESCE(onboarding_seen, 0) AS onboarding_seen,
+                created_at
          FROM users WHERE id = ?`,
         payload.uid
       );
       if (user) {
+        user.monthly_goal_pages = Number(user.monthly_goal_pages) || 200;
+        user.daily_goal_pages = Number(user.daily_goal_pages) || 15;
+        user.weekly_goal_pages = Number(user.weekly_goal_pages) || 100;
+        user.monthly_goal_books = Number(user.monthly_goal_books) || 2;
+        user.yearly_goal_books = Number(user.yearly_goal_books) || 24;
         user.is_demo = Number(user.is_demo) || 0;
         user.onboarding_seen = Number(user.onboarding_seen) || 0;
       }

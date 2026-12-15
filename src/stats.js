@@ -94,13 +94,22 @@ function assembleStudentStats({
   weekLogs = [],
   visitSummary = {},
 }) {
+  const monthPrefix = today.slice(0, 7);
+  const yearPrefix = today.slice(0, 4);
   let booksReading = 0;
   let booksFinished = 0;
   let booksWant = 0;
+  let booksFinishedThisMonth = 0;
+  let booksFinishedThisYear = 0;
   for (const b of bookRows) {
     if (b.status === 'reading') booksReading++;
-    else if (b.status === 'finished') booksFinished++;
-    else if (b.status === 'want_to_read') booksWant++;
+    else if (b.status === 'finished') {
+      booksFinished++;
+      const rawFin = b.finished_at || b.updated_at || '';
+      const finIso = (rawFin instanceof Date ? rawFin.toISOString() : String(rawFin)).slice(0, 10);
+      if (finIso.startsWith(yearPrefix)) booksFinishedThisYear++;
+      if (finIso.startsWith(monthPrefix)) booksFinishedThisMonth++;
+    } else if (b.status === 'want_to_read') booksWant++;
   }
 
   const dateSet = new Set(distinctDates);
@@ -128,6 +137,7 @@ function assembleStudentStats({
 
   const totalPagesLogged = Number(logSummary.total_pages_logged) || 0;
   const totalLogs = Number(logSummary.total_logs) || 0;
+  const pagesToday = pagesByDate.get(today) || 0;
   const pagesThisMonth = Number(logSummary.pages_this_month) || 0;
   const reviewCount = Number(logSummary.review_count) || 0;
   const classVisitsCount = Number(visitSummary.visits_count) || 0;
@@ -151,9 +161,12 @@ function assembleStudentStats({
     total_books: bookRows.length,
     books_reading: booksReading,
     books_finished: booksFinished,
+    books_finished_this_month: booksFinishedThisMonth,
+    books_finished_this_year: booksFinishedThisYear,
     books_want: booksWant,
     total_pages_logged: totalPagesLogged,
     total_logs: totalLogs,
+    pages_today: pagesToday,
     pages_this_week: Number(logSummary.pages_this_week) || 0,
     logs_this_week: Number(logSummary.logs_this_week) || 0,
     pages_this_month: pagesThisMonth,
@@ -176,7 +189,7 @@ async function computeStudentStats(db, userId) {
 
   // All 5 lookups are independent -> run in parallel (1 round-trip depth instead of 5)
   const [bookRows, logSummary, dateRows, weekLogs, visitSummary] = await Promise.all([
-    db.all('SELECT status, total_pages, current_page FROM books WHERE user_id = ?', userId),
+    db.all('SELECT status, total_pages, current_page, finished_at, updated_at FROM books WHERE user_id = ?', userId),
     db.get(
       `SELECT
          COALESCE(SUM(pages_read), 0) AS total_pages_logged,
@@ -238,7 +251,7 @@ async function computeStatsForUsers(db, userIds = []) {
   const ph = ids.map(() => '?').join(',');
 
   const [bookRows, logRows, dateRows, weekRows, visitRows] = await Promise.all([
-    db.all(`SELECT user_id, status, total_pages, current_page FROM books WHERE user_id IN (${ph})`, ...ids),
+    db.all(`SELECT user_id, status, total_pages, current_page, finished_at, updated_at FROM books WHERE user_id IN (${ph})`, ...ids),
     db.all(
       `SELECT user_id,
               COALESCE(SUM(pages_read), 0) AS total_pages_logged,

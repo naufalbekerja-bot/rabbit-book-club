@@ -180,7 +180,6 @@ window.RabbitLibrarianView = (() => {
     let searchQuery = '';
     let classFilter = 'all';
     let activityFilter = 'all';
-    let clanStatusFilter = 'all';
     let feedSearchQuery = '';
     let feedClassFilter = 'all';
     let feedStatusFilter = 'all';
@@ -193,8 +192,6 @@ window.RabbitLibrarianView = (() => {
       sd: false,
       inclass: false,
       school: false,
-      solo: false,
-      clans: false,
       teachers: false,
     };
     const mqMobile = window.matchMedia('(max-width: 900px)');
@@ -2097,12 +2094,6 @@ window.RabbitLibrarianView = (() => {
         if (activityFilter === 'needs_checkin' && s.stats.logs_this_week > 0) {
           return false;
         }
-        if (clanStatusFilter === 'joined' && (s.is_elementary || !s.clan_id)) {
-          return false;
-        }
-        if (clanStatusFilter === 'solo' && (s.is_elementary || Boolean(s.clan_id))) {
-          return false;
-        }
         return true;
       });
     }
@@ -2226,11 +2217,6 @@ window.RabbitLibrarianView = (() => {
                 <option value="active_week" ${activityFilter === 'active_week' ? 'selected' : ''}>${escapeHtml(t('filter_active_week'))}</option>
                 <option value="needs_checkin" ${activityFilter === 'needs_checkin' ? 'selected' : ''}>${escapeHtml(t('filter_needs_checkin'))}</option>
               </select>
-              <select id="roster-clan-status" class="select">
-                <option value="all" ${clanStatusFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('lib_roster_clan_all'))}</option>
-                <option value="joined" ${clanStatusFilter === 'joined' ? 'selected' : ''}>${escapeHtml(t('lib_roster_clan_joined'))}</option>
-                <option value="solo" ${clanStatusFilter === 'solo' ? 'selected' : ''}>${escapeHtml(t('lib_roster_clan_solo'))}</option>
-              </select>
             </div>
 
             <div class="card table-wrap">
@@ -2249,13 +2235,7 @@ window.RabbitLibrarianView = (() => {
                           <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
                             ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                             <div style="min-width:0;flex:1;">
-                              <div style="font-weight:700;font-size:0.94rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')} ${
-                                !s.is_elementary
-                                  ? s.clan_name
-                                    ? `<span class="badge" style="background:${escapeHtml(s.clan_badge_color || '#1F4D3A')}18;color:${escapeHtml(s.clan_badge_color || '#1F4D3A')};">${svgIcon('shield', 11)} ${escapeHtml(s.clan_name)}</span>`
-                                    : `<span class="badge badge-neutral">Solo</span>`
-                                  : ''
-                              }</div>
+                              <div style="font-weight:700;font-size:0.94rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
                               <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
                             </div>
                             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
@@ -2306,13 +2286,7 @@ window.RabbitLibrarianView = (() => {
                               <div class="student-cell">
                                 ${renderAvatarDot(s.full_name, s.avatar_color, s.avatar_image)}
                                 <div>
-                                  <div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')} ${
-                                    !s.is_elementary
-                                      ? s.clan_name
-                                        ? `<span class="badge" style="background:${escapeHtml(s.clan_badge_color || '#1F4D3A')}18;color:${escapeHtml(s.clan_badge_color || '#1F4D3A')};">${svgIcon('shield', 11)} ${escapeHtml(s.clan_name)}</span>`
-                                        : `<span class="badge badge-neutral">Solo</span>`
-                                      : ''
-                                  }</div>
+                                  <div style="font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${escapeHtml(s.full_name)} ${renderMedalBadge(s.medal, 'sm')}</div>
                                   <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(t('role_class_prefix', { cls: s.grade_class }))} · @${escapeHtml(s.username)}</div>
                                 </div>
                               </div>
@@ -2535,13 +2509,6 @@ window.RabbitLibrarianView = (() => {
                                             <strong>${escapeHtml(st.full_name)}</strong>
                                             ${renderMedalBadge(st.medal, 'sm')}
                                             <span style="font-size:0.78rem;color:var(--text-muted);">@${escapeHtml(st.username)}</span>
-                                            ${
-                                              !d.is_elementary
-                                                ? st.clan
-                                                  ? `<span class="badge" style="background:${escapeHtml(st.clan.badge_color || '#1F4D3A')}18;color:${escapeHtml(st.clan.badge_color || '#1F4D3A')};">${svgIcon('shield', 12)} ${escapeHtml(st.clan.name)}</span>`
-                                                  : `<span class="badge badge-neutral">${escapeHtml(t('lib_classes_no_clan'))}</span>`
-                                                : ''
-                                            }
                                           </div>
                                           <div class="clan-sub-line">
                                             ${
@@ -3004,24 +2971,6 @@ window.RabbitLibrarianView = (() => {
                             subtitle: t('rank_sub_school'),
                             countBadge: `${(rk.school_top_pages || []).length}`,
                             bodyHtml: schoolBodyHtml,
-                          })}
-
-                          ${renderRankAccordion({
-                            id: 'solo',
-                            icon: 'user',
-                            title: t('lib_solo_sec_title'),
-                            subtitle: t('lib_solo_sec_sub'),
-                            countBadge: `${soloSecondary.length}`,
-                            bodyHtml: soloBodyHtml,
-                          })}
-
-                          ${renderRankAccordion({
-                            id: 'clans',
-                            icon: 'shield',
-                            title: t('lib_clan_mod_title', { count: clans.length }),
-                            subtitle: t('lib_clan_mod_sub'),
-                            countBadge: `${clans.length}`,
-                            bodyHtml: clansBodyHtml,
                           })}
 
                           ${renderRankAccordion({
@@ -3697,11 +3646,6 @@ window.RabbitLibrarianView = (() => {
 
         root.querySelector('#roster-activity')?.addEventListener('change', (e) => {
           activityFilter = e.target.value;
-          draw();
-        });
-
-        root.querySelector('#roster-clan-status')?.addEventListener('change', (e) => {
-          clanStatusFilter = e.target.value;
           draw();
         });
 
