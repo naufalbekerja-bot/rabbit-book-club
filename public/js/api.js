@@ -1824,6 +1824,171 @@ window.RabbitUI = (() => {
     document.body.classList.remove('has-live-ticker');
     const host = document.getElementById('live-activity-root');
     if (host) host.innerHTML = '';
+    syncAppIconBadge(0);
+  }
+
+  function syncAppIconBadge(count) {
+    try {
+      const n = Math.max(0, Number(count) || 0);
+      if (n > 0) {
+        if (typeof navigator.setAppBadge === 'function') {
+          navigator.setAppBadge(n).catch(() => {});
+        }
+      } else if (typeof navigator.clearAppBadge === 'function') {
+        navigator.clearAppBadge().catch(() => {});
+      }
+      if ('serviceWorker' in navigator) {
+        if (navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'RABBIT_SET_BADGE', count: n });
+        } else {
+          navigator.serviceWorker.ready
+            .then((reg) => {
+              if (reg && reg.active) reg.active.postMessage({ type: 'RABBIT_SET_BADGE', count: n });
+            })
+            .catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore if Badging API unavailable
+    }
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  let pushSyncRunning = false;
+  let pushSwMsgBound = false;
+
+  function bindPushServiceWorkerMessages() {
+    if (pushSwMsgBound || !('serviceWorker' in navigator)) return;
+    pushSwMsgBound = true;
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event && event.data;
+      if (msg && msg.type === 'RABBIT_PUSH_RECEIVED') {
+        syncNotifications();
+      }
+    });
+  }
+
+  async function subscribeCurrentDevicePush() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      return { unsupported: true };
+    }
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg || !reg.pushManager) return { unsupported: true };
+
+    const keyRes = await apiFetch('/api/push/public-key', { quiet: true });
+    if (!keyRes || !keyRes.publicKey) {
+      throw new Error('Push key unavailable');
+    }
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey),
+      });
+    }
+    await apiFetch('/api/push/subscribe', {
+      method: 'POST',
+      quiet: true,
+      body: { subscription: sub.toJSON ? sub.toJSON() : sub },
+    });
+    return { subscribed: true };
+  }
+
+  async function syncPushIfGranted() {
+    if (pushSyncRunning) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    pushSyncRunning = true;
+    try {
+      await subscribeCurrentDevicePush();
+    } catch {
+      // silent retry on next poll/open
+    } finally {
+      pushSyncRunning = false;
+    }
+  }
+
+  async function enablePushNotifications() {
+    const { t } = window.RabbitI18n;
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      showToast(isIos && !isStandalone ? t('push_sub_ios_hint') : t('push_sub_blocked'), true);
+      return false;
+    }
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') {
+      showToast(t('push_sub_blocked'), true);
+      refreshPushStatusButtons(document);
+      return false;
+    }
+    try {
+      await subscribeCurrentDevicePush();
+      await apiFetch('/api/push/test', { method: 'POST', quiet: true }).catch(() => {});
+      showToast(t('push_enabled_toast'));
+      refreshPushStatusButtons(document);
+      return true;
+    } catch (err) {
+      showToast(err.message || t('push_sub_blocked'), true);
+      return false;
+    }
+  }
+
+  async function disablePushNotifications() {
+    const { t } = window.RabbitI18n;
+    try {
+      let endpoint = '';
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        if (sub) {
+          endpoint = sub.endpoint || '';
+          await sub.unsubscribe().catch(() => {});
+        }
+      }
+      await apiFetch('/api/push/subscribe', {
+        method: 'DELETE',
+        quiet: true,
+        body: endpoint ? { endpoint } : {},
+      });
+      showToast(t('push_disabled_toast'));
+      refreshPushStatusButtons(document);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function refreshPushStatusButtons(container = document) {
+    const { t } = window.RabbitI18n;
+    const granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    const denied = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+
+    container.querySelectorAll('[data-push-enable-btn]').forEach((btn) => {
+      if (granted) {
+        btn.textContent = t('push_btn_active');
+        btn.classList.remove('btn-accent');
+        btn.classList.add('btn-ghost');
+      } else {
+        btn.textContent = btn.dataset.compactLabel || t('push_btn_enable');
+      }
+    });
+    container.querySelectorAll('[data-push-status-sub]').forEach((el) => {
+      el.textContent = denied ? t('push_sub_blocked') : granted ? t('push_sub_on') : t('push_sub_off');
+    });
+    container.querySelectorAll('[data-push-pill-wrap]').forEach((wrap) => {
+      if (granted) wrap.style.display = 'none';
+    });
   }
 
   function renderLibrarianNotifMarkup(container = document) {
@@ -1870,6 +2035,7 @@ window.RabbitUI = (() => {
       liveState.notifUnread = Number(res.unread_count) || 0;
       liveState.notifLatestId = Number(res.latest_id) || 0;
       renderLibrarianNotifMarkup(document);
+      syncAppIconBadge(liveState.notifUnread);
     } catch (err) {
       if (err && (err.name === 'AbortError' || err.status === 401 || err.status === 403)) {
         if (err.status === 401) stopLiveActivityMonitors();
@@ -1895,6 +2061,7 @@ window.RabbitUI = (() => {
         liveState.notifItems = liveState.notifItems.map((n) => ({ ...n, is_unread: false }));
       }
       renderLibrarianNotifMarkup(document);
+      syncAppIconBadge(0);
     } catch {
       // ignore transient errors
     }
@@ -2039,6 +2206,8 @@ window.RabbitUI = (() => {
     }
     if (!liveState.notifTimer) {
       syncNotifications();
+      bindPushServiceWorkerMessages();
+      syncPushIfGranted();
       liveState.notifTimer = setInterval(syncNotifications, 15000);
     }
     if (role === 'student' || role === 'teacher') {
@@ -2465,31 +2634,30 @@ window.RabbitUI = (() => {
               </div>
             </div>
             <div class="shell-header-right">
-              ${
-                user.role === 'librarian'
-                  ? `
-                <div class="notif-wrap" id="lib-notif-wrap">
-                  <button
-                    type="button"
-                    class="notif-bell-btn"
-                    id="btn-lib-notif"
-                    aria-label="${escapeHtml(t('notif_bell_label'))}"
-                    aria-expanded="false"
-                  >
-                    ${svgIcon('bell', 18)}
-                    <span class="notif-red-dot" id="lib-notif-dot" style="display:${liveState.notifUnread > 0 ? 'block' : 'none'};"></span>
-                  </button>
-                  <div class="notif-dropdown" id="lib-notif-panel" role="region" aria-label="${escapeHtml(t('notif_title'))}">
-                    <div class="notif-head">
-                      <strong>${escapeHtml(t('notif_title'))}</strong>
+              <div class="notif-wrap" id="lib-notif-wrap">
+                <button
+                  type="button"
+                  class="notif-bell-btn"
+                  id="btn-lib-notif"
+                  aria-label="${escapeHtml(t('notif_bell_label'))}"
+                  aria-expanded="false"
+                >
+                  ${svgIcon('bell', 18)}
+                  <span class="notif-red-dot" id="lib-notif-dot" style="display:${liveState.notifUnread > 0 ? 'block' : 'none'};"></span>
+                </button>
+                <div class="notif-dropdown" id="lib-notif-panel" role="region" aria-label="${escapeHtml(t('notif_title'))}">
+                  <div class="notif-head">
+                    <strong>${escapeHtml(t('notif_title'))}</strong>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span data-push-pill-wrap>
+                        <button type="button" class="btn btn-accent btn-sm" data-push-enable-btn data-compact-label="${escapeHtml(t('push_banner_cta'))}">${escapeHtml(t('push_banner_cta'))}</button>
+                      </span>
                       <button type="button" class="btn btn-ghost btn-sm" id="btn-lib-notif-read">${escapeHtml(t('notif_mark_read'))}</button>
                     </div>
-                    <div class="notif-list" id="lib-notif-list"></div>
                   </div>
+                  <div class="notif-list" id="lib-notif-list"></div>
                 </div>
-              `
-                  : ''
-              }
+              </div>
               ${renderLangToggle()}
               <div class="user-menu-wrap" id="user-menu-wrap">
                 <button
@@ -2561,7 +2729,12 @@ window.RabbitUI = (() => {
               <div class="notif-dropdown" id="m-notif-panel" role="region" aria-label="${escapeHtml(t('notif_title'))}">
                 <div class="notif-head">
                   <strong>${escapeHtml(t('notif_title'))}</strong>
-                  <button type="button" class="btn btn-ghost btn-sm" id="m-btn-notif-read">${escapeHtml(t('notif_mark_read'))}</button>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span data-push-pill-wrap>
+                      <button type="button" class="btn btn-accent btn-sm" data-push-enable-btn data-compact-label="${escapeHtml(t('push_banner_cta'))}">${escapeHtml(t('push_banner_cta'))}</button>
+                    </span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="m-btn-notif-read">${escapeHtml(t('notif_mark_read'))}</button>
+                  </div>
                 </div>
                 <div class="notif-list" id="m-notif-list"></div>
               </div>
@@ -2700,6 +2873,17 @@ window.RabbitUI = (() => {
     ensureLiveActivityMonitors(user);
 
     renderLibrarianNotifMarkup(container);
+    refreshPushStatusButtons(container);
+    container.querySelectorAll('[data-push-enable-btn]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          disablePushNotifications();
+        } else {
+          enablePushNotifications();
+        }
+      });
+    });
     const wireNotifPair = (wrapSel, bellSel, panelSel, readSel, listSel) => {
       const wrap = container.querySelector(wrapSel);
       const bellBtn = container.querySelector(bellSel);
@@ -2944,6 +3128,17 @@ window.RabbitUI = (() => {
             ${renderLangToggle()}
           </div>
 
+          <button type="button" class="mobile-settings-btn" id="m-set-push">
+            <div class="mobile-settings-left">
+              <span class="mobile-settings-icon">${svgIcon('bell', 18)}</span>
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">${escapeHtml(t('push_title'))}</div>
+                <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;" data-push-status-sub>${escapeHtml(t('push_sub_off'))}</div>
+              </div>
+            </div>
+            <span class="badge badge-orange" id="m-push-state-badge">${escapeHtml(t('push_btn_enable'))}</span>
+          </button>
+
           <button type="button" class="mobile-settings-btn" id="m-set-pwa-install">
             <div class="mobile-settings-left">
               <span class="mobile-settings-icon">${svgIcon('download', 18)}</span>
@@ -2991,6 +3186,28 @@ window.RabbitUI = (() => {
 
   function bindMobileSettingsView(container, user, onLogout) {
     window.RabbitI18n.bindLangToggle(container);
+    const { t } = window.RabbitI18n;
+    const pushBtn = container.querySelector('#m-set-push');
+    const pushBadge = container.querySelector('#m-push-state-badge');
+    const pushSub = pushBtn ? pushBtn.querySelector('[data-push-status-sub]') : null;
+    const syncSettingPushLabel = () => {
+      const granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+      const denied = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+      if (pushSub) pushSub.textContent = denied ? t('push_sub_blocked') : granted ? t('push_sub_on') : t('push_sub_off');
+      if (pushBadge) {
+        pushBadge.textContent = granted ? t('push_btn_active') : t('push_btn_enable');
+        pushBadge.className = `badge ${granted ? 'badge-green' : 'badge-orange'}`;
+      }
+    };
+    syncSettingPushLabel();
+    pushBtn?.addEventListener('click', async () => {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        await disablePushNotifications();
+      } else {
+        await enablePushNotifications();
+      }
+      syncSettingPushLabel();
+    });
     container.querySelector('#m-set-edit-profile')?.addEventListener('click', () => openEditProfileModal(user));
     container.querySelector('#m-set-pwa-install')?.addEventListener('click', openPwaInstallModal);
     container.querySelector('#m-set-replay-tour')?.addEventListener('click', () => {

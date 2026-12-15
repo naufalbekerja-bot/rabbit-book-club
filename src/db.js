@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { hashPassword } = require('./auth');
+const { sendPushToLibrarians, sendPushToUsers } = require('./pushService');
 const {
   buildDemoStudents,
   buildDemoClans,
@@ -89,7 +90,7 @@ function createSqliteAdapter(dbPath) {
   };
 }
 
-const DB_SCHEMA_VERSION = '20261215-2';
+const DB_SCHEMA_VERSION = '20261215-3';
 
 function createPostgresAdapter(connectionString) {
   const { Pool } = require('pg');
@@ -118,7 +119,7 @@ function createPostgresAdapter(connectionString) {
     async run(sql, ...params) {
       let pgSql = toPgParams(sql).trim();
       const isInsertWithId =
-        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests|activity_events|activity_likes|activity_comments|class_library_visits|class_library_visit_attendees)\b/i.test(pgSql) &&
+        /^INSERT\s+INTO\s+(users|books|reading_logs|book_carts|cart_books|classroom_sessions|clans|clan_members|clan_join_requests|activity_events|activity_likes|activity_comments|class_library_visits|class_library_visit_attendees|push_subscriptions)\b/i.test(pgSql) &&
         !/\bRETURNING\b/i.test(pgSql);
       if (isInsertWithId) {
         pgSql = `${pgSql.replace(/;$/, '')} RETURNING id`;
@@ -353,6 +354,17 @@ async function initSqliteSchema(db) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -366,6 +378,7 @@ async function initSqliteSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_activity_comments_target ON activity_comments(target_type, target_id, id ASC);
     CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
     CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
+    CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
   `);
 
   const userTableDef = await db.get(
@@ -716,6 +729,17 @@ async function initPostgresSchema(db) {
       updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -729,6 +753,7 @@ async function initPostgresSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_activity_comments_target ON activity_comments(target_type, target_id, id ASC);
     CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
     CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
+    CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
   `);
 
   await db.exec(`
@@ -811,7 +836,18 @@ function canSeeDemoData(user) {
 
 async function recordActivity(
   db,
-  { user = null, eventType = 'reading_log', targetId = null, targetTitle = '', messageId = '', messageEn = '' }
+  {
+    user = null,
+    eventType = 'reading_log',
+    targetId = null,
+    targetTitle = '',
+    messageId = '',
+    messageEn = '',
+    skipPush = false,
+    pushRecipients = null,
+    pushTitle = '',
+    pushTab = '',
+  }
 ) {
   try {
     const actorName = (user && user.full_name) || 'Rabbit Reader';
@@ -836,6 +872,43 @@ async function recordActivity(
       String(messageEn || '').slice(0, 280),
       isDemo
     );
+
+    if (!skipPush) {
+      const pushBody = String(messageId || messageEn || `${actorName} melakukan aktivitas literasi`);
+      const dispatches = [];
+      if (actorRole !== 'librarian') {
+        dispatches.push(
+          sendPushToLibrarians(db, user, {
+            title: pushTitle || 'Rabbit · Aktivitas Perpustakaan',
+            body: pushBody,
+            url: '/?tab=feed',
+            tab: 'feed',
+            event_type: eventType,
+            tag: `rabbit-lib-${eventType}`,
+          })
+        );
+      }
+      if (Array.isArray(pushRecipients) && pushRecipients.length) {
+        const filteredRecipients = pushRecipients
+          .map(Number)
+          .filter((id) => Number.isFinite(id) && id > 0 && id !== Number(actorId));
+        if (filteredRecipients.length) {
+          dispatches.push(
+            sendPushToUsers(db, filteredRecipients, {
+              title: pushTitle || 'Rabbit — Notifikasi Baru',
+              body: pushBody,
+              url: pushTab ? `/?tab=${encodeURIComponent(pushTab)}` : '/',
+              tab: pushTab || 'feed',
+              event_type: eventType,
+              tag: `rabbit-usr-${eventType}`,
+            })
+          );
+        }
+      }
+      if (dispatches.length) {
+        await Promise.allSettled(dispatches);
+      }
+    }
   } catch (err) {
     console.error('Failed to record activity event:', err.message);
   }
@@ -868,6 +941,7 @@ async function ensureInitialActivityEvents(db) {
   for (const row of recentLogs.reverse()) {
     const hasReview = Boolean(String(row.reflection || '').trim());
     await recordActivity(db, {
+      skipPush: true,
       user: {
         id: row.user_id,
         full_name: row.full_name,
@@ -889,6 +963,7 @@ async function ensureInitialActivityEvents(db) {
     const tName = sess.full_name || 'Guru';
     const cls = sess.grade_class || '1 Bintang';
     await recordActivity(db, {
+      skipPush: true,
       user: {
         id: sess.user_id || null,
         full_name: tName,

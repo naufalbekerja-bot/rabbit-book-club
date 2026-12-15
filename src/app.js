@@ -7,6 +7,7 @@ const { createStudentRoutes } = require('./routes/studentRoutes');
 const { createLibrarianRoutes } = require('./routes/librarianRoutes');
 const { createClubRoutes } = require('./routes/clubRoutes');
 const { createTeacherRoutes } = require('./routes/teacherRoutes');
+const { createPushRoutes } = require('./routes/pushRoutes');
 const { lookupIsbn } = require('./isbnLookup');
 
 /**
@@ -57,6 +58,7 @@ async function createApp(options = {}) {
   app.use('/api/librarian', createLibrarianRoutes(db, authMiddleware));
   app.use('/api/club', createClubRoutes(db, authMiddleware));
   app.use('/api/teacher', createTeacherRoutes(db, authMiddleware));
+  app.use('/api/push', createPushRoutes(db, authMiddleware));
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

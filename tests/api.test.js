@@ -1615,3 +1615,124 @@ test('Personal reading targets (daily/weekly pages, monthly/yearly books) for St
     server.close();
   }
 });
+
+test('Web Push VAPID provisioning, subscription validation, targeted dispatch, and expired endpoint cleanup', async () => {
+  const { setCustomPushTransport } = require('../src/pushService');
+  const { server, request, db } = await startTestServer();
+  const dispatched = [];
+  let failGoneEndpoint = '';
+  try {
+    setCustomPushTransport(async (subscription, payload) => {
+      if (failGoneEndpoint && subscription.endpoint === failGoneEndpoint) {
+        const err = new Error('Gone');
+        err.statusCode = 410;
+        throw err;
+      }
+      dispatched.push({ endpoint: subscription.endpoint, payload: JSON.parse(payload) });
+    });
+
+    const s1 = await request('/api/auth/register', {
+      method: 'POST',
+      body: { full_name: 'Push Student 1', username: 'push.stu1', grade_class: '8A', password: 'password123' },
+    });
+    const s2 = await request('/api/auth/register', {
+      method: 'POST',
+      body: { full_name: 'Push Student 2', username: 'push.stu2', grade_class: '8B', password: 'password123' },
+    });
+    const lib = await request('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'librarian', password: 'rabbit-lib-2026' },
+    });
+    const s1Cookie = extractCookie(s1.headers.get('set-cookie'));
+    const s2Cookie = extractCookie(s2.headers.get('set-cookie'));
+    const libCookie = extractCookie(lib.headers.get('set-cookie'));
+
+    const keyRes = await request('/api/push/public-key', { cookie: s1Cookie });
+    assert.equal(keyRes.status, 200);
+    assert.ok(keyRes.json.publicKey && keyRes.json.publicKey.length > 20);
+
+    // Invalid http endpoint rejected
+    const badSub = await request('/api/push/subscribe', {
+      method: 'POST',
+      cookie: s1Cookie,
+      body: { endpoint: 'http://evil.example.com/push', keys: { p256dh: 'abc', auth: 'def' } },
+    });
+    assert.equal(badSub.status, 400);
+
+    // Valid HTTPS subscriptions for s1, s2, and real librarian
+    const realLib = await db.run(
+      `INSERT INTO users (username, full_name, password_hash, role, is_demo) VALUES ('lib.push', 'Bu Pustakawan', 'h', 'librarian', 0)`
+    );
+    const s1Sub = await request('/api/push/subscribe', {
+      method: 'POST',
+      cookie: s1Cookie,
+      body: { endpoint: 'https://push.example.com/stu1', keys: { p256dh: 'k1', auth: 'a1' } },
+    });
+    assert.equal(s1Sub.status, 200);
+
+    const s2Sub = await request('/api/push/subscribe', {
+      method: 'POST',
+      cookie: s2Cookie,
+      body: { endpoint: 'https://push.example.com/stu2', keys: { p256dh: 'k2', auth: 'a2' } },
+    });
+    assert.equal(s2Sub.status, 200);
+
+    await db.run(
+      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES (?, 'https://push.example.com/libreal', 'klib', 'alib')`,
+      realLib.lastInsertRowid
+    );
+
+    // s1 adds a book with progress -> real librarian gets push, s1 & s2 do not
+    dispatched.length = 0;
+    const bookRes = await request('/api/student/books', {
+      method: 'POST',
+      cookie: s1Cookie,
+      body: { title: 'Laut Bercerita', total_pages: 379, current_page: 25, status: 'reading' },
+    });
+    assert.equal(bookRes.status, 201);
+    const s1Dash = await request('/api/student/dashboard', { cookie: s1Cookie });
+    const logId = s1Dash.json.logs[0].id;
+    assert.ok(dispatched.some((d) => d.endpoint === 'https://push.example.com/libreal'));
+    assert.ok(!dispatched.some((d) => d.endpoint === 'https://push.example.com/stu1'));
+
+    // s2 likes s1's log -> s1 + real librarian receive push, s2 (actor) does NOT
+    dispatched.length = 0;
+    const likeRes = await request(`/api/club/activities/reading_log/${logId}/like`, {
+      method: 'POST',
+      cookie: s2Cookie,
+    });
+    assert.equal(likeRes.status, 200);
+    assert.ok(dispatched.some((d) => d.endpoint === 'https://push.example.com/stu1' && d.payload.title.includes('Suka')));
+    assert.ok(!dispatched.some((d) => d.endpoint === 'https://push.example.com/stu2'));
+
+    // Librarian gives feedback on s1's log -> s1 receives appreciation push
+    dispatched.length = 0;
+    const fbRes = await request(`/api/librarian/logs/${logId}/feedback`, {
+      method: 'POST',
+      cookie: libCookie,
+      body: { reaction: '⭐', note: 'Bagus sekali!' },
+    });
+    assert.equal(fbRes.status, 200);
+    assert.ok(dispatched.some((d) => d.endpoint === 'https://push.example.com/stu1' && d.payload.body.includes('Laut Bercerita')));
+
+    // Expired 410 subscription gets pruned automatically on push
+    failGoneEndpoint = 'https://push.example.com/stu1';
+    await request('/api/push/test', { method: 'POST', cookie: s1Cookie });
+    const remaining = await db.get("SELECT id FROM push_subscriptions WHERE endpoint = 'https://push.example.com/stu1'");
+    assert.equal(remaining, null);
+
+    // Unsubscribe endpoint
+    const delSub = await request('/api/push/subscribe', {
+      method: 'DELETE',
+      cookie: s2Cookie,
+      body: { endpoint: 'https://push.example.com/stu2' },
+    });
+    assert.equal(delSub.status, 200);
+    assert.equal(delSub.json.deleted, 1);
+
+    await db.close();
+  } finally {
+    setCustomPushTransport(null);
+    server.close();
+  }
+});

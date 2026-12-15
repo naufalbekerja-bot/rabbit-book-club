@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const ExcelJS = require('exceljs');
 const { hashPassword } = require('../auth');
 const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts, canSeeDemoData } = require('../db');
+const { sendPushToUsers } = require('../pushService');
 const { computeStudentStats, computeStatsForUsers, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
 const {
@@ -373,7 +374,14 @@ function createLibrarianRoutes(db, authMiddleware) {
 
   router.post('/logs/:logId/feedback', async (req, res) => {
     const logId = Number.parseInt(req.params.logId, 10);
-    const existing = await db.get('SELECT id FROM reading_logs WHERE id = ?', logId);
+    const existing = await db.get(
+      `SELECT l.id, l.user_id, b.title AS book_title, u.role AS owner_role
+       FROM reading_logs l
+       JOIN books b ON b.id = l.book_id
+       JOIN users u ON u.id = l.user_id
+       WHERE l.id = ?`,
+      logId
+    );
     if (!existing) {
       return res.status(404).json({ error: 'Reading journal entry not found.' });
     }
@@ -399,6 +407,17 @@ function createLibrarianRoutes(db, authMiddleware) {
       logId
     );
 
+    if ((cleanNote || cleanReaction) && Number(existing.user_id) !== Number(req.user.id)) {
+      await sendPushToUsers(db, [existing.user_id], {
+        title: 'Rabbit · Apresiasi Pustakawan',
+        body: `Pustakawan memberi apresiasi ${cleanReaction || '⭐'} pada bacaan "${existing.book_title}"`,
+        url: existing.owner_role === 'teacher' ? '/?tab=my-reading' : '/?tab=journal',
+        tab: existing.owner_role === 'teacher' ? 'my-reading' : 'logs',
+        event_type: 'book_review',
+        tag: `rabbit-fb-${logId}`,
+      });
+    }
+
     const updated = await db.get('SELECT * FROM reading_logs WHERE id = ?', logId);
     return res.json({ log: updated });
   });
@@ -406,7 +425,10 @@ function createLibrarianRoutes(db, authMiddleware) {
   // Librarian feedback on a teacher's Storytelling / Read Aloud session
   router.post('/sessions/:sessionId/feedback', async (req, res) => {
     const sessionId = Number.parseInt(req.params.sessionId, 10);
-    const existing = await db.get('SELECT id FROM classroom_sessions WHERE id = ?', sessionId);
+    const existing = await db.get(
+      'SELECT id, teacher_id, book_title FROM classroom_sessions WHERE id = ?',
+      sessionId
+    );
     if (!existing) {
       return res.status(404).json({ error: 'Classroom session not found.' });
     }
@@ -431,6 +453,17 @@ function createLibrarianRoutes(db, authMiddleware) {
       req.user.id,
       sessionId
     );
+
+    if ((cleanNote || cleanReaction) && existing.teacher_id && Number(existing.teacher_id) !== Number(req.user.id)) {
+      await sendPushToUsers(db, [existing.teacher_id], {
+        title: 'Rabbit · Apresiasi Pustakawan',
+        body: `Pustakawan mengapresiasi ${cleanReaction || '⭐'} sesi Selasa Literasi "${existing.book_title}"`,
+        url: '/?tab=selasa',
+        tab: 'selasa',
+        event_type: 'selasa_literasi',
+        tag: `rabbit-sfb-${sessionId}`,
+      });
+    }
 
     const updated = await db.get('SELECT * FROM classroom_sessions WHERE id = ?', sessionId);
     return res.json({ session: updated });

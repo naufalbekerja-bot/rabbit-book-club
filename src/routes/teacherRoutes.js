@@ -435,12 +435,21 @@ function createTeacherRoutes(db, authMiddleware) {
       );
     }
 
+    const classStudents = await db.all(
+      `SELECT id FROM users WHERE role = 'student' AND LOWER(TRIM(grade_class)) = LOWER(TRIM(?)) AND COALESCE(is_demo, 0) = ?`,
+      gradeClass,
+      Number(req.user.is_demo) === 1 ? 1 : 0
+    );
+
     await recordActivity(db, {
       user: req.user,
       eventType: 'class_target',
       targetTitle: gradeClass,
       messageId: `${req.user.full_name} menetapkan target membaca kelas ${gradeClass}: ${daily} hal/hari · ${monthlyBooks} buku/bulan`,
       messageEn: `${req.user.full_name} set reading targets for ${gradeClass}: ${daily} pages/day · ${monthlyBooks} books/month`,
+      pushRecipients: classStudents.map((s) => s.id),
+      pushTitle: `Rabbit · Target Kelas ${gradeClass}`,
+      pushTab: 'journal',
     });
 
     return res.json({

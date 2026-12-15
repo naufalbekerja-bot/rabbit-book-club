@@ -284,6 +284,9 @@ function createClubRoutes(db, authMiddleware) {
             targetTitle: bookTitle,
             messageId: `${req.user.full_name} menyukai aktivitas bacaan "${bookTitle}"`,
             messageEn: `${req.user.full_name} liked reading activity "${bookTitle}"`,
+            pushRecipients: [target.owner_id],
+            pushTitle: 'Rabbit · Suka Baru',
+            pushTab: target.owner_role === 'teacher' ? 'teacher-feed' : 'feed',
           })
         );
       }
@@ -387,6 +390,9 @@ function createClubRoutes(db, authMiddleware) {
       targetTitle: commentedTitle,
       messageId: `${req.user.full_name} baru saja mengomentari review "${commentedTitle}"`,
       messageEn: `${req.user.full_name} just commented on a review of "${commentedTitle}"`,
+      pushRecipients: [existing.owner_id],
+      pushTitle: 'Rabbit · Komentar Baru',
+      pushTab: existing.owner_role === 'teacher' ? 'teacher-feed' : 'feed',
     });
 
     return res.json({
