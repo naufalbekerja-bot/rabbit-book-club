@@ -6263,3 +6263,221 @@ button.mobile-hub-stat:active {
   background-size: 24px 24px;
   background-position: 0 0, 0 12px, 12px -12px, -12px 0;
 }
+
+.cart-readaloud-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+  box-shadow: 0 8px 20px rgba(20, 122, 85, 0.12);
+}
+
+/* Public Parent QR Portal & Teacher Parent Reports */
+.parent-portal-bg {
+  min-height: 100vh;
+  background: linear-gradient(145deg, #eef6f1 0%, #f6faf7 58%, #fff4ec 100%);
+  padding: 20px 14px 40px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.parent-portal-shell {
+  width: 100%;
+  max-width: 560px;
+  overflow: hidden;
+  border-radius: 22px;
+  box-shadow: 0 20px 44px rgba(14, 96, 66, 0.14);
+}
+
+.parent-portal-head {
+  background: linear-gradient(135deg, #0e6042, #147a55);
+  color: #fff;
+  padding: 20px 20px 18px;
+}
+
+.parent-logo-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.parent-logo-box .brand-logo-img {
+  width: 34px;
+  height: 34px;
+}
+
+.parent-class-pill {
+  margin-top: 12px;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.parent-portal-body {
+  padding: 18px 20px 22px;
+  display: grid;
+  gap: 14px;
+}
+
+.parent-open-badge {
+  background: #eaf5f0;
+  border: 1px solid #c5dfd0;
+  color: #0e6042;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.parent-quick-books {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.parent-qbook-chip {
+  background: #eaf5f0;
+  border: 1px solid #c5dfd0;
+  color: #0e6042;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.parent-qbook-chip.secondary {
+  background: #fff;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+.parent-success-hero {
+  background: linear-gradient(155deg, #0e6042, #147a55);
+  color: #fff;
+  padding: 26px 20px 22px;
+  text-align: center;
+}
+
+.parent-success-hero h2 {
+  font-size: 1.25rem;
+  margin-bottom: 6px;
+}
+
+.parent-success-hero p {
+  font-size: 0.86rem;
+  color: #ddf2e6;
+}
+
+.parent-success-check {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #fff;
+  color: #147a55;
+  font-size: 1.65rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 10px;
+}
+
+.parent-pts-card {
+  background: #fff;
+  border: 1.5px solid #c5dfd0;
+  border-radius: 14px;
+  padding: 14px;
+}
+
+.parent-pts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  text-align: center;
+}
+
+.parent-pts-item {
+  background: #f6faf7;
+  border-radius: 10px;
+  padding: 9px 6px;
+}
+
+.parent-pts-item strong {
+  display: block;
+  font-size: 1.05rem;
+  color: #147a55;
+}
+
+.parent-pts-item span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.parent-mini-receipt {
+  background: #fffdf8;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  text-align: center;
+}
+
+.parent-qr-hero-card {
+  background: linear-gradient(135deg, #0e6042 0%, #147a55 100%);
+  color: #fff;
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.parent-qr-canvas-box {
+  background: #fff;
+  border-radius: 14px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.parent-qr-link-bar {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 9px;
+  padding: 7px 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  word-break: break-all;
+}
+
+.lib-parent-qr-strip {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}

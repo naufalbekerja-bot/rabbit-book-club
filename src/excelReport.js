@@ -665,6 +665,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     'Judul Buku',
     'Penulis',
     'Asal Buku',
+    'Sumber Catatan',
     'Dari Hal.',
     'Sampai Hal.',
     'Halaman Dibaca',
@@ -677,6 +678,15 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
   ];
   styleHeaderRow(s3Head, '1F4D3A');
 
+  const formatLogSource = (l) => {
+    if (l.activity_mode === 'parent_report') {
+      return l.logged_by_parent ? `Laporan Orang Tua (${l.logged_by_parent})` : 'Laporan Orang Tua';
+    }
+    if (l.activity_mode === 'cart_checkin') return 'Cek Baca Guru';
+    if (l.activity_mode === 'storytelling' || l.activity_mode === 'read_together') return 'Read Aloud Guru';
+    return 'Mandiri Siswa';
+  };
+
   allLogs.forEach((l, idx) => {
     const row = s3.getRow(idx + 2);
     row.values = [
@@ -687,6 +697,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
       l.book_title,
       l.book_author || '-',
       l.book_source === 'school_library' ? 'Perpustakaan Sekolah' : 'Buku Pribadi',
+      formatLogSource(l),
       l.page_from,
       l.page_to,
       l.pages_read,
@@ -708,6 +719,7 @@ async function generateClubExcelBuffer(db, clubMeta = {}) {
     { width: 26 },
     { width: 18 },
     { width: 20 },
+    { width: 24 },
     { width: 11 },
     { width: 12 },
     { width: 15 },

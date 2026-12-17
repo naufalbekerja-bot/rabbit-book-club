@@ -1,8 +1,8 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, todayISO, validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts } = require('../db');
-const { computeStudentStats, computeStatsForUsers, getUserMedalsMap } = require('../stats');
+const { AVATAR_COLORS, todayISO, validateImageDataUrl, recordActivity, canSeeDemoData, attachSocialToPosts, ensureClassParentLink } = require('../db');
+const { computeStudentStats, computeStatsForUsers, getUserMedalsMap, POINT_RULES } = require('../stats');
 const { getElementaryClassLeaderboard, getTeacherLeaderboards } = require('../gamification');
 const { attachPersonalReadingRoutes } = require('./personalRoutes');
 
@@ -40,21 +40,119 @@ function createTeacherRoutes(db, authMiddleware) {
   const router = express.Router();
   router.use(authMiddleware.requireRole('teacher'));
 
-  async function ensureClassCart(gradeClass) {
+  async function ensureClassCart(gradeClass, isDemo = 0) {
+    const demoFlag = isDemo ? 1 : 0;
     let cart = await db.get(
-      'SELECT * FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) ORDER BY id ASC LIMIT 1',
-      gradeClass
+      'SELECT * FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) AND COALESCE(is_demo, 0) = ? ORDER BY id ASC LIMIT 1',
+      gradeClass,
+      demoFlag
     );
     if (!cart) {
       const res = await db.run(
-        `INSERT INTO book_carts (name, assigned_class, notes) VALUES (?, ?, ?)`,
+        `INSERT INTO book_carts (name, assigned_class, notes, is_demo) VALUES (?, ?, ?, ?)`,
         `Gerobak Kelas ${gradeClass}`,
         gradeClass,
-        `Gerobak buku untuk kegiatan Selasa Literasi kelas ${gradeClass}`
+        `Gerobak buku untuk kegiatan Selasa Literasi kelas ${gradeClass}`,
+        demoFlag
       );
       cart = await db.get('SELECT * FROM book_carts WHERE id = ?', res.lastInsertRowid);
     }
     return cart;
+  }
+
+  function parseAttendeeIdsRaw(raw) {
+    if (Array.isArray(raw)) {
+      return raw.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
+    }
+    const str = String(raw || '').trim();
+    if (!str) return null;
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return parsed.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
+      }
+    } catch {
+      // ignore malformed json
+    }
+    return null;
+  }
+
+  async function resolveSessionAttendeeIds(sess) {
+    const parsed = parseAttendeeIdsRaw(sess.attendee_ids);
+    if (parsed !== null) return parsed;
+    const linked = await db.all(
+      'SELECT DISTINCT user_id FROM reading_logs WHERE session_id = ? ORDER BY user_id ASC',
+      sess.id
+    );
+    if (linked.length > 0) {
+      return linked.map((r) => Number(r.user_id));
+    }
+    const fallback = await db.all(
+      `SELECT DISTINCT rl.user_id
+       FROM reading_logs rl
+       JOIN books b ON b.id = rl.book_id
+       WHERE rl.logged_by = ?
+         AND rl.log_date = ?
+         AND rl.activity_mode = ?
+         AND LOWER(TRIM(b.title)) = LOWER(TRIM(?))
+       ORDER BY rl.user_id ASC`,
+      sess.teacher_id,
+      sess.session_date,
+      sess.activity_type || 'storytelling',
+      sess.book_title || ''
+    );
+    return fallback.map((r) => Number(r.user_id));
+  }
+
+  async function removeStudentSessionLogs(studentId, prevSession) {
+    const bySession = await db.all(
+      'SELECT id, book_id FROM reading_logs WHERE session_id = ? AND user_id = ?',
+      prevSession.id,
+      studentId
+    );
+    let targetLogs = bySession;
+    if (targetLogs.length === 0) {
+      targetLogs = await db.all(
+        `SELECT rl.id, rl.book_id
+         FROM reading_logs rl
+         JOIN books b ON b.id = rl.book_id
+         WHERE rl.user_id = ?
+           AND rl.logged_by = ?
+           AND rl.log_date = ?
+           AND rl.activity_mode = ?
+           AND LOWER(TRIM(b.title)) = LOWER(TRIM(?))`,
+        studentId,
+        prevSession.teacher_id,
+        prevSession.session_date,
+        prevSession.activity_type || 'storytelling',
+        prevSession.book_title || ''
+      );
+    }
+    const affectedBookIds = Array.from(new Set(targetLogs.map((l) => Number(l.book_id))));
+    for (const lg of targetLogs) {
+      await db.run('DELETE FROM reading_logs WHERE id = ?', lg.id);
+    }
+    for (const bid of affectedBookIds) {
+      const rem = await db.get(
+        'SELECT COUNT(*) AS cnt, COALESCE(MAX(page_to), 0) AS max_page FROM reading_logs WHERE book_id = ?',
+        bid
+      );
+      if (!rem || Number(rem.cnt) === 0) {
+        await db.run('DELETE FROM books WHERE id = ?', bid);
+      } else {
+        const bk = await db.get('SELECT id, total_pages FROM books WHERE id = ?', bid);
+        if (bk) {
+          const maxP = Math.min(bk.total_pages, Number(rem.max_page) || 0);
+          await db.run(
+            `UPDATE books SET current_page = ?, status = ?, finished_at = CASE WHEN ? = 'finished' THEN finished_at ELSE NULL END, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+            maxP,
+            maxP >= bk.total_pages ? 'finished' : 'reading',
+            maxP >= bk.total_pages ? 'finished' : 'reading',
+            bid
+          );
+        }
+      }
+    }
   }
 
   async function findOrCreateStudentBook(studentId, info) {
@@ -153,13 +251,13 @@ function createTeacherRoutes(db, authMiddleware) {
       })
     );
 
-    const cart = await ensureClassCart(gradeClass);
+    const cart = await ensureClassCart(gradeClass, req.user.is_demo);
     const cartBooks = await db.all(
       'SELECT * FROM cart_books WHERE cart_id = ? ORDER BY id DESC',
       cart.id
     );
 
-    const sessions = await db.all(
+    const rawSessions = await db.all(
       `SELECT s.*, 'teacher_session' AS feed_type
        FROM classroom_sessions s
        LEFT JOIN users t ON t.id = s.teacher_id
@@ -167,6 +265,12 @@ function createTeacherRoutes(db, authMiddleware) {
        ORDER BY s.session_date DESC, s.id DESC
        LIMIT 30`,
       gradeClass
+    );
+    const sessions = await Promise.all(
+      rawSessions.map(async (s) => ({
+        ...s,
+        attendee_ids: await resolveSessionAttendeeIds(s),
+      }))
     );
 
     const topBooks = await db.all(
@@ -271,7 +375,7 @@ function createTeacherRoutes(db, authMiddleware) {
         total_pages_logged: s.stats.total_pages_logged,
       }));
 
-    const [elemBoard, teacherBoard, libraryVisits, classTargetRow] = await Promise.all([
+    const [elemBoard, teacherBoard, libraryVisits, classTargetRow, parentLink, parentReports] = await Promise.all([
       getElementaryClassLeaderboard(db, period, req.user),
       getTeacherLeaderboards(db, period, req.user),
       db.all(
@@ -292,6 +396,32 @@ function createTeacherRoutes(db, authMiddleware) {
          WHERE LOWER(TRIM(ct.grade_class)) = LOWER(TRIM(?))
          LIMIT 1`,
         gradeClass
+      ),
+      ensureClassParentLink(db, gradeClass, req.user.is_demo),
+      db.all(
+        `SELECT l.*,
+                u.full_name AS student_name,
+                u.grade_class AS student_class,
+                u.avatar_color AS student_color,
+                b.title AS book_title,
+                b.author AS book_author,
+                b.total_pages AS book_total_pages,
+                b.current_page AS book_current_page,
+                b.status AS book_status,
+                b.cover_color AS book_cover_color,
+                b.cover_image AS book_cover_image,
+                b.finished_at AS book_finished_at
+         FROM reading_logs l
+         JOIN users u ON u.id = l.user_id
+         JOIN books b ON b.id = l.book_id
+         WHERE u.role = 'student'
+           AND LOWER(TRIM(u.grade_class)) = LOWER(TRIM(?))
+           AND COALESCE(u.is_demo, 0) = ?
+           AND l.activity_mode = 'parent_report'
+         ORDER BY l.log_date DESC, l.id DESC
+         LIMIT 100`,
+        gradeClass,
+        Number(req.user.is_demo) === 1 ? 1 : 0
       ),
     ]);
     const myClassRank = elemBoard.classes.find(
@@ -380,7 +510,165 @@ function createTeacherRoutes(db, authMiddleware) {
       my_books: myBooks,
       my_logs: myLogsEnriched,
       teacher_feed: teacherFeed,
+      parent_link: parentLink
+        ? {
+            grade_class: parentLink.grade_class,
+            token: parentLink.token,
+            is_active: Number(parentLink.is_active) !== 0,
+            url_path: `/lapor/${parentLink.token}`,
+          }
+        : null,
+      parent_reports: parentReports.map((pr) => {
+        const hasRefl = Boolean(pr.reflection && !String(pr.reflection).startsWith('Laporan Orang Tua ('));
+        const pts =
+          (Number(pr.pages_read) || 0) * POINT_RULES.page +
+          (pr.book_status === 'finished' ? POINT_RULES.book_finished : 0) +
+          (hasRefl ? POINT_RULES.reflection : 0);
+        return { ...pr, estimated_points: pts };
+      }),
     });
+  });
+
+  // Reset unique parent QR link for this teacher's class (old link becomes inactive immediately)
+  router.post('/parent-link/reset', async (req, res) => {
+    const gradeClass = String(req.user.grade_class || '1 Bintang').trim();
+    const link = await ensureClassParentLink(db, gradeClass, req.user.is_demo, { reset: true });
+    return res.json({
+      parent_link: link
+        ? {
+            grade_class: link.grade_class,
+            token: link.token,
+            is_active: Number(link.is_active) !== 0,
+            url_path: `/lapor/${link.token}`,
+          }
+        : null,
+    });
+  });
+
+  // Teacher edits a parent-submitted reading log (fix typos / pages / finished status)
+  router.patch('/parent-reports/:logId', async (req, res) => {
+    const logId = Number.parseInt(req.params.logId, 10);
+    const gradeClass = String(req.user.grade_class || '1 Bintang').trim();
+    const demoFlag = Number(req.user.is_demo) === 1 ? 1 : 0;
+    const existing = await db.get(
+      `SELECT l.*, b.title AS book_title, b.total_pages AS book_total_pages, b.status AS book_status
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       JOIN books b ON b.id = l.book_id
+       WHERE l.id = ?
+         AND l.activity_mode = 'parent_report'
+         AND LOWER(TRIM(u.grade_class)) = LOWER(TRIM(?))
+         AND COALESCE(u.is_demo, 0) = ?`,
+      logId,
+      gradeClass,
+      demoFlag
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Parent reading report not found in your class.' });
+    }
+
+    const body = req.body || {};
+    const nextTitle =
+      body.book_title !== undefined ? String(body.book_title || '').trim().slice(0, 140) : existing.book_title;
+    if (!nextTitle) {
+      return res.status(400).json({ error: 'Book title is required.' });
+    }
+    const nextPages =
+      body.pages_read !== undefined ? Number.parseInt(body.pages_read, 10) : Number(existing.pages_read) || 1;
+    if (!Number.isInteger(nextPages) || nextPages < 1 || nextPages > 2000) {
+      return res.status(400).json({ error: 'Pages read must be between 1 and 2000.' });
+    }
+    const nextReflection =
+      body.reflection !== undefined
+        ? String(body.reflection || '').trim().slice(0, 600)
+        : existing.reflection || '';
+    const markFinished =
+      body.finished !== undefined ? Boolean(body.finished) : existing.book_status === 'finished';
+
+    const pageTo = Number(existing.page_from || 0) + nextPages;
+    await db.run(
+      `UPDATE reading_logs
+       SET page_to = ?, pages_read = ?, reflection = ?, tag = ?
+       WHERE id = ?`,
+      pageTo,
+      nextPages,
+      nextReflection,
+      markFinished ? 'Book Finished' : 'Reflection',
+      logId
+    );
+
+    const maxLog = await db.get(
+      'SELECT COALESCE(MAX(page_to), 0) AS max_page FROM reading_logs WHERE book_id = ?',
+      existing.book_id
+    );
+    const nextBookPage = Math.max(pageTo, Number(maxLog?.max_page) || 0);
+    const nextTotalPages = Math.max(Number(existing.book_total_pages) || nextBookPage, nextBookPage);
+    const nextStatus = markFinished || nextBookPage >= nextTotalPages ? 'finished' : 'reading';
+    await db.run(
+      `UPDATE books
+       SET title = ?,
+           total_pages = ?,
+           current_page = ?,
+           status = ?,
+           finished_at = CASE WHEN ? = 'finished' THEN COALESCE(finished_at, ?) ELSE NULL END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      nextTitle,
+      markFinished ? nextBookPage : nextTotalPages,
+      nextBookPage,
+      nextStatus,
+      nextStatus,
+      existing.log_date,
+      existing.book_id
+    );
+
+    const updated = await db.get('SELECT * FROM reading_logs WHERE id = ?', logId);
+    return res.json({ report: updated });
+  });
+
+  // Teacher deletes an erroneous parent-submitted reading log and cleanly recalculates book progress
+  router.delete('/parent-reports/:logId', async (req, res) => {
+    const logId = Number.parseInt(req.params.logId, 10);
+    const gradeClass = String(req.user.grade_class || '1 Bintang').trim();
+    const demoFlag = Number(req.user.is_demo) === 1 ? 1 : 0;
+    const existing = await db.get(
+      `SELECT l.id, l.book_id
+       FROM reading_logs l
+       JOIN users u ON u.id = l.user_id
+       WHERE l.id = ?
+         AND l.activity_mode = 'parent_report'
+         AND LOWER(TRIM(u.grade_class)) = LOWER(TRIM(?))
+         AND COALESCE(u.is_demo, 0) = ?`,
+      logId,
+      gradeClass,
+      demoFlag
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Parent reading report not found in your class.' });
+    }
+
+    await db.run('DELETE FROM reading_logs WHERE id = ?', logId);
+    const rem = await db.get(
+      'SELECT COUNT(*) AS cnt, COALESCE(MAX(page_to), 0) AS max_page FROM reading_logs WHERE book_id = ?',
+      existing.book_id
+    );
+    if (!rem || Number(rem.cnt) === 0) {
+      await db.run('DELETE FROM books WHERE id = ?', existing.book_id);
+    } else {
+      const bk = await db.get('SELECT id, total_pages FROM books WHERE id = ?', existing.book_id);
+      if (bk) {
+        const nextPage = Math.min(bk.total_pages, Number(rem.max_page) || 0);
+        const nextStatus = nextPage >= bk.total_pages ? 'finished' : 'reading';
+        await db.run(
+          `UPDATE books SET current_page = ?, status = ?, finished_at = CASE WHEN ? = 'finished' THEN finished_at ELSE NULL END, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          nextPage,
+          nextStatus,
+          nextStatus,
+          bk.id
+        );
+      }
+    }
+    return res.json({ ok: true });
   });
 
   attachPersonalReadingRoutes(router, db, '/personal');
@@ -581,8 +869,8 @@ function createTeacherRoutes(db, authMiddleware) {
     const sessRes = await db.run(
       `INSERT INTO classroom_sessions (
          teacher_id, grade_class, session_date, activity_type, book_title, book_author,
-         cover_color, cover_image, activity_photo, notes, present_count
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         cover_color, cover_image, activity_photo, notes, present_count, attendee_ids
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       req.user.id,
       gradeClass,
       cleanDate,
@@ -593,7 +881,8 @@ function createTeacherRoutes(db, authMiddleware) {
       safeCover,
       safeActivityPhoto,
       cleanNotes,
-      selectedIds.length
+      selectedIds.length,
+      JSON.stringify(selectedIds)
     );
 
     const reflectionText =
@@ -614,8 +903,8 @@ function createTeacherRoutes(db, authMiddleware) {
       const pagesRead = Math.max(1, pageTo - pageFrom);
 
       await db.run(
-        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'Club Discussion Idea', ?, ?, '🤩')`,
+        `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Club Discussion Idea', ?, ?, '🤩', ?)`,
         sid,
         book.id,
         cleanDate,
@@ -624,7 +913,8 @@ function createTeacherRoutes(db, authMiddleware) {
         pagesRead,
         reflectionText,
         req.user.id,
-        cleanType
+        cleanType,
+        sessRes.lastInsertRowid
       );
 
       await db.run(
@@ -635,10 +925,11 @@ function createTeacherRoutes(db, authMiddleware) {
       );
     }
 
-    const session = await db.get(
+    const sessionRow = await db.get(
       'SELECT * FROM classroom_sessions WHERE id = ?',
       sessRes.lastInsertRowid
     );
+    const session = sessionRow ? { ...sessionRow, attendee_ids: selectedIds } : null;
     await recordActivity(db, {
       user: {
         id: req.user.id,
@@ -686,7 +977,7 @@ function createTeacherRoutes(db, authMiddleware) {
         ? body.activity_type
         : existing.activity_type;
     const parsedPresent = Number.parseInt(body.present_count, 10);
-    const nextPresent =
+    let nextPresent =
       body.present_count !== undefined && Number.isFinite(parsedPresent)
         ? Math.max(0, parsedPresent)
         : existing.present_count;
@@ -725,16 +1016,95 @@ function createTeacherRoutes(db, authMiddleware) {
       }
     }
 
+    let nextAttendeeIdsJson = existing.attendee_ids || '';
+    let resolvedAttendeeIds = null;
+
+    if (Array.isArray(body.student_ids)) {
+      const classStudents = await db.all(
+        `SELECT id FROM users WHERE role = 'student' AND LOWER(grade_class) = LOWER(?)`,
+        existing.grade_class
+      );
+      const allowedSet = new Set(classStudents.map((s) => Number(s.id)));
+      const selectedIds = Array.from(
+        new Set(body.student_ids.map((id) => Number(id)).filter((id) => allowedSet.has(id)))
+      );
+      if (selectedIds.length === 0) {
+        return res.status(400).json({ error: 'Please select at least one attending student.' });
+      }
+
+      const prevIds = await resolveSessionAttendeeIds(existing);
+      const prevSet = new Set(prevIds);
+      const nextSet = new Set(selectedIds);
+      const removedIds = prevIds.filter((id) => !nextSet.has(id));
+      const addedIds = selectedIds.filter((id) => !prevSet.has(id));
+      const keptIds = selectedIds.filter((id) => prevSet.has(id));
+
+      for (const sid of removedIds) {
+        await removeStudentSessionLogs(sid, existing);
+      }
+
+      const reflectionText =
+        nextNotes || `Selasa Literasi (Storytelling / Read Aloud Guru): "${nextTitle}"`;
+      for (const sid of addedIds) {
+        const book = await findOrCreateStudentBook(sid, {
+          title: nextTitle,
+          author: nextAuthor,
+          total_pages: 32,
+          cover_image: nextCoverImage,
+          cover_color: nextColor,
+        });
+        const pageFrom = book.current_page;
+        const pageTo = book.total_pages;
+        const pagesRead = Math.max(1, pageTo - pageFrom);
+        await db.run(
+          `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction, session_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'Club Discussion Idea', ?, ?, '🤩', ?)`,
+          sid,
+          book.id,
+          nextDate,
+          pageFrom,
+          pageTo,
+          pagesRead,
+          reflectionText,
+          req.user.id,
+          nextType,
+          sessionId
+        );
+        await db.run(
+          `UPDATE books SET current_page = ?, status = 'finished', finished_at = COALESCE(finished_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          pageTo,
+          nextDate,
+          book.id
+        );
+      }
+
+      if (nextDate !== existing.session_date) {
+        for (const sid of keptIds) {
+          await db.run(
+            'UPDATE reading_logs SET log_date = ? WHERE session_id = ? AND user_id = ?',
+            nextDate,
+            sessionId,
+            sid
+          );
+        }
+      }
+
+      nextPresent = selectedIds.length;
+      nextAttendeeIdsJson = JSON.stringify(selectedIds);
+      resolvedAttendeeIds = selectedIds;
+    }
+
     await db.run(
       `UPDATE classroom_sessions
        SET session_date = ?, activity_type = ?, book_title = ?, book_author = ?,
-           present_count = ?, notes = ?, cover_color = ?, cover_image = ?, activity_photo = ?
+           present_count = ?, attendee_ids = ?, notes = ?, cover_color = ?, cover_image = ?, activity_photo = ?
        WHERE id = ?`,
       nextDate,
       nextType,
       nextTitle,
       nextAuthor,
       nextPresent,
+      nextAttendeeIdsJson,
       nextNotes,
       nextColor,
       nextCoverImage,
@@ -742,19 +1112,32 @@ function createTeacherRoutes(db, authMiddleware) {
       sessionId
     );
 
-    const updated = await db.get('SELECT * FROM classroom_sessions WHERE id = ?', sessionId);
+    const updatedRow = await db.get('SELECT * FROM classroom_sessions WHERE id = ?', sessionId);
+    const updated = updatedRow
+      ? {
+          ...updatedRow,
+          attendee_ids:
+            resolvedAttendeeIds !== null
+              ? resolvedAttendeeIds
+              : await resolveSessionAttendeeIds(updatedRow),
+        }
+      : null;
     res.json({ session: updated });
   });
 
   router.delete('/sessions/:id', async (req, res) => {
     const sessionId = Number.parseInt(req.params.id, 10);
     const existing = await db.get(
-      'SELECT id FROM classroom_sessions WHERE id = ? AND teacher_id = ?',
+      'SELECT * FROM classroom_sessions WHERE id = ? AND teacher_id = ?',
       sessionId,
       req.user.id
     );
     if (!existing) {
       return res.status(404).json({ error: 'Literacy session not found.' });
+    }
+    const prevIds = await resolveSessionAttendeeIds(existing);
+    for (const sid of prevIds) {
+      await removeStudentSessionLogs(sid, existing);
     }
     await db.run('DELETE FROM classroom_sessions WHERE id = ?', sessionId);
     res.json({ ok: true });
@@ -883,21 +1266,49 @@ function createTeacherRoutes(db, authMiddleware) {
       book.id
     );
 
-    const log = await db.get('SELECT * FROM reading_logs WHERE id = ?', logRes.lastInsertRowid);
+    const [log, updatedBook, studentFull, stuStats, stuBooks, stuLogs] = await Promise.all([
+      db.get('SELECT * FROM reading_logs WHERE id = ?', logRes.lastInsertRowid),
+      db.get(
+        `SELECT b.*,
+                (SELECT COUNT(*) FROM reading_logs l WHERE l.book_id = b.id) AS log_count,
+                (SELECT MIN(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS first_log_date,
+                (SELECT MAX(l.log_date) FROM reading_logs l WHERE l.book_id = b.id) AS last_log_date
+         FROM books b WHERE b.id = ?`,
+        book.id
+      ),
+      db.get('SELECT id, username, full_name, grade_class, avatar_color FROM users WHERE id = ?', student.id),
+      computeStudentStats(db, student.id),
+      db.all('SELECT * FROM books WHERE user_id = ? ORDER BY updated_at DESC, id DESC', student.id),
+      db.all(
+        `SELECT l.*, b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_image AS book_cover_image
+         FROM reading_logs l
+         JOIN books b ON b.id = l.book_id
+         WHERE l.user_id = ?
+         ORDER BY l.log_date DESC, l.id DESC`,
+        student.id
+      ),
+    ]);
     await recordActivity(db, {
       user: {
         id: req.user.id,
         full_name: req.user.full_name,
         role: 'teacher',
-        grade_class: req.user.grade_class || student.grade_class,
+        grade_class: req.user.grade_class || studentFull.grade_class,
       },
       eventType: 'teacher_checkin',
       targetId: Number(student.id) || null,
       targetTitle: book.title,
-      messageId: `${req.user.full_name} kelas ${req.user.grade_class || student.grade_class} mencatat bacaan ${student.full_name} ("${book.title}")`,
-      messageEn: `${req.user.full_name} (Class ${req.user.grade_class || student.grade_class}) logged reading for ${student.full_name} ("${book.title}")`,
+      messageId: `${req.user.full_name} kelas ${req.user.grade_class || studentFull.grade_class} mencatat bacaan ${student.full_name} ("${book.title}")`,
+      messageEn: `${req.user.full_name} (Class ${req.user.grade_class || studentFull.grade_class}) logged reading for ${student.full_name} ("${book.title}")`,
     });
-    return res.status(201).json({ log });
+    return res.status(201).json({
+      log,
+      book: updatedBook,
+      student: studentFull,
+      stats: stuStats,
+      books: stuBooks,
+      logs: stuLogs,
+    });
   });
 
   return router;

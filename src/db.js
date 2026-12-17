@@ -90,7 +90,7 @@ function createSqliteAdapter(dbPath) {
   };
 }
 
-const DB_SCHEMA_VERSION = '20261215-4';
+const DB_SCHEMA_VERSION = '20261217-4';
 
 function createPostgresAdapter(connectionString) {
   const { Pool } = require('pg');
@@ -211,6 +211,8 @@ async function initSqliteSchema(db) {
       activity_mode TEXT NOT NULL DEFAULT 'self',
       mood_reaction TEXT NOT NULL DEFAULT '',
       duration_seconds INTEGER NOT NULL DEFAULT 0,
+      session_id INTEGER,
+      logged_by_parent TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -219,6 +221,7 @@ async function initSqliteSchema(db) {
       name TEXT NOT NULL,
       assigned_class TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -249,6 +252,7 @@ async function initSqliteSchema(db) {
       activity_photo TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       present_count INTEGER NOT NULL DEFAULT 0,
+      attendee_ids TEXT NOT NULL DEFAULT '',
       librarian_note TEXT NOT NULL DEFAULT '',
       librarian_reaction TEXT NOT NULL DEFAULT '',
       reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -366,6 +370,17 @@ async function initSqliteSchema(db) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS class_parent_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      grade_class TEXT NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      token TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(grade_class, is_demo)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -380,6 +395,7 @@ async function initSqliteSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
     CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
     CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_parent_links_token ON class_parent_links(token);
   `);
 
   const userTableDef = await db.get(
@@ -519,6 +535,18 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('reading_logs', 'duration_seconds'))) {
     await db.exec('ALTER TABLE reading_logs ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 0;');
   }
+  if (!(await hasCol('book_carts', 'is_demo'))) {
+    await db.exec('ALTER TABLE book_carts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!(await hasCol('classroom_sessions', 'attendee_ids'))) {
+    await db.exec("ALTER TABLE classroom_sessions ADD COLUMN attendee_ids TEXT NOT NULL DEFAULT '';");
+  }
+  if (!(await hasCol('reading_logs', 'session_id'))) {
+    await db.exec('ALTER TABLE reading_logs ADD COLUMN session_id INTEGER;');
+  }
+  if (!(await hasCol('reading_logs', 'logged_by_parent'))) {
+    await db.exec("ALTER TABLE reading_logs ADD COLUMN logged_by_parent TEXT NOT NULL DEFAULT '';");
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -590,6 +618,8 @@ async function initPostgresSchema(db) {
       activity_mode TEXT NOT NULL DEFAULT 'self',
       mood_reaction TEXT NOT NULL DEFAULT '',
       duration_seconds INTEGER NOT NULL DEFAULT 0,
+      session_id INTEGER,
+      logged_by_parent TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
@@ -598,6 +628,7 @@ async function initPostgresSchema(db) {
       name TEXT NOT NULL,
       assigned_class TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
       updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
@@ -628,6 +659,7 @@ async function initPostgresSchema(db) {
       activity_photo TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       present_count INTEGER NOT NULL DEFAULT 0,
+      attendee_ids TEXT NOT NULL DEFAULT '',
       librarian_note TEXT NOT NULL DEFAULT '',
       librarian_reaction TEXT NOT NULL DEFAULT '',
       reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -745,6 +777,17 @@ async function initPostgresSchema(db) {
       updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
+    CREATE TABLE IF NOT EXISTS class_parent_links (
+      id SERIAL PRIMARY KEY,
+      grade_class TEXT NOT NULL,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      token TEXT NOT NULL UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text),
+      UNIQUE(grade_class, is_demo)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_books_user ON books(user_id);
     CREATE INDEX IF NOT EXISTS idx_logs_user_date ON reading_logs(user_id, log_date DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_book ON reading_logs(book_id);
@@ -759,6 +802,7 @@ async function initPostgresSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_class_visits_cls ON class_library_visits(grade_class, visit_date DESC);
     CREATE INDEX IF NOT EXISTS idx_visit_att_user ON class_library_visit_attendees(user_id);
     CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_parent_links_token ON class_parent_links(token);
   `);
 
   await db.exec(`
@@ -791,6 +835,10 @@ async function initPostgresSchema(db) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_goal_books INTEGER NOT NULL DEFAULT 2;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS yearly_goal_books INTEGER NOT NULL DEFAULT 24;
     ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS duration_seconds INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE book_carts ADD COLUMN IF NOT EXISTS is_demo INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE classroom_sessions ADD COLUMN IF NOT EXISTS attendee_ids TEXT NOT NULL DEFAULT '';
+    ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS session_id INTEGER;
+    ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS logged_by_parent TEXT NOT NULL DEFAULT '';
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }
@@ -1066,8 +1114,8 @@ async function seedIfEmpty(db) {
         sc.cls
       );
       const vRes = await db.run(
-        `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 15)`,
+        `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant, is_demo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 15, 1)`,
         sc.cls,
         sc.date,
         sc.time || '09:00',
@@ -1134,8 +1182,8 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     let existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', s.username);
     if (!existing) {
       const uRes = await db.run(
-        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-         VALUES (?, ?, ?, ?, 'student', ?, ?)`,
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+         VALUES (?, ?, ?, ?, 'student', ?, ?, 1, 1)`,
         s.username,
         s.email,
         s.full_name,
@@ -1237,8 +1285,8 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
   );
   if (!teacherRow) {
     const tRes = await db.run(
-      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-       VALUES (?, ?, ?, ?, 'teacher', ?, ?)`,
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+       VALUES (?, ?, ?, ?, 'teacher', ?, ?, 1, 1)`,
       c1.teacher.username,
       c1.teacher.email,
       c1.teacher.full_name,
@@ -1252,13 +1300,13 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
   const teacherId = teacherRow.id;
 
   let cartRow = await db.get(
-    'SELECT id FROM book_carts WHERE assigned_class = ? LIMIT 1',
+    'SELECT id FROM book_carts WHERE assigned_class = ? AND COALESCE(is_demo, 0) = 1 LIMIT 1',
     c1.teacher.grade_class
   );
   if (!cartRow) {
     const cRes = await db.run(
-      `INSERT INTO book_carts (name, assigned_class, notes)
-       VALUES (?, ?, ?)`,
+      `INSERT INTO book_carts (name, assigned_class, notes, is_demo)
+       VALUES (?, ?, ?, 1)`,
       c1.cartName,
       c1.teacher.grade_class,
       'Gerobak buku bergambar untuk kegiatan Selasa Literasi Kelas 1 Bintang'
@@ -1285,8 +1333,8 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     let existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', st.username);
     if (!existing) {
       const sRes = await db.run(
-        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-         VALUES (?, ?, ?, ?, 'student', ?, ?)`,
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+         VALUES (?, ?, ?, ?, 'student', ?, ?, 1, 1)`,
         st.username,
         null,
         st.full_name,
@@ -1451,8 +1499,8 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
   let teacher2Id = tc2Row ? tc2Row.id : null;
   if (!teacher2Id) {
     const t2Res = await db.run(
-      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-       VALUES (?, ?, ?, ?, 'teacher', ?, ?)`,
+      `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+       VALUES (?, ?, ?, ?, 'teacher', ?, ?, 1, 1)`,
       c2.teacher.username,
       c2.teacher.email,
       c2.teacher.full_name,
@@ -1463,12 +1511,12 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     teacher2Id = t2Res.lastInsertRowid;
   }
   const existingCart2 = await db.get(
-    'SELECT id FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) LIMIT 1',
+    'SELECT id FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) AND COALESCE(is_demo, 0) = 1 LIMIT 1',
     c2.teacher.grade_class
   );
   if (!existingCart2) {
     const cart2Res = await db.run(
-      `INSERT INTO book_carts (name, assigned_class, notes) VALUES (?, ?, ?)`,
+      `INSERT INTO book_carts (name, assigned_class, notes, is_demo) VALUES (?, ?, ?, 1)`,
       c2.cartName,
       c2.teacher.grade_class,
       'Rotasi gerobak buku Selasa Literasi kelas 2 Matahari'
@@ -1492,8 +1540,8 @@ async function ensureDemoDataset(db, explicitLibrarianId = null) {
     let existing = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', st.username);
     if (!existing) {
       const sRes = await db.run(
-        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color)
-         VALUES (?, NULL, ?, ?, 'student', ?, ?)`,
+        `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+         VALUES (?, NULL, ?, ?, 'student', ?, ?, 1, 1)`,
         st.username,
         st.full_name,
         demoPassHash,
@@ -1901,8 +1949,8 @@ async function ensureGamificationShowcaseData(db) {
         sc.cls
       );
       const vRes = await db.run(
-        `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 15)`,
+        `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant, is_demo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 15, 1)`,
         sc.cls,
         sc.date,
         sc.time || '09:00',
@@ -2208,6 +2256,477 @@ async function ensureSocialAndDemoState(db, { seedDemo = true } = {}) {
     }
     await setSetting(db, 'demo_social_showcase_v1', '1');
   }
+
+  // 4. SD Presentation Showcase (strictly is_demo = 1 for username 'librarian' ONLY; never leaks into 'labbi' or 'Indira')
+  if (await claimMigrationOnce('sd_presentation_showcase_v1')) {
+    const demoLib = await db.get(
+      "SELECT id FROM users WHERE role = 'librarian' AND LOWER(username) = 'librarian' AND COALESCE(is_demo, 0) = 1"
+    );
+    if (demoLib) {
+      await db.run(
+        `UPDATE book_carts
+         SET is_demo = 1
+         WHERE LOWER(name) IN ('gerobak kelas 1 bintang', 'gerobak kelas 2 matahari')`
+      );
+
+      // Ensure 1 Bintang & 2 Matahari users/visits stay tagged as is_demo = 1
+      await db.run(
+        `UPDATE users SET is_demo = 1, onboarding_seen = 1
+         WHERE LOWER(username) IN ('guru.1bintang', 'guru.2matahari')
+            OR LOWER(username) LIKE '1bintang.%'
+            OR LOWER(username) LIKE '2matahari.%'`
+      );
+      await db.run(
+        `UPDATE class_library_visits SET is_demo = 1
+         WHERE teacher_id IN (SELECT id FROM users WHERE COALESCE(is_demo, 0) = 1)`
+      );
+
+      const recentToday = todayISO();
+      const d1 = daysAgoISO(1);
+      const d2 = daysAgoISO(2);
+      const d3 = daysAgoISO(3);
+      const d4 = daysAgoISO(4);
+
+      const guru1Row = await db.get("SELECT id FROM users WHERE LOWER(username) = 'guru.1bintang' AND COALESCE(is_demo, 0) = 1");
+      if (guru1Row) {
+        const recentSess1B = await db.get(
+          "SELECT id FROM classroom_sessions WHERE teacher_id = ? AND session_date >= ?",
+          guru1Row.id,
+          daysAgoISO(5)
+        );
+        if (!recentSess1B) {
+          await db.run(
+            `INSERT INTO classroom_sessions (
+               teacher_id, grade_class, session_date, activity_type, book_title, book_author,
+               cover_color, notes, present_count, librarian_note, librarian_reaction, reviewed_by, reviewed_at
+             ) VALUES (?, '1 Bintang', ?, 'storytelling', 'Ensiklopedia Sains Anak', 'Tim Sains SD', '#3F37C9', ?, 15, ?, '🎉', ?, ?)`,
+            guru1Row.id,
+            d2,
+            'Selasa Literasi kelas 1 Bintang minggu ini: membaca nyaring tentang tata surya dan tanya jawab antusias!',
+            'Luar biasa Bu Rina, anak-anak 1 Bintang aktif berdiskusi dan langsung mencatat bacaan.',
+            demoLib.id,
+            `${d2} 10:30:00`
+          );
+        }
+        await db.run(
+          `INSERT INTO class_reading_targets (grade_class, daily_goal_pages, weekly_goal_pages, monthly_goal_books, yearly_goal_books, updated_by)
+           VALUES ('1 Bintang', 15, 90, 2, 24, ?)
+           ON CONFLICT(grade_class) DO NOTHING`,
+          guru1Row.id
+        );
+      }
+
+      // Enrich selected 1 Bintang & 2 Matahari demo students with recent current-week logs + duration_seconds (for Strava Time preview)
+      const recentBoosterSpecs = [
+        { username: '1bintang.arka', title: 'Petualangan Kancil Cerdik', author: 'Pustaka Cilik', total: 40, from: 0, to: 28, date: d1, dur: 1500, refl: 'Aku suka saat Kancil membantu kura-kura menyeberangi sungai dengan ide cerdik.', note: 'Refleksi sangat ekspresif, Arka!', rx: '⭐' },
+        { username: '1bintang.arka', title: 'Petualangan Kancil Cerdik', author: 'Pustaka Cilik', total: 40, from: 28, to: 40, date: recentToday, dur: 960, refl: 'Yeay selesai membaca buku! Pesannya tidak boleh sombong.', note: '', rx: '' },
+        { username: '1bintang.bilqis', title: 'Mengenal Rasi Bintang', author: 'Kak Dira', total: 36, from: 0, to: 36, date: d2, dur: 1800, refl: 'Seru sekali belajar rasi bintang Orion sambil menggambar langit malam.', note: 'Bagus sekali Bilqis!', rx: '👏' },
+        { username: '1bintang.candra', title: 'Sahabat Pohon Hijau', author: 'Pustaka Hijau', total: 32, from: 0, to: 24, date: d1, dur: 1200, refl: 'Sekarang aku rajin menyiram tanaman di depan kelas 1 Bintang.', note: '', rx: '' },
+        { username: '1bintang.elsa', title: 'Kisah Semut & Belalang', author: 'Fabel Nusantara', total: 28, from: 0, to: 28, date: d3, dur: 1080, refl: 'Kita harus rajin menabung dan bersiap seperti semut.', note: 'Pesan moralnya mantap!', rx: '💡' },
+        { username: '2matahari.adit', title: 'Eksperimen Air & Pelangi', author: 'Tim Sains SD', total: 44, from: 0, to: 44, date: d1, dur: 1920, refl: 'Belajar pembiasan cahaya membentuk pelangi dengan gelas air!', note: 'Suka rasa ingin tahumu, Adit!', rx: '🎉' },
+        { username: '2matahari.clara', title: 'Dongeng Nusantara Indah', author: 'Clara Ng', total: 48, from: 0, to: 32, date: recentToday, dur: 1320, refl: 'Ceritanya hangat dan membuatku ingin bercerita di depan kelas.', note: '', rx: '' },
+      ];
+      for (const spec of recentBoosterSpecs) {
+        const stu = await db.get(
+          'SELECT id, full_name, role, grade_class, is_demo FROM users WHERE LOWER(username) = ? AND COALESCE(is_demo, 0) = 1',
+          spec.username
+        );
+        if (!stu) continue;
+        let book = await db.get('SELECT id, total_pages FROM books WHERE user_id = ? AND LOWER(title) = ?', stu.id, spec.title.toLowerCase());
+        const isFin = spec.to >= spec.total;
+        if (!book) {
+          const bRes = await db.run(
+            `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, book_source, rating, started_at, finished_at)
+             VALUES (?, ?, ?, 'Cerita Anak', ?, ?, ?, '#1F4D3A', 'school_library', ?, ?, ?)`,
+            stu.id,
+            spec.title,
+            spec.author,
+            spec.total,
+            spec.to,
+            isFin ? 'finished' : 'reading',
+            isFin ? 5 : 0,
+            d4,
+            isFin ? spec.date : null
+          );
+          book = { id: bRes.lastInsertRowid };
+        } else if (isFin) {
+          await db.run(
+            `UPDATE books SET current_page = ?, status = 'finished', rating = 5, finished_at = ? WHERE id = ?`,
+            spec.total,
+            spec.date,
+            book.id
+          );
+        }
+        const logRes = await db.run(
+          `INSERT INTO reading_logs (
+             user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag,
+             librarian_note, librarian_reaction, reviewed_by, reviewed_at, duration_seconds
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          stu.id,
+          book.id,
+          spec.date,
+          spec.from,
+          spec.to,
+          Math.max(0, spec.to - spec.from),
+          spec.refl,
+          isFin ? 'Book Finished' : 'Reflection',
+          spec.note || '',
+          spec.rx || '',
+          spec.note ? demoLib.id : null,
+          spec.note ? `${spec.date} 14:00:00` : null,
+          spec.dur
+        );
+        await recordActivity(db, {
+          skipPush: true,
+          user: stu,
+          eventType: isFin ? 'book_finish' : 'reading_log',
+          targetId: logRes.lastInsertRowid,
+          targetTitle: spec.title,
+          messageId: `${stu.full_name} baru saja membaca ${spec.to - spec.from} halaman "${spec.title}"`,
+          messageEn: `${stu.full_name} just read ${spec.to - spec.from} pages of "${spec.title}"`,
+        });
+      }
+
+      // Companion SD demo classes across Grades 1–6 (strictly is_demo = 1) so Peringkat Kelas SD per angkatan is vibrant
+      const demoPass = hashPassword('student123');
+      const teacherPass = hashPassword('guru123');
+      const sdGradesPack = [
+        {
+          cls: '1 Pelangi',
+          teacher: { uname: 'guru.1pelangi', name: 'Ibu Sari (Guru 1 Pelangi)', color: '#D96B27' },
+          book: { title: 'Berani Bicara Baik', author: 'Pustaka Cilik', pages: 32, color: '#D96B27' },
+          students: [
+            { uname: '1pelangi.nara', name: 'Nara Kirana', color: '#D96B27', pages: 32, fin: true, dur: 1100 },
+            { uname: '1pelangi.alvaro', name: 'Alvaro Putra', color: '#1F4D3A', pages: 28, fin: false, dur: 900 },
+            { uname: '1pelangi.hana', name: 'Hana Safitri', color: '#2E6F95', pages: 24, fin: false, dur: 780 },
+          ],
+          visit: false,
+        },
+        {
+          cls: '2 Pelangi',
+          teacher: { uname: 'guru.2pelangi', name: 'Ibu Maya (Guru 2 Pelangi)', color: '#2E6F95' },
+          book: { title: 'Misteri Taman Sekolah', author: 'Kak Dira', pages: 40, color: '#2E6F95' },
+          students: [
+            { uname: '2pelangi.kevin', name: 'Kevin Pratama', color: '#2E6F95', pages: 40, fin: true, dur: 1400 },
+            { uname: '2pelangi.salsa', name: 'Salsa Aurelia', color: '#7B4B94', pages: 34, fin: false, dur: 1050 },
+            { uname: '2pelangi.bagus', name: 'Bagus Setiawan', color: '#3A7D44', pages: 30, fin: false, dur: 840 },
+          ],
+          visit: true,
+        },
+        {
+          cls: '3 Nusantara',
+          teacher: { uname: 'guru.3nusantara', name: 'Pak Dimas (Guru 3 Nusantara)', color: '#1F4D3A' },
+          book: { title: 'Kisah Penjelajah Laut Nusantara', author: 'Maritim Muda', pages: 64, color: '#1F4D3A' },
+          students: [
+            { uname: '3nusantara.nadira', name: 'Nadira Zahra', color: '#1F4D3A', pages: 64, fin: true, dur: 1860 },
+            { uname: '3nusantara.rafi', name: 'Rafi Habibi', color: '#D96B27', pages: 56, fin: false, dur: 1560 },
+            { uname: '3nusantara.keyla', name: 'Keyla Putri', color: '#2E6F95', pages: 48, fin: false, dur: 1200 },
+          ],
+          visit: true,
+        },
+        {
+          cls: '3 Merapi',
+          teacher: { uname: 'guru.3merapi', name: 'Ibu Tari (Guru 3 Merapi)', color: '#7B4B94' },
+          book: { title: 'Legenda Gunung & Rimba', author: 'Cerita Nusantara', pages: 56, color: '#7B4B94' },
+          students: [
+            { uname: '3merapi.faris', name: 'Faris Maulana', color: '#7B4B94', pages: 56, fin: true, dur: 1440 },
+            { uname: '3merapi.amira', name: 'Amira Larasati', color: '#B84A39', pages: 38, fin: false, dur: 1020 },
+            { uname: '3merapi.galih', name: 'Galih Prasetyo', color: '#3A7D44', pages: 30, fin: false, dur: 900 },
+          ],
+          visit: false,
+        },
+        {
+          cls: '4 Garuda',
+          teacher: { uname: 'guru.4garuda', name: 'Ibu Dewi (Guru 4 Garuda)', color: '#3A7D44' },
+          book: { title: 'Atlas Sains & Antariksa SD', author: 'Pustaka Sains', pages: 88, color: '#3A7D44' },
+          students: [
+            { uname: '4garuda.fiona', name: 'Fiona Kusuma', color: '#3A7D44', pages: 88, fin: true, dur: 2220 },
+            { uname: '4garuda.ilham', name: 'Ilham Saputra', color: '#1F4D3A', pages: 72, fin: false, dur: 1740 },
+            { uname: '4garuda.melati', name: 'Melati Anjani', color: '#D96B27', pages: 65, fin: false, dur: 1500 },
+          ],
+          visit: true,
+        },
+        {
+          cls: '5 Kartini',
+          teacher: { uname: 'guru.5kartini', name: 'Pak Bagas (Guru 5 Kartini)', color: '#8C5E3C' },
+          book: { title: 'Biografi Pahlawan Muda Indonesia', author: 'Balai Pustaka', pages: 112, color: '#8C5E3C' },
+          students: [
+            { uname: '5kartini.aqila', name: 'Aqila Maharani', color: '#8C5E3C', pages: 112, fin: true, dur: 2580 },
+            { uname: '5kartini.raihan', name: 'Raihan Hakim', color: '#1F4D3A', pages: 94, fin: false, dur: 2040 },
+            { uname: '5kartini.tasya', name: 'Tasya Nabila', color: '#2E6F95', pages: 80, fin: false, dur: 1620 },
+          ],
+          visit: true,
+        },
+        {
+          cls: '6 Angkasa',
+          teacher: { uname: 'guru.6angkasa', name: 'Ibu Lilis (Guru 6 Angkasa)', color: '#2E6F95' },
+          book: { title: 'Bumi & Bintang: Pengantar Astronomi', author: 'Lapan Muda', pages: 128, color: '#2E6F95' },
+          students: [
+            { uname: '6angkasa.danendra', name: 'Danendra Wira', color: '#2E6F95', pages: 128, fin: true, dur: 2880 },
+            { uname: '6angkasa.aurel', name: 'Aurel Permata', color: '#7B4B94', pages: 110, fin: false, dur: 2160 },
+            { uname: '6angkasa.hafiz', name: 'Hafiz Akbar', color: '#D96B27', pages: 96, fin: false, dur: 1800 },
+          ],
+          visit: true,
+        },
+      ];
+
+      for (const pack of sdGradesPack) {
+        let tRow = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', pack.teacher.uname);
+        if (!tRow) {
+          const tIns = await db.run(
+            `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+             VALUES (?, NULL, ?, ?, 'teacher', ?, ?, 1, 1)`,
+            pack.teacher.uname,
+            pack.teacher.name,
+            teacherPass,
+            pack.cls,
+            pack.teacher.color
+          );
+          tRow = { id: tIns.lastInsertRowid };
+        }
+        const tId = tRow.id;
+        await db.run(
+          `INSERT INTO class_reading_targets (grade_class, daily_goal_pages, weekly_goal_pages, monthly_goal_books, yearly_goal_books, updated_by)
+           VALUES (?, 15, 90, 2, 24, ?)
+           ON CONFLICT(grade_class) DO NOTHING`,
+          pack.cls,
+          tId
+        );
+
+        const existingCart = await db.get(
+          'SELECT id FROM book_carts WHERE LOWER(assigned_class) = LOWER(?) AND COALESCE(is_demo, 0) = 1 LIMIT 1',
+          pack.cls
+        );
+        if (!existingCart) {
+          const cRes = await db.run(
+            `INSERT INTO book_carts (name, assigned_class, notes, is_demo) VALUES (?, ?, ?, 1)`,
+            `Gerobak Kelas ${pack.cls}`,
+            pack.cls,
+            `Koleksi Selasa Literasi kelas ${pack.cls}`
+          );
+          await db.run(
+            `INSERT INTO cart_books (cart_id, title, author, genre, total_pages, cover_color)
+             VALUES (?, ?, ?, 'Cerita & Sains SD', ?, ?)`,
+            cRes.lastInsertRowid,
+            pack.book.title,
+            pack.book.author,
+            pack.book.pages,
+            pack.book.color
+          );
+        }
+
+        await db.run(
+          `INSERT INTO classroom_sessions (teacher_id, grade_class, session_date, activity_type, book_title, book_author, cover_color, notes, present_count)
+           VALUES (?, ?, ?, 'storytelling', ?, ?, ?, ?, ?)`,
+          tId,
+          pack.cls,
+          d2,
+          pack.book.title,
+          pack.book.author,
+          pack.book.color,
+          `Selasa Literasi kelas ${pack.cls}: diskusi interaktif buku "${pack.book.title}".`,
+          pack.students.length
+        );
+
+        const stuIds = [];
+        for (const st of pack.students) {
+          let sRow = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', st.uname);
+          if (!sRow) {
+            const sIns = await db.run(
+              `INSERT INTO users (username, email, full_name, password_hash, role, grade_class, avatar_color, is_demo, onboarding_seen)
+               VALUES (?, NULL, ?, ?, 'student', ?, ?, 1, 1)`,
+              st.uname,
+              st.name,
+              demoPass,
+              pack.cls,
+              st.color
+            );
+            sRow = { id: sIns.lastInsertRowid };
+          }
+          stuIds.push(sRow.id);
+          const hasBooks = await db.get('SELECT COUNT(*) AS cnt FROM books WHERE user_id = ?', sRow.id);
+          if (!hasBooks || Number(hasBooks.cnt) === 0) {
+            const bIns = await db.run(
+              `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, book_source, rating, started_at, finished_at)
+               VALUES (?, ?, ?, 'Literasi SD', ?, ?, ?, ?, 'school_library', ?, ?, ?)`,
+              sRow.id,
+              pack.book.title,
+              pack.book.author,
+              pack.book.pages,
+              st.pages,
+              st.fin ? 'finished' : 'reading',
+              pack.book.color,
+              st.fin ? 5 : 0,
+              d4,
+              st.fin ? d1 : null
+            );
+            await db.run(
+              `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, logged_by, activity_mode, mood_reaction, duration_seconds)
+               VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, 'cart_checkin', '🤩', ?)`,
+              sRow.id,
+              bIns.lastInsertRowid,
+              d1,
+              st.pages,
+              st.pages,
+              `Membaca "${pack.book.title}" di kelas ${pack.cls} sangat menyenangkan!`,
+              st.fin ? 'Book Finished' : 'Reflection',
+              tId,
+              st.dur
+            );
+          }
+        }
+
+        if (pack.visit) {
+          const vIns = await db.run(
+            `INSERT INTO class_library_visits (grade_class, visit_date, visit_time, recorded_by, teacher_id, notes, student_count, points_per_participant, is_demo)
+             VALUES (?, ?, '09:15', ?, ?, ?, ?, 15, 1)`,
+            pack.cls,
+            d3,
+            demoLib.id,
+            tId,
+            `Kunjungan jadwal perpustakaan kelas ${pack.cls}.`,
+            stuIds.length
+          );
+          for (const sid of stuIds) {
+            await db.run(
+              "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'student', 15)",
+              vIns.lastInsertRowid,
+              sid
+            );
+          }
+          await db.run(
+            "INSERT INTO class_library_visit_attendees (visit_id, user_id, attendee_role, points) VALUES (?, ?, 'teacher', 15)",
+            vIns.lastInsertRowid,
+            tId
+          );
+        }
+      }
+    }
+  }
+
+  // 5. Parent QR & Sample Parent Reports Showcase (strictly is_demo = 1 for 'librarian' presentation only; never touches 'labbi' or 'Indira')
+  if (await claimMigrationOnce('parent_reports_showcase_v1')) {
+    const demoLib = await db.get(
+      "SELECT id FROM users WHERE role = 'librarian' AND LOWER(username) = 'librarian' AND COALESCE(is_demo, 0) = 1"
+    );
+    if (demoLib) {
+      const demoSdClasses = [
+        '1 Bintang', '1 Pelangi', '2 Matahari', '2 Pelangi',
+        '3 Nusantara', '3 Merapi', '4 Garuda', '5 Kartini', '6 Angkasa',
+      ];
+      for (const clsName of demoSdClasses) {
+        await ensureClassParentLink(db, clsName, 1);
+      }
+
+      const todayIso = todayISO();
+      const yestIso = daysAgoISO(1);
+      const demoParentSpecs = [
+        {
+          username: '1bintang.arka',
+          parent_name: 'Bunda Arka',
+          title: 'Petualangan Kancil & Buaya',
+          author: 'Dongeng Nusantara',
+          total: 24,
+          pages: 24,
+          finished: true,
+          mood: '😍 5★',
+          refl: 'Arka semangat membaca sebelum tidur dan menceritakan kembali pesan cerdik si Kancil.',
+          date: todayIso,
+        },
+        {
+          username: '1bintang.bilqis',
+          parent_name: 'Ayah Bilqis',
+          title: 'Rumah Jadul',
+          author: 'Pustaka Cilik',
+          total: 20,
+          pages: 20,
+          finished: true,
+          mood: '😍 5★',
+          refl: 'Bilqis antusias melihat gambar rumah tradisional Nusantara bersama keluarga.',
+          date: todayIso,
+        },
+        {
+          username: '1bintang.candra',
+          parent_name: 'Ibu Candra',
+          title: 'Ensiklopedia Hewan Laut',
+          author: 'Tim Sains SD',
+          total: 32,
+          pages: 16,
+          finished: false,
+          mood: '😊 4★',
+          refl: 'Membaca bab lumba-lumba dan paus biru bersama di ruang keluarga.',
+          date: yestIso,
+        },
+        {
+          username: '2matahari.adit',
+          parent_name: 'Mama Adit',
+          title: 'Kisah Sahabat Rimba',
+          author: 'Clara Ng',
+          total: 28,
+          pages: 28,
+          finished: true,
+          mood: '🤩',
+          refl: 'Adit membaca nyaring 2 bab penuh sambil menirukan suara tokoh cerita!',
+          date: todayIso,
+        },
+      ];
+
+      for (const sp of demoParentSpecs) {
+        const stu = await db.get(
+          'SELECT id, full_name, grade_class FROM users WHERE LOWER(username) = ? AND COALESCE(is_demo, 0) = 1',
+          sp.username
+        );
+        if (!stu) continue;
+        let bk = await db.get('SELECT id, current_page, total_pages FROM books WHERE user_id = ? AND LOWER(title) = LOWER(?) LIMIT 1', stu.id, sp.title);
+        if (!bk) {
+          const bIns = await db.run(
+            `INSERT INTO books (user_id, title, author, genre, total_pages, current_page, status, cover_color, book_source, rating, started_at, finished_at)
+             VALUES (?, ?, ?, 'Bacaan Rumah', ?, ?, ?, '#147A55', 'personal', ?, ?, ?)`,
+            stu.id,
+            sp.title,
+            sp.author,
+            sp.total,
+            sp.pages,
+            sp.finished ? 'finished' : 'reading',
+            sp.finished ? 5 : 0,
+            sp.date,
+            sp.finished ? sp.date : null
+          );
+          bk = { id: bIns.lastInsertRowid };
+        }
+        const logRes = await db.run(
+          `INSERT INTO reading_logs (
+             user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag,
+             logged_by, activity_mode, mood_reaction, logged_by_parent
+           ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, NULL, 'parent_report', ?, ?)`,
+          stu.id,
+          bk.id,
+          sp.date,
+          sp.pages,
+          sp.pages,
+          sp.refl,
+          sp.finished ? 'Book Finished' : 'Reflection',
+          sp.mood,
+          sp.parent_name
+        );
+        await recordActivity(db, {
+          skipPush: true,
+          user: {
+            id: stu.id,
+            full_name: stu.full_name,
+            role: 'student',
+            grade_class: stu.grade_class,
+            is_demo: 1,
+          },
+          eventType: sp.finished ? 'book_finish' : 'reading_log',
+          targetId: Number(logRes.lastInsertRowid) || null,
+          targetTitle: sp.title,
+          messageId: `${sp.parent_name} melaporkan bacaan ${stu.full_name} (${stu.grade_class}): "${sp.title}" (${sp.pages} hal)`,
+          messageEn: `${sp.parent_name} reported reading for ${stu.full_name} (${stu.grade_class}): "${sp.title}" (${sp.pages} pages)`,
+        });
+      }
+    }
+  }
 }
 
 async function attachSocialToPosts(db, posts = [], viewerUser = null) {
@@ -2339,6 +2858,82 @@ function validateImageDataUrl(raw) {
   return { provided: true, value: trimmed };
 }
 
+function generateParentToken(gradeClass) {
+  const slug = String(gradeClass || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 10) || 'kelas';
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `${slug}-${suffix}`;
+}
+
+/**
+ * Ensure a unique, persistent QR token exists for (gradeClass, isDemo).
+ * Guarantees every class receives its own distinct parent portal URL.
+ */
+async function ensureClassParentLink(db, gradeClass, isDemo = 0, { reset = false } = {}) {
+  const cleanClass = String(gradeClass || '').trim();
+  if (!cleanClass) return null;
+  const demoFlag = Number(isDemo) === 1 ? 1 : 0;
+
+  let existing = await db.get(
+    `SELECT * FROM class_parent_links
+     WHERE LOWER(TRIM(grade_class)) = LOWER(?) AND COALESCE(is_demo, 0) = ?
+     LIMIT 1`,
+    cleanClass,
+    demoFlag
+  );
+
+  if (existing && !reset) {
+    if (Number(existing.is_active) === 0) {
+      await db.run(
+        'UPDATE class_parent_links SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        existing.id
+      );
+      existing.is_active = 1;
+    }
+    return existing;
+  }
+
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const candidate = generateParentToken(cleanClass);
+    const taken = await db.get('SELECT id FROM class_parent_links WHERE LOWER(token) = LOWER(?)', candidate);
+    if (taken) continue;
+
+    if (existing && reset) {
+      await db.run(
+        'UPDATE class_parent_links SET token = ?, is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        candidate,
+        existing.id
+      );
+      return await db.get('SELECT * FROM class_parent_links WHERE id = ?', existing.id);
+    }
+
+    await db.run(
+      `INSERT INTO class_parent_links (grade_class, is_demo, token, is_active)
+       VALUES (?, ?, ?, 1)
+       ON CONFLICT(grade_class, is_demo) DO NOTHING`,
+      cleanClass,
+      demoFlag,
+      candidate
+    );
+    existing = await db.get(
+      `SELECT * FROM class_parent_links
+       WHERE LOWER(TRIM(grade_class)) = LOWER(?) AND COALESCE(is_demo, 0) = ?
+       LIMIT 1`,
+      cleanClass,
+      demoFlag
+    );
+    if (existing) return existing;
+  }
+  return existing || null;
+}
+
 module.exports = {
   AVATAR_COLORS,
   DEFAULT_DB_PATH,
@@ -2351,4 +2946,5 @@ module.exports = {
   recordActivity,
   canSeeDemoData,
   attachSocialToPosts,
+  ensureClassParentLink,
 };

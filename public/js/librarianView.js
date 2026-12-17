@@ -2376,6 +2376,23 @@ window.RabbitLibrarianView = (() => {
                                 </button>
                               </div>
                             </div>
+                            ${
+                              d.is_elementary && d.parent_link
+                                ? `
+                              <div class="lib-parent-qr-strip">
+                                <canvas id="lib-class-qr-canvas" width="76" height="76" style="border-radius:10px;border:1px solid var(--border);background:#fff;flex-shrink:0;"></canvas>
+                                <div style="flex:1;min-width:200px;">
+                                  <strong style="font-size:0.9rem;color:var(--primary);display:block;">${escapeHtml(t('t_parent_qr_title', { cls: d.grade_class }))}</strong>
+                                  <span style="font-size:0.78rem;color:var(--text-muted);word-break:break-all;">${escapeHtml(window.location.origin + d.parent_link.url_path)}</span>
+                                </div>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                  <button type="button" class="btn btn-accent btn-sm" id="btn-lib-dl-qr-poster">${svgIcon('file', 13)} <span>${escapeHtml(t('t_btn_download_poster_qr'))}</span></button>
+                                  <button type="button" class="btn btn-secondary btn-sm" id="btn-lib-copy-qr-link">${escapeHtml(t('t_btn_copy_qr_link'))}</button>
+                                </div>
+                              </div>
+                            `
+                                : ''
+                            }
                           </div>
 
                           <div class="card card-pad">
@@ -2693,6 +2710,7 @@ window.RabbitLibrarianView = (() => {
                                     : `<span>${escapeHtml(t('pages_jump', { from: l.page_from, to: l.page_to, read: l.pages_read }))}</span>
                                        ${l.mood_reaction ? `<span>${escapeHtml(l.mood_reaction)}</span>` : ''}
                                        ${l.activity_mode === 'library_visit' ? `<span class="badge badge-library">${escapeHtml(t('badge_library_visit'))}</span>` : ''}
+                                       ${l.activity_mode === 'parent_report' ? `<span class="badge badge-green">${escapeHtml(t('badge_parent_report'))}${l.logged_by_parent ? ` · ${escapeHtml(l.logged_by_parent)}` : ''}</span>` : ''}
                                        <span class="badge badge-green">${escapeHtml(translateTag(l.tag))}</span>`
                                 }
                               </div>
@@ -3692,6 +3710,32 @@ window.RabbitLibrarianView = (() => {
         root.querySelector('#btn-class-library-visit')?.addEventListener('click', () => {
           if (selectedClassName) openClassLibraryVisitModal(selectedClassName);
         });
+
+        if (selectedClassDetail?.is_elementary && selectedClassDetail?.parent_link && window.RabbitReceipts) {
+          const libQrUrl = `${window.location.origin}${selectedClassDetail.parent_link.url_path}`;
+          const libQrCanvas = root.querySelector('#lib-class-qr-canvas');
+          if (libQrCanvas) {
+            window.RabbitReceipts.renderQrToCanvas(libQrCanvas, libQrUrl, '#0E6042', '#FFFFFF');
+          }
+          root.querySelector('#btn-lib-copy-qr-link')?.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(libQrUrl);
+            } catch {
+              // ignore
+            }
+            showToast(t('t_toast_qr_copied'));
+          });
+          root.querySelector('#btn-lib-dl-qr-poster')?.addEventListener('click', async () => {
+            const tcName = (selectedClassDetail.teachers && selectedClassDetail.teachers[0]?.full_name) || '';
+            await window.RabbitReceipts.downloadClassQrPoster({
+              className: selectedClassDetail.grade_class,
+              teacherName: tcName,
+              schoolName: clubInfo.school_name || 'Labschool Cibubur',
+              qrUrl: libQrUrl,
+            });
+            showToast('Poster QR Siap Share WA berhasil diunduh!');
+          });
+        }
 
         root.querySelectorAll('[data-class-visit-edit]').forEach((btn) => {
           btn.addEventListener('click', () => {

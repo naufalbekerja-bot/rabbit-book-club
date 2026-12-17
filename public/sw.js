@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rabbit-shell-v20261217-2';
+const CACHE_NAME = 'rabbit-shell-v20261217-4';
 const PRECACHE_URLS = ['/manifest.webmanifest', '/assets/rabbit-logo.png'];
 
 self.addEventListener('install', (event) => {

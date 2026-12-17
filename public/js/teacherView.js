@@ -80,6 +80,7 @@ window.RabbitTeacherView = (() => {
     let checkinListOpen = true;
     let myLogFilter = 'all';
     let cartSearchQuery = '';
+    let parentReportFilter = 'all';
     const mqMobile = window.matchMedia('(max-width: 900px)');
     let mobileSwitch = sessionStorage.getItem('rabbit_teacher_mswitch') || 'literasi';
     let mobileView = sessionStorage.getItem('rabbit_teacher_mview') || 'hub';
@@ -105,9 +106,9 @@ window.RabbitTeacherView = (() => {
     }
 
     // Modal 1: Collective Teacher Storytelling / Read Aloud Session (1 click for whole class)
-    function openSessionModal() {
+    function openSessionModal(preselectedBook = null) {
       const { students, cart_books, grade_class } = data;
-      const defaultBook = cart_books[0] || null;
+      const defaultBook = preselectedBook || cart_books[0] || null;
       const initialCover = defaultBook ? defaultBook.cover_image || '' : '';
       let photoCtrl = null;
       let activityPhotoCtrl = null;
@@ -143,8 +144,8 @@ window.RabbitTeacherView = (() => {
                     <option value="">${escapeHtml(t('t_opt_custom_book'))}</option>
                     ${cart_books
                       .map(
-                        (b, i) => `
-                      <option value="${b.id}" ${i === 0 ? 'selected' : ''}>
+                        (b) => `
+                      <option value="${b.id}" ${defaultBook && Number(b.id) === Number(defaultBook.id) ? 'selected' : ''}>
                         ${escapeHtml(b.title)}${b.author ? ` — ${escapeHtml(b.author)}` : ''}
                       </option>
                     `
@@ -288,7 +289,72 @@ window.RabbitTeacherView = (() => {
       });
     }
 
+    function openEditParentReportModal(report) {
+      openModal({
+        title: `${t('t_parent_report_edit_modal')} · ${report.student_name}`,
+        bodyHtml: `
+          <form id="t-edit-pr-form" class="form-grid">
+            <div id="tpr-err" class="form-error" style="display:none"></div>
+            <div class="field">
+              <label for="tpr-title">${escapeHtml(t('lbl_book_title'))}</label>
+              <input id="tpr-title" class="input" type="text" required value="${escapeHtml(report.book_title || '')}" />
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label for="tpr-pages">${escapeHtml(t('t_lbl_pages_read_count'))}</label>
+                <input id="tpr-pages" class="input" type="number" min="1" max="2000" required value="${Number(report.pages_read) || 1}" />
+              </div>
+              <div class="field" style="display:flex;align-items:flex-end;">
+                <label class="attendance-chip" style="width:100%;justify-content:center;padding:10px;">
+                  <input id="tpr-finished" type="checkbox" ${report.book_status === 'finished' ? 'checked' : ''} />
+                  <span>${escapeHtml(t('t_lbl_status_finished'))} (+20 pts)</span>
+                </label>
+              </div>
+            </div>
+            <div class="field">
+              <label for="tpr-refl">${escapeHtml(t('lbl_reflection'))}</label>
+              <textarea id="tpr-refl" class="textarea" rows="3" maxlength="600">${escapeHtml(report.reflection || '')}</textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t('t_btn_update_session'))}</button>
+            </div>
+          </form>
+        `,
+        onMount: (body, close) => {
+          const errBox = body.querySelector('#tpr-err');
+          body.querySelector('#t-edit-pr-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errBox.style.display = 'none';
+            try {
+              await apiFetch(`/api/teacher/parent-reports/${report.id}`, {
+                method: 'PATCH',
+                body: {
+                  book_title: body.querySelector('#tpr-title').value,
+                  pages_read: Number.parseInt(body.querySelector('#tpr-pages').value, 10) || 1,
+                  finished: Boolean(body.querySelector('#tpr-finished').checked),
+                  reflection: body.querySelector('#tpr-refl').value,
+                },
+              });
+              showToast(t('t_parent_report_updated'));
+              close();
+              await load();
+            } catch (err) {
+              errBox.textContent = err.message;
+              errBox.style.display = 'block';
+            }
+          });
+        },
+      });
+    }
+
     function openEditSessionModal(sess) {
+      const { students } = data;
+      const resolvedIds =
+        Array.isArray(sess.attendee_ids) && sess.attendee_ids.length > 0
+          ? new Set(sess.attendee_ids.map((n) => Number(n)))
+          : Number(sess.present_count) >= students.length
+            ? new Set(students.map((s) => Number(s.id)))
+            : new Set();
       let covCtrl = null;
       let actCtrl = null;
       openModal({
@@ -312,15 +378,9 @@ window.RabbitTeacherView = (() => {
                 <input id="tse-date" class="input" type="date" required value="${escapeHtml(sess.session_date || todayISO())}" />
               </div>
             </div>
-            <div class="form-row-2">
-              <div class="field">
-                <label for="tse-author">${escapeHtml(t('lbl_author'))}</label>
-                <input id="tse-author" class="input" type="text" value="${escapeHtml(sess.book_author || '')}" />
-              </div>
-              <div class="field">
-                <label for="tse-present">${escapeHtml(t('t_lbl_student_count'))}</label>
-                <input id="tse-present" class="input" type="number" min="0" value="${Number(sess.present_count) || 0}" />
-              </div>
+            <div class="field">
+              <label for="tse-author">${escapeHtml(t('lbl_author'))}</label>
+              <input id="tse-author" class="input" type="text" value="${escapeHtml(sess.book_author || '')}" />
             </div>
             <div class="form-row-2">
               ${renderPhotoCaptureMarkup({
@@ -339,6 +399,27 @@ window.RabbitTeacherView = (() => {
               <label for="tse-notes">${escapeHtml(t('t_lbl_class_note'))}</label>
               <textarea id="tse-notes" class="textarea" maxlength="600">${escapeHtml(sess.notes || '')}</textarea>
             </div>
+            <div class="field">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <label>${escapeHtml(t('t_lbl_attending_students', { count: students.length }))} · <strong id="tse-selected-count" style="color:var(--primary);">${resolvedIds.size}</strong></label>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-ghost btn-sm" id="tse-check-all">${escapeHtml(t('t_btn_select_all'))}</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="tse-uncheck-all">${escapeHtml(t('t_btn_unselect_all'))}</button>
+                </div>
+              </div>
+              <div class="attendance-grid">
+                ${students
+                  .map(
+                    (s) => `
+                  <label class="attendance-chip">
+                    <input type="checkbox" class="tse-stu-cb" value="${s.id}" ${resolvedIds.has(Number(s.id)) ? 'checked' : ''} />
+                    <span>${escapeHtml(s.full_name)}</span>
+                  </label>
+                `
+                  )
+                  .join('')}
+              </div>
+            </div>
             <div style="display:flex;justify-content:flex-end;">
               <button type="submit" class="btn btn-primary">${escapeHtml(t('t_btn_update_session'))}</button>
             </div>
@@ -353,10 +434,32 @@ window.RabbitTeacherView = (() => {
             prefix: 'tse-act',
             initialImage: sess.activity_photo || '',
           });
+          const countEl = body.querySelector('#tse-selected-count');
+          const syncSelectedCount = () => {
+            if (countEl) {
+              countEl.textContent = String(body.querySelectorAll('.tse-stu-cb:checked').length);
+            }
+          };
+          body.querySelectorAll('.tse-stu-cb').forEach((cb) => cb.addEventListener('change', syncSelectedCount));
+          body.querySelector('#tse-check-all')?.addEventListener('click', () => {
+            body.querySelectorAll('.tse-stu-cb').forEach((cb) => {
+              cb.checked = true;
+            });
+            syncSelectedCount();
+          });
+          body.querySelector('#tse-uncheck-all')?.addEventListener('click', () => {
+            body.querySelectorAll('.tse-stu-cb').forEach((cb) => {
+              cb.checked = false;
+            });
+            syncSelectedCount();
+          });
           const errBox = body.querySelector('#tse-err');
           body.querySelector('#teacher-edit-session-form').addEventListener('submit', async (e) => {
             e.preventDefault();
             errBox.style.display = 'none';
+            const studentIds = Array.from(body.querySelectorAll('.tse-stu-cb:checked')).map((cb) =>
+              Number(cb.value)
+            );
             try {
               await apiFetch(`/api/teacher/sessions/${sess.id}`, {
                 method: 'PATCH',
@@ -364,7 +467,7 @@ window.RabbitTeacherView = (() => {
                   book_title: body.querySelector('#tse-title').value,
                   session_date: body.querySelector('#tse-date').value,
                   book_author: body.querySelector('#tse-author').value,
-                  present_count: Number.parseInt(body.querySelector('#tse-present').value || '0', 10),
+                  student_ids: studentIds,
                   notes: body.querySelector('#tse-notes').value,
                   cover_image: covCtrl ? covCtrl.getPhoto() : sess.cover_image || '',
                   activity_photo: actCtrl ? actCtrl.getPhoto() : sess.activity_photo || '',
@@ -494,9 +597,15 @@ window.RabbitTeacherView = (() => {
               </div>
             </div>
 
-            <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
-              <button type="submit" class="btn btn-secondary" id="tc-save-another">${escapeHtml(t('t_btn_save_add_another'))}</button>
-              <button type="submit" class="btn btn-accent" id="tc-save-close">${escapeHtml(t('t_btn_save_checkin'))}</button>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.86rem;font-weight:600;color:var(--primary);cursor:pointer;">
+                <input id="tc-open-receipt" type="checkbox" checked />
+                <span>${escapeHtml(t('t_open_receipt_after_save'))}</span>
+              </label>
+              <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-secondary" id="tc-save-another">${escapeHtml(t('t_btn_save_add_another'))}</button>
+                <button type="submit" class="btn btn-accent" id="tc-save-close">${escapeHtml(t('t_btn_save_checkin'))}</button>
+              </div>
             </div>
           </form>
         `,
@@ -604,20 +713,29 @@ window.RabbitTeacherView = (() => {
             }
           });
 
+          const finishBtn = body.querySelector('#tc-btn-finish');
+          const syncFinishBtn = () => {
+            if (!finishBtn) return;
+            finishBtn.classList.toggle('btn-primary', isFinished);
+            finishBtn.classList.toggle('btn-secondary', !isFinished);
+            finishBtn.textContent = isFinished ? `✓ ${t('t_btn_quick_finished')}` : t('t_btn_quick_finished');
+          };
+
           body.querySelectorAll('[data-quick-pages]').forEach((btn) => {
             btn.addEventListener('click', () => {
               pagesInput.value = btn.dataset.quickPages;
               isFinished = false;
+              syncFinishBtn();
             });
           });
 
-          body.querySelector('#tc-btn-finish').addEventListener('click', () => {
-            isFinished = true;
+          finishBtn.addEventListener('click', () => {
+            isFinished = !isFinished;
             const chosen = cart_books.find((b) => b.id === selectedCartBookId);
-            if (chosen && chosen.total_pages) {
+            if (isFinished && chosen && chosen.total_pages) {
               pagesInput.value = chosen.total_pages;
             }
-            showToast('✓ ' + t('t_btn_quick_finished'));
+            syncFinishBtn();
           });
 
           reactionCtrl = bindChildReactionPicker(body, 'data-mood', DEFAULT_CHILD_REACTION);
@@ -633,8 +751,9 @@ window.RabbitTeacherView = (() => {
           form.addEventListener('submit', async (e) => {
             e.preventDefault();
             errBox.style.display = 'none';
+            const openReceiptChecked = Boolean(body.querySelector('#tc-open-receipt')?.checked);
             try {
-              await apiFetch('/api/teacher/checkin', {
+              const saved = await apiFetch('/api/teacher/checkin', {
                 method: 'POST',
                 body: {
                   student_id: student.id,
@@ -654,6 +773,15 @@ window.RabbitTeacherView = (() => {
               if (keepOpenAfterSave) {
                 const refreshed = data.students.find((s) => s.id === student.id);
                 if (refreshed) openCheckinModal(refreshed);
+              } else if (openReceiptChecked && saved.book && window.RabbitReceipts) {
+                window.RabbitReceipts.openReceiptModal({
+                  type: 'book',
+                  user: saved.student || student,
+                  book: saved.book,
+                  books: saved.books || [],
+                  logs: saved.logs || [],
+                  stats: saved.stats || student.stats,
+                });
               }
             } catch (err) {
               errBox.textContent = err.message;
@@ -705,7 +833,7 @@ window.RabbitTeacherView = (() => {
     async function openStudentHistoryModal(studentId) {
       try {
         const detail = await apiFetch(`/api/teacher/students/${studentId}`);
-        const finishedBooks = (detail.books || []).filter((b) => b.status === 'finished');
+        const receiptBooks = detail.books || [];
         openModal({
           title: `${detail.student.full_name} — ${detail.student.grade_class}`,
           wide: true,
@@ -744,21 +872,24 @@ window.RabbitTeacherView = (() => {
             </div>
 
             <div style="margin-bottom:16px;">
-              <h4 style="margin-bottom:8px;font-size:0.92rem;">${escapeHtml(t('t_finished_books_receipt_list', { count: finishedBooks.length }))}</h4>
+              <h4 style="margin-bottom:8px;font-size:0.92rem;">${escapeHtml(t('t_finished_books_receipt_list', { count: receiptBooks.length }))}</h4>
               ${
-                finishedBooks.length === 0
+                receiptBooks.length === 0
                   ? `<p style="color:var(--text-muted);font-size:0.84rem;">${escapeHtml(t('t_no_finished_books_receipt'))}</p>`
                   : `
                 <div class="finished-receipt-grid">
-                  ${finishedBooks
+                  ${receiptBooks
                     .map(
                       (bk) => `
                     <div class="finished-receipt-row">
                       <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                         ${renderBookThumb(bk.cover_image, bk.title, true)}
                         <div style="min-width:0;">
-                          <div style="font-weight:700;font-size:0.88rem;">${escapeHtml(bk.title)}</div>
-                          <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(bk.author || '')}${bk.finished_at ? ` · ${escapeHtml(formatDate(bk.finished_at))}` : ''}</div>
+                          <div style="font-weight:700;font-size:0.88rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span>${escapeHtml(bk.title)}</span>
+                            <span class="badge ${bk.status === 'finished' ? 'badge-green' : 'badge-neutral'}">${escapeHtml(bk.status === 'finished' ? t('t_lbl_status_finished') : t('t_lbl_status_reading'))}</span>
+                          </div>
+                          <div style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(bk.author ? `${bk.author} · ` : '')}${bk.current_page}/${bk.total_pages} p${bk.finished_at ? ` · ${escapeHtml(formatDate(bk.finished_at))}` : bk.last_log_date ? ` · ${escapeHtml(formatDate(bk.last_log_date))}` : ''}</div>
                         </div>
                       </div>
                       <button type="button" class="btn btn-accent btn-sm" data-t-stu-book-receipt="${bk.id}">
@@ -814,7 +945,7 @@ window.RabbitTeacherView = (() => {
             });
             body.querySelectorAll('[data-t-stu-book-receipt]').forEach((btn) => {
               btn.addEventListener('click', () => {
-                const bk = finishedBooks.find((b) => Number(b.id) === Number(btn.dataset.tStuBookReceipt));
+                const bk = receiptBooks.find((b) => Number(b.id) === Number(btn.dataset.tStuBookReceipt));
                 if (bk) {
                   close();
                   window.RabbitReceipts.openReceiptModal({
@@ -1196,12 +1327,16 @@ window.RabbitTeacherView = (() => {
         medal: data.teacher?.medal || myStats.medal || null,
       };
 
+      const parentReports = data.parent_reports || [];
+      const parentReportsToday = parentReports.filter((r) => r.log_date === todayISO()).length;
+
       const navItems = [
         { id: 'selasa', icon: 'bookOpen', label: t('t_tab_selasa') },
-        { id: 'my-reading', icon: 'award', label: t('t_tab_my_reading') },
-        { id: 'teacher-feed', icon: 'message', label: t('t_tab_teacher_feed'), badge: teacherFeed.length },
         { id: 'cart', icon: 'cart', label: t('nav_cart_short'), badge: cart_books.length },
         { id: 'students', icon: 'users', label: t('nav_students_short'), badge: students.length },
+        { id: 'parent-reports', icon: 'file', label: t('t_tab_parent_reports'), badge: parentReportsToday || parentReports.length || null },
+        { id: 'my-reading', icon: 'award', label: t('t_tab_my_reading') },
+        { id: 'teacher-feed', icon: 'message', label: t('t_tab_teacher_feed'), badge: teacherFeed.length },
         { id: 'wall', icon: 'tv', label: t('t_tab_wall') },
       ];
       const featureItems = [
@@ -1419,7 +1554,7 @@ window.RabbitTeacherView = (() => {
                             </div>
                             <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;">
                               <button type="button" class="btn btn-secondary btn-sm" data-t-edit-session="${sess.id}">
-                                ${svgIcon('camera', 13)} <span>${escapeHtml(t('t_btn_edit_session'))}</span>
+                                ${svgIcon('edit', 13)} <span>${escapeHtml(t('t_btn_edit_session'))}</span>
                               </button>
                               <button type="button" class="btn btn-secondary btn-sm" data-t-session-receipt="${sess.id}">
                                 ${svgIcon('file', 14)} <span>${escapeHtml(t('btn_selasa_receipt'))}</span>
@@ -1872,7 +2007,7 @@ window.RabbitTeacherView = (() => {
                 ${filteredCartBooks
                   .map(
                     (b) => `
-                  <article class="card book-card">
+                  <article class="card book-card cart-readaloud-card" data-cart-readaloud="${b.id}" role="button" tabindex="0" style="cursor:pointer;">
                     <div class="book-spine" style="background:${escapeHtml(b.cover_color)}"></div>
                     <div class="book-body">
                       <div class="book-card-row">
@@ -1884,6 +2019,7 @@ window.RabbitTeacherView = (() => {
                             <span class="badge badge-library">${escapeHtml(t('badge_school_library'))}</span>
                             <span class="badge badge-neutral">${b.total_pages} p</span>
                           </div>
+                          <div style="margin-top:8px;font-size:0.78rem;font-weight:700;color:var(--primary);">${escapeHtml(t('t_cart_click_readaloud'))}</div>
                         </div>
                       </div>
                     </div>
@@ -2013,6 +2149,114 @@ window.RabbitTeacherView = (() => {
               </div>
             </section>
           `;
+      };
+
+      const renderParentReportsSectionHtml = () => {
+        const pLink = data.parent_link;
+        const qrUrl = pLink && window.location ? `${window.location.origin}${pLink.url_path}` : '';
+        const todayStr = todayISO();
+        const filteredReports =
+          parentReportFilter === 'today'
+            ? parentReports.filter((r) => r.log_date === todayStr)
+            : parentReportFilter === 'finished'
+              ? parentReports.filter((r) => r.book_status === 'finished')
+              : parentReports;
+        const uniqueParentsCount = new Set(parentReports.map((r) => Number(r.user_id))).size;
+        const finishedFromHome = parentReports.filter((r) => r.book_status === 'finished').length;
+
+        return `
+          <section style="display:grid;gap:18px;">
+            <div class="card parent-qr-hero-card">
+              <div class="parent-qr-canvas-box">
+                <canvas id="t-parent-qr-canvas" width="144" height="144"></canvas>
+              </div>
+              <div style="flex:1;min-width:240px;">
+                <h2 style="font-size:1.15rem;font-weight:800;color:#fff;margin-bottom:4px;">${escapeHtml(t('t_parent_qr_title', { cls: grade_class }))}</h2>
+                <p style="font-size:0.86rem;color:#DBF0E4;margin-bottom:10px;line-height:1.45;">${escapeHtml(t('t_parent_qr_sub'))}</p>
+                ${
+                  qrUrl
+                    ? `<div class="parent-qr-link-bar"><span>🔗 ${escapeHtml(qrUrl)}</span><span style="color:#FFE1C9;font-weight:700;">Tanpa PIN · Aktif ✓</span></div>`
+                    : ''
+                }
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-accent btn-sm" id="btn-t-dl-qr-poster">${svgIcon('file', 14)} <span>${escapeHtml(t('t_btn_download_poster_qr'))}</span></button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-t-copy-qr-link">${escapeHtml(t('t_btn_copy_qr_link'))}</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-t-reset-qr-link" style="color:#fff;border-color:rgba(255,255,255,0.3);">${escapeHtml(t('t_btn_reset_qr_link'))}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+              <div class="card kpi-card">
+                <div class="kpi-label">Total Laporan Ortu</div>
+                <div class="kpi-value">${parentReports.length}</div>
+                <div class="kpi-sub">${parentReportsToday} masuk hari ini</div>
+              </div>
+              <div class="card kpi-card">
+                <div class="kpi-label">Siswa Dilaporkan Ortu</div>
+                <div class="kpi-value">${uniqueParentsCount} / ${students.length}</div>
+                <div class="kpi-sub">Otomatis terintegrasi ke Pustakawan</div>
+              </div>
+              <div class="card kpi-card">
+                <div class="kpi-label">Buku Selesai dari Rumah</div>
+                <div class="kpi-value">${finishedFromHome}</div>
+                <div class="kpi-sub">Siap unduh struk orang tua</div>
+              </div>
+            </div>
+
+            <div class="card card-pad">
+              <div class="section-header" style="margin-bottom:14px;gap:10px;flex-wrap:wrap;">
+                <h3 class="section-title">${escapeHtml(t('t_parent_reports_list_title', { count: filteredReports.length }))}</h3>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="tab-btn ${parentReportFilter === 'all' ? 'active' : ''}" data-pr-filter="all">Semua (${parentReports.length})</button>
+                  <button type="button" class="tab-btn ${parentReportFilter === 'today' ? 'active' : ''}" data-pr-filter="today">Hari Ini (${parentReportsToday})</button>
+                  <button type="button" class="tab-btn ${parentReportFilter === 'finished' ? 'active' : ''}" data-pr-filter="finished">Buku Selesai (${finishedFromHome})</button>
+                </div>
+              </div>
+              ${
+                filteredReports.length === 0
+                  ? `<div class="empty-state"><p>${escapeHtml(t('t_parent_reports_empty'))}</p></div>`
+                  : `
+                <div class="journal-list">
+                  ${filteredReports
+                    .map(
+                      (r) => `
+                    <article class="card journal-card">
+                      <div class="book-card-row">
+                        ${renderBookThumb(r.book_cover_image, r.book_title, true)}
+                        <div style="flex:1;min-width:0;">
+                          <div class="journal-head" style="gap:8px;flex-wrap:wrap;">
+                            <div>
+                              <div class="journal-book">${escapeHtml(r.student_name)} · ${escapeHtml(r.book_title)} ${escapeHtml(r.mood_reaction || '')}</div>
+                              <div class="journal-meta">
+                                <span>${escapeHtml(formatDate(r.log_date))}</span>
+                                <span>·</span>
+                                <span class="badge badge-green">${escapeHtml(t('badge_parent_report'))}: ${escapeHtml(r.logged_by_parent || 'Orang Tua')}</span>
+                                <span>·</span>
+                                <span>+${Number(r.pages_read) || 0} hlm</span>
+                                <span class="badge ${r.book_status === 'finished' ? 'badge-green' : 'badge-neutral'}">${escapeHtml(r.book_status === 'finished' ? t('t_lbl_status_finished') : t('t_lbl_status_reading'))}</span>
+                                <span class="badge badge-orange">+${Number(r.estimated_points) || 0} pts</span>
+                              </div>
+                            </div>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;">
+                              <button type="button" class="btn btn-secondary btn-sm" data-pr-receipt="${r.id}">${svgIcon('file', 13)} <span>${escapeHtml(t('btn_book_receipt'))}</span></button>
+                              <button type="button" class="btn btn-secondary btn-sm" data-pr-edit="${r.id}">${svgIcon('edit', 13)} <span>${escapeHtml(t('t_btn_edit_session'))}</span></button>
+                              <button type="button" class="btn btn-ghost btn-sm" data-pr-del="${r.id}" style="color:var(--danger);">${escapeHtml(t('t_btn_del_session'))}</button>
+                            </div>
+                          </div>
+                          ${r.reflection ? `<p class="journal-reflection">${escapeHtml(r.reflection)}</p>` : ''}
+                        </div>
+                      </div>
+                    </article>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+              }
+            </div>
+          </section>
+        `;
       };
 
       const renderWallSectionHtml = () => {
@@ -2221,7 +2465,9 @@ window.RabbitTeacherView = (() => {
                     ? renderCartSectionHtml()
                     : activeTab === 'students'
                       ? renderStudentsSectionHtml()
-                      : renderWallSectionHtml()
+                      : activeTab === 'parent-reports'
+                        ? renderParentReportsSectionHtml()
+                        : renderWallSectionHtml()
           }
       `;
 
@@ -2229,6 +2475,7 @@ window.RabbitTeacherView = (() => {
         { id: 'checkin', icon: 'edit', label: t('m_menu_t_checkin') },
         { id: 'selasa', icon: 'megaphone', label: t('m_menu_t_selasa'), badge: sessions.length || null },
         { id: 'students', icon: 'users', label: t('m_menu_t_students'), badge: students.length || null },
+        { id: 'parent-reports', icon: 'file', label: t('m_menu_t_parent_reports'), badge: parentReportsToday || parentReports.length || null },
         { id: 'cart', icon: 'cart', label: t('m_menu_t_cart'), badge: cart_books.length || null },
         { id: 'wall', icon: 'trophy', label: t('m_menu_t_wall') },
         { id: 'my-reading', icon: 'award', label: t('m_menu_t_my_reading') },
@@ -2262,6 +2509,14 @@ window.RabbitTeacherView = (() => {
             <div class="mobile-screen-enter">
               ${renderMobileSubpageBar(t('m_menu_t_students'))}
               ${renderStudentsSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'parent-reports') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('t_tab_parent_reports'))}
+              ${renderParentReportsSectionHtml()}
             </div>
           `;
         }
@@ -2453,11 +2708,15 @@ window.RabbitTeacherView = (() => {
         },
         onNotifClick: (item) => {
           const tgt = item?.target_tab || 'selasa';
+          const mappedTab = tgt === 'teacher-feed' ? 'teacher-feed' : tgt === 'parent-reports' ? 'parent-reports' : 'selasa';
           if (isMobile) {
-            setTeacherMobileView(tgt === 'teacher-feed' ? 'hub' : 'selasa', tgt === 'teacher-feed' ? 'aktivitas' : 'literasi');
+            setTeacherMobileView(
+              mappedTab === 'teacher-feed' ? 'hub' : mappedTab,
+              mappedTab === 'teacher-feed' ? 'aktivitas' : 'literasi'
+            );
             return;
           }
-          activeTab = tgt === 'teacher-feed' ? 'teacher-feed' : 'selasa';
+          activeTab = mappedTab;
           sessionStorage.setItem('rabbit_teacher_tab', activeTab);
           draw();
         },
@@ -2710,6 +2969,19 @@ window.RabbitTeacherView = (() => {
             if (pos !== null) nextEl.setSelectionRange(pos, pos);
           }
         });
+        root.querySelectorAll('[data-cart-readaloud]').forEach((card) => {
+          const trigger = () => {
+            const bk = cart_books.find((item) => Number(item.id) === Number(card.dataset.cartReadaloud));
+            if (bk) openSessionModal(bk);
+          };
+          card.addEventListener('click', trigger);
+          card.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              trigger();
+            }
+          });
+        });
       }
 
       if ((!isMobile && activeTab === 'students') || (isMobile && mobileView === 'students')) {
@@ -2748,6 +3020,92 @@ window.RabbitTeacherView = (() => {
 
         root.querySelectorAll('[data-t-view-student]').forEach((btn) => {
           btn.addEventListener('click', () => openStudentHistoryModal(Number(btn.dataset.tViewStudent)));
+        });
+      }
+
+      if ((!isMobile && activeTab === 'parent-reports') || (isMobile && mobileView === 'parent-reports')) {
+        const qrCanvas = root.querySelector('#t-parent-qr-canvas');
+        const pLink = data.parent_link;
+        const qrUrl = pLink && window.location ? `${window.location.origin}${pLink.url_path}` : '';
+        if (qrCanvas && qrUrl && window.RabbitReceipts) {
+          window.RabbitReceipts.renderQrToCanvas(qrCanvas, qrUrl, '#0E6042', '#FFFFFF');
+        }
+        root.querySelector('#btn-t-copy-qr-link')?.addEventListener('click', async () => {
+          if (!qrUrl) return;
+          try {
+            await navigator.clipboard.writeText(qrUrl);
+          } catch {
+            // fallback ok
+          }
+          showToast(t('t_toast_qr_copied'));
+        });
+        root.querySelector('#btn-t-dl-qr-poster')?.addEventListener('click', async () => {
+          if (!qrUrl || !window.RabbitReceipts) return;
+          await window.RabbitReceipts.downloadClassQrPoster({
+            className: grade_class,
+            teacherName: user.full_name,
+            schoolName: clubInfo.school_name || 'Labschool Cibubur',
+            qrUrl,
+          });
+          showToast('Poster QR Siap Share WA berhasil diunduh!');
+        });
+        root.querySelector('#btn-t-reset-qr-link')?.addEventListener('click', async () => {
+          if (!confirm(t('t_confirm_reset_qr'))) return;
+          try {
+            await apiFetch('/api/teacher/parent-link/reset', { method: 'POST' });
+            showToast(t('t_toast_qr_reset'));
+            await load();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+        root.querySelectorAll('[data-pr-filter]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            parentReportFilter = btn.dataset.prFilter || 'all';
+            draw();
+          });
+        });
+        root.querySelectorAll('[data-pr-edit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const rep = parentReports.find((r) => Number(r.id) === Number(btn.dataset.prEdit));
+            if (rep) openEditParentReportModal(rep);
+          });
+        });
+        root.querySelectorAll('[data-pr-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const rep = parentReports.find((r) => Number(r.id) === Number(btn.dataset.prDel));
+            if (!rep) return;
+            if (!confirm(t('t_confirm_del_parent_report', { title: rep.book_title, name: rep.student_name }))) return;
+            try {
+              await apiFetch(`/api/teacher/parent-reports/${rep.id}`, { method: 'DELETE' });
+              showToast(t('t_parent_report_deleted'));
+              await load();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+        });
+        root.querySelectorAll('[data-pr-receipt]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const rep = parentReports.find((r) => Number(r.id) === Number(btn.dataset.prReceipt));
+            if (!rep) return;
+            try {
+              const detail = await apiFetch(`/api/teacher/students/${rep.user_id}`);
+              const bk = (detail.books || []).find((b) => Number(b.id) === Number(rep.book_id)) || detail.books?.[0];
+              if (bk && window.RabbitReceipts) {
+                window.RabbitReceipts.openReceiptModal({
+                  type: 'book',
+                  user: detail.student,
+                  book: bk,
+                  books: detail.books,
+                  logs: detail.logs,
+                  stats: detail.stats,
+                });
+              }
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
         });
       }
 

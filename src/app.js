@@ -8,6 +8,7 @@ const { createLibrarianRoutes } = require('./routes/librarianRoutes');
 const { createClubRoutes } = require('./routes/clubRoutes');
 const { createTeacherRoutes } = require('./routes/teacherRoutes');
 const { createPushRoutes } = require('./routes/pushRoutes');
+const { createParentRoutes } = require('./routes/parentRoutes');
 const { lookupIsbn } = require('./isbnLookup');
 
 /**
@@ -59,6 +60,7 @@ async function createApp(options = {}) {
   app.use('/api/club', createClubRoutes(db, authMiddleware));
   app.use('/api/teacher', createTeacherRoutes(db, authMiddleware));
   app.use('/api/push', createPushRoutes(db, authMiddleware));
+  app.use('/api/public/parent-report', createParentRoutes(db));
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
@@ -69,7 +71,7 @@ async function createApp(options = {}) {
 
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
-    res.sendFile(path.join(publicDir, 'index.html'));
+    res.sendFile(path.join(publicDir, 'index.html'), { dotfiles: 'allow' });
   });
 
   app.use((err, _req, res, _next) => {

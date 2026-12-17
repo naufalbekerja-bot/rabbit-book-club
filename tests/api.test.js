@@ -514,6 +514,8 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   });
   assert.equal(checkin1.status, 201);
   assert.equal(checkin1.json.log.pages_read, 12);
+  assert.ok(checkin1.json.book && checkin1.json.book.id, 'Teacher check-in must return updated book & stats for immediate receipt preview');
+  assert.ok(checkin1.json.student && checkin1.json.stats && Array.isArray(checkin1.json.books));
 
   const checkin2 = await request('/api/teacher/checkin', {
     method: 'POST',
@@ -814,7 +816,13 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
   assert.equal(myFeedbackLog.librarian_note, 'Teladan literasi yang luar biasa, Bu Rina!');
   assert.ok(teacherDashAfterFb.json.teacher_rankings && Array.isArray(teacherDashAfterFb.json.teacher_rankings.teachers));
 
-  // Teacher creates, updates (adding cover + activity photo), and deletes a Selasa Literasi session
+  // Teacher creates, updates (adding cover + activity photo + editing attending student list), and deletes a Selasa Literasi session
+  const allClassStuIds = teacherDashAfterFb.json.students.map((s) => s.id);
+  assert.ok(allClassStuIds.length >= 2);
+  const removedStuId = allClassStuIds[0];
+  const preSessionRemovedStu = await request(`/api/teacher/students/${removedStuId}`, { cookie: teacherCookie });
+  const ptsBeforeSession = Number(preSessionRemovedStu.json.stats.points) || 0;
+
   const tempSession = await request('/api/teacher/sessions', {
     method: 'POST',
     cookie: teacherCookie,
@@ -824,10 +832,17 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       session_date: '2026-11-18',
       activity_type: 'storytelling',
       notes: 'Awal sesi belum sempat foto',
-      student_ids: teacherDashAfterFb.json.students.map((s) => s.id),
+      student_ids: allClassStuIds,
     },
   });
   assert.equal(tempSession.status, 201);
+  assert.deepEqual(tempSession.json.session.attendee_ids, allClassStuIds);
+
+  const midStuDetail = await request(`/api/teacher/students/${removedStuId}`, { cookie: teacherCookie });
+  assert.ok(midStuDetail.json.stats.points > ptsBeforeSession, 'Student included in Read Aloud earns points');
+
+  // Edit session: uncheck first student -> attendee_ids & present_count update and removed student's points revert
+  const trimmedIds = allClassStuIds.slice(1);
   const editSession = await request(`/api/teacher/sessions/${tempSession.json.session.id}`, {
     method: 'PATCH',
     cookie: teacherCookie,
@@ -836,12 +851,22 @@ test('Rabbit end-to-end auth, student journal, and librarian dashboard flow', as
       cover_image: tinyJpeg,
       activity_photo: tinyJpeg,
       notes: 'Foto menyusul sesudah kegiatan selesai',
+      student_ids: trimmedIds,
     },
   });
   assert.equal(editSession.status, 200);
   assert.equal(editSession.json.session.book_title, 'Cerita Kelinci Pagi (Edisi Revisi)');
   assert.equal(editSession.json.session.cover_image, tinyJpeg);
   assert.equal(editSession.json.session.activity_photo, tinyJpeg);
+  assert.equal(editSession.json.session.present_count, trimmedIds.length);
+  assert.deepEqual(editSession.json.session.attendee_ids, trimmedIds);
+
+  const postEditRemovedStu = await request(`/api/teacher/students/${removedStuId}`, { cookie: teacherCookie });
+  assert.equal(
+    Number(postEditRemovedStu.json.stats.points) || 0,
+    ptsBeforeSession,
+    'Unchecking a student in Edit Session must revert points awarded by that session'
+  );
 
   const delSession = await request(`/api/teacher/sessions/${tempSession.json.session.id}`, {
     method: 'DELETE',
@@ -1269,6 +1294,11 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     assert.equal(naufalOverview.status, 200);
     assert.ok(naufalOverview.json.students.length >= 40, 'Naufal should see demo students plus real students');
     assert.ok(Array.isArray(naufalOverview.json.solo_secondary_students));
+    assert.ok(
+      naufalOverview.json.rankings.elementary_classes.some((c) => c.grade_class === '3 Nusantara') &&
+      naufalOverview.json.rankings.elementary_classes.some((c) => c.grade_class === '6 Angkasa'),
+      'Demo librarian showcase must include SD classes across Grades 1-6'
+    );
 
     // Create Indira librarian account via Naufal -> should default to is_demo = 0
     const createIndira = await request('/api/librarian/librarians', {
@@ -1306,6 +1336,12 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     const labbiOverview = await request('/api/librarian/overview', { cookie: labbiCookie });
     assert.equal(labbiOverview.status, 200);
     assert.equal(labbiOverview.json.students.length, 2, 'Pak Naufal (labbi) must see ONLY real students');
+    const [labbiClasses, labbiSettings] = await Promise.all([
+      request('/api/librarian/classes', { cookie: labbiCookie }),
+      request('/api/librarian/settings', { cookie: labbiCookie }),
+    ]);
+    assert.equal(labbiClasses.json.classes.some((c) => c.grade_class === '1 Bintang' || c.grade_class === '3 Nusantara'), false, 'Pak Naufal (labbi) must not see any demo SD classes');
+    assert.equal(labbiSettings.json.carts.length, 0, 'Pak Naufal (labbi) must not see any demo Gerobak carts');
 
     // 3. Indira logs in -> is_demo === 0, onboarding_seen === 0 initially, sees ONLY real students
     const indiraLogin = await request('/api/auth/login', {
@@ -1324,6 +1360,8 @@ test('Onboarding completion, Naufal demo vs Indira real-data split, Solo SMP/SMA
     assert.ok(usernames.includes('nadia.real.sma'));
     assert.equal(indiraOverview.json.students.length, 2, 'Indira must not see any demo students');
     assert.equal(indiraOverview.json.solo_secondary_students.length, 2, 'Both Solo SMP and SMA real students must appear');
+    const indiraSettings = await request('/api/librarian/settings', { cookie: indiraCookie });
+    assert.equal(indiraSettings.json.carts.length, 0, 'Indira must not see any demo Gerobak carts');
     assert.ok(indiraOverview.json.summary.pages_this_week >= 125, 'Real student book initial pages + edit delta must appear in weekly summary');
     assert.ok(indiraOverview.json.summary.total_pages_logged >= 125);
     assert.ok(
@@ -1755,6 +1793,180 @@ test('Web Push VAPID provisioning, subscription validation, targeted dispatch, a
     await db.close();
   } finally {
     setCustomPushTransport(null);
+    server.close();
+  }
+});
+
+test('Class-unique Parent QR tokens, no-PIN public submission, teacher menu edit/delete/reset, and Excel export source column', async () => {
+  const { server, request, db, baseUrl } = await startTestServer();
+  try {
+    const libLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'librarian', password: 'rabbit-lib-2026' },
+    });
+    const libCookie = extractCookie(libLogin.headers.get('set-cookie'));
+
+    // Create two distinct real teachers for 1 Alpha and 1 Beta + real students in each class
+    const t1Res = await request('/api/librarian/teachers', {
+      method: 'POST',
+      cookie: libCookie,
+      body: { full_name: 'Ibu Alpha', username: 'guru.1alpha', grade_class: '1 Alpha', password: 'password123' },
+    });
+    assert.equal(t1Res.status, 201);
+    const t2Res = await request('/api/librarian/teachers', {
+      method: 'POST',
+      cookie: libCookie,
+      body: { full_name: 'Pak Beta', username: 'guru.1beta', grade_class: '1 Beta', password: 'password123' },
+    });
+    assert.equal(t2Res.status, 201);
+
+    const t1Login = await request('/api/auth/login', { method: 'POST', body: { identifier: 'guru.1alpha', password: 'password123' } });
+    const t2Login = await request('/api/auth/login', { method: 'POST', body: { identifier: 'guru.1beta', password: 'password123' } });
+    const t1Cookie = extractCookie(t1Login.headers.get('set-cookie'));
+    const t2Cookie = extractCookie(t2Login.headers.get('set-cookie'));
+
+    const sAlphaRes = await request('/api/teacher/students', {
+      method: 'POST',
+      cookie: t1Cookie,
+      body: { full_name: 'Nadia Alpha' },
+    });
+    const sBetaRes = await request('/api/teacher/students', {
+      method: 'POST',
+      cookie: t2Cookie,
+      body: { full_name: 'Reno Beta' },
+    });
+    const alphaStuId = sAlphaRes.json.student.id;
+    const betaStuId = sBetaRes.json.student.id;
+
+    // Also create a real personal librarian account so we verify Excel exports parent reports cleanly
+    const realLib = await request('/api/librarian/librarians', {
+      method: 'POST',
+      cookie: libCookie,
+      body: { full_name: 'Indira Monitor', username: 'indira.qr', password: 'password123' },
+    });
+    assert.equal(realLib.status, 201);
+    const indiraLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'indira.qr', password: 'password123' } });
+    const indiraCookie = extractCookie(indiraLogin.headers.get('set-cookie'));
+
+    const [t1Dash, t2Dash, libClassAlpha] = await Promise.all([
+      request('/api/teacher/dashboard', { cookie: t1Cookie }),
+      request('/api/teacher/dashboard', { cookie: t2Cookie }),
+      request('/api/librarian/classes/1%20Alpha', { cookie: indiraCookie }),
+    ]);
+
+    const tokAlpha = t1Dash.json.parent_link && t1Dash.json.parent_link.token;
+    const tokBeta = t2Dash.json.parent_link && t2Dash.json.parent_link.token;
+    assert.ok(tokAlpha && tokAlpha.length >= 6);
+    assert.ok(tokBeta && tokBeta.length >= 6);
+    assert.notEqual(tokAlpha, tokBeta, 'Every class MUST have a strictly distinct QR token');
+    assert.equal(libClassAlpha.json.parent_link.token, tokAlpha, 'Librarian sees exact same class QR token');
+
+    // Public QR page HTML route works directly (SPA fallback) and app-qr returns valid matrix
+    const pageHtml = await fetch(`${baseUrl}/lapor/${encodeURIComponent(tokAlpha)}`);
+    assert.equal(pageHtml.status, 200);
+    const qrMatrixRes = await request(`/api/auth/app-qr?url=${encodeURIComponent(`${baseUrl}/lapor/${tokAlpha}`)}`);
+    assert.equal(qrMatrixRes.status, 200);
+    assert.ok(qrMatrixRes.json.size > 0 && Array.isArray(qrMatrixRes.json.modules));
+
+    // Public parent portal GET loads ONLY class roster for tokAlpha (no Nadia/Reno cross-leakage)
+    const pubAlpha = await request(`/api/public/parent-report/${encodeURIComponent(tokAlpha)}`);
+    assert.equal(pubAlpha.status, 200);
+    assert.equal(pubAlpha.json.class_name, '1 Alpha');
+    assert.equal(pubAlpha.json.students.length, 1);
+    assert.equal(pubAlpha.json.students[0].full_name, 'Nadia Alpha');
+
+    // Submitting 1 Beta student against 1 Alpha token must fail cleanly (404)
+    const crossClassTry = await request(`/api/public/parent-report/${encodeURIComponent(tokAlpha)}`, {
+      method: 'POST',
+      body: { student_id: betaStuId, parent_name: 'Mama Reno', book_title: 'Test Cross', pages_read: 10 },
+    });
+    assert.equal(crossClassTry.status, 404);
+
+    // Valid public parent submission (no auth, no PIN) auto-records points & appears in Teacher + Librarian + Excel
+    const submitRes = await request(`/api/public/parent-report/${encodeURIComponent(tokAlpha)}`, {
+      method: 'POST',
+      body: {
+        student_id: alphaStuId,
+        parent_name: 'Bunda Nadia',
+        book_title: 'Kelinci Pemberani',
+        book_author: 'Clara Ng',
+        pages_read: 24,
+        finished: true,
+        mood_reaction: '🤩',
+        reflection: 'Membaca lancar sebelum tidur!',
+      },
+    });
+    assert.equal(submitRes.status, 201);
+    assert.equal(submitRes.json.points_breakdown.total_earned, 49);
+    assert.equal(submitRes.json.stats.points, 49);
+
+    // Double-tap within 15s deduplicates safely
+    const dupRes = await request(`/api/public/parent-report/${encodeURIComponent(tokAlpha)}`, {
+      method: 'POST',
+      body: {
+        student_id: alphaStuId,
+        parent_name: 'Bunda Nadia',
+        book_title: 'Kelinci Pemberani',
+        pages_read: 24,
+        finished: true,
+      },
+    });
+    assert.equal(dupRes.status, 200);
+    assert.equal(dupRes.json.deduplicated, true);
+
+    // Teacher sees report inside dedicated parent_reports array & Librarian sees it in overview & Excel
+    const [t1DashAfter, libOvAfter] = await Promise.all([
+      request('/api/teacher/dashboard', { cookie: t1Cookie }),
+      request('/api/librarian/overview', { cookie: indiraCookie }),
+    ]);
+    assert.equal(t1DashAfter.json.parent_reports.length, 1);
+    assert.equal(t1DashAfter.json.parent_reports[0].logged_by_parent, 'Bunda Nadia');
+    assert.ok(
+      libOvAfter.json.recent_logs.some(
+        (l) => l.activity_mode === 'parent_report' && l.logged_by_parent === 'Bunda Nadia'
+      )
+    );
+
+    const xlsxRes = await fetch(`${baseUrl}/api/librarian/export.xlsx`, {
+      headers: { Cookie: indiraCookie },
+    });
+    assert.equal(xlsxRes.status, 200);
+    const ExcelJS = require('exceljs');
+    const wbCheck = new ExcelJS.Workbook();
+    await wbCheck.xlsx.load(Buffer.from(await xlsxRes.arrayBuffer()));
+    const logSheet = wbCheck.getWorksheet('Jurnal Bacaan Lengkap');
+    assert.equal(logSheet.getRow(2).getCell(8).value, 'Laporan Orang Tua (Bunda Nadia)');
+
+    // Teacher can edit and delete a parent report cleanly (reverting points on delete)
+    const prId = t1DashAfter.json.parent_reports[0].id;
+    const editPr = await request(`/api/teacher/parent-reports/${prId}`, {
+      method: 'PATCH',
+      cookie: t1Cookie,
+      body: { pages_read: 18, finished: false },
+    });
+    assert.equal(editPr.status, 200);
+    assert.equal(editPr.json.report.pages_read, 18);
+
+    const delPr = await request(`/api/teacher/parent-reports/${prId}`, {
+      method: 'DELETE',
+      cookie: t1Cookie,
+    });
+    assert.equal(delPr.status, 200);
+    const stuAfterDel = await request(`/api/teacher/students/${alphaStuId}`, { cookie: t1Cookie });
+    assert.equal(stuAfterDel.json.stats.points, 0);
+
+    // Teacher resetting QR issues new token & invalidates old token immediately
+    const resetRes = await request('/api/teacher/parent-link/reset', { method: 'POST', cookie: t1Cookie });
+    assert.equal(resetRes.status, 200);
+    const nextTok = resetRes.json.parent_link.token;
+    assert.notEqual(nextTok, tokAlpha);
+    const oldTokGet = await request(`/api/public/parent-report/${encodeURIComponent(tokAlpha)}`);
+    assert.equal(oldTokGet.status, 404);
+    const newTokGet = await request(`/api/public/parent-report/${encodeURIComponent(nextTok)}`);
+    assert.equal(newTokGet.status, 200);
+
+    await db.close();
+  } finally {
     server.close();
   }
 });

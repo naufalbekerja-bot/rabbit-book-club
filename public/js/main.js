@@ -40,13 +40,29 @@
     }
   });
 
+  function extractLaporToken() {
+    try {
+      const m = String(window.location.pathname || '').match(/^\/lapor\/([a-zA-Z0-9_-]{4,80})\/?$/);
+      if (m) return m[1];
+      const sp = new URLSearchParams(window.location.search || '');
+      const q = String(sp.get('lapor') || '').trim();
+      if (/^[a-zA-Z0-9_-]{4,80}$/.test(q)) return q;
+    } catch {
+      // ignore
+    }
+    return '';
+  }
+
   async function boot() {
     try {
-      const [info, me] = await Promise.all([
-        apiFetch('/api/auth/club-info'),
-        apiFetch('/api/auth/me'),
-      ]);
+      const info = await apiFetch('/api/auth/club-info');
       clubInfo = info;
+      const laporToken = extractLaporToken();
+      if (laporToken && window.RabbitParentPortalView) {
+        window.RabbitParentPortalView.render(appRoot, laporToken, clubInfo);
+        return;
+      }
+      const me = await apiFetch('/api/auth/me');
       renderForUser(me.user);
     } catch (err) {
       showToast(err.message || t('toast_connect_err'), true);

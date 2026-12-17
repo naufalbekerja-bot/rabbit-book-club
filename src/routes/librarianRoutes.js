@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const ExcelJS = require('exceljs');
 const { hashPassword } = require('../auth');
-const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts, canSeeDemoData } = require('../db');
+const { AVATAR_COLORS, getSetting, setSetting, ensureDemoDataset, todayISO, validateImageDataUrl, recordActivity, attachSocialToPosts, canSeeDemoData, ensureClassParentLink } = require('../db');
 const { sendPushToUsers } = require('../pushService');
 const { computeStudentStats, computeStatsForUsers, shiftDateISO, getUserMedalsMap } = require('../stats');
 const { generateClubExcelBuffer } = require('../excelReport');
@@ -1039,7 +1039,9 @@ function createLibrarianRoutes(db, authMiddleware) {
       ),
       db.all(
         `SELECT c.*, (SELECT COUNT(*) FROM cart_books cb WHERE cb.cart_id = c.id) AS book_count
-         FROM book_carts c ORDER BY c.id ASC`
+         FROM book_carts c
+         ${showDemo ? '' : 'WHERE COALESCE(c.is_demo, 0) = 0'}
+         ORDER BY c.id ASC`
       ),
     ]);
 
@@ -1224,11 +1226,13 @@ function createLibrarianRoutes(db, authMiddleware) {
     if (!name || !assigned_class) {
       return res.status(400).json({ error: 'Cart name and assigned class are required.' });
     }
+    const isDemo = canSeeDemoData(req.user) ? 1 : 0;
     const resIns = await db.run(
-      'INSERT INTO book_carts (name, assigned_class, notes) VALUES (?, ?, ?)',
+      'INSERT INTO book_carts (name, assigned_class, notes, is_demo) VALUES (?, ?, ?, ?)',
       name,
       assigned_class,
-      notes
+      notes,
+      isDemo
     );
     const cart = await db.get('SELECT * FROM book_carts WHERE id = ?', resIns.lastInsertRowid);
     return res.status(201).json({ cart });
@@ -1755,7 +1759,7 @@ function createLibrarianRoutes(db, authMiddleware) {
       db.all(
         `SELECT c.*, (SELECT COUNT(*) FROM cart_books cb WHERE cb.cart_id = c.id) AS book_count
          FROM book_carts c
-         WHERE LOWER(TRIM(c.assigned_class)) = LOWER(?)
+         WHERE LOWER(TRIM(c.assigned_class)) = LOWER(?) ${showDemo ? '' : 'AND COALESCE(c.is_demo, 0) = 0'}
          ORDER BY c.id ASC`,
         rawClass
       ),
@@ -1842,6 +1846,17 @@ function createLibrarianRoutes(db, authMiddleware) {
        ORDER BY full_name ASC`
     );
 
+    const hasDemoEntity = await db.get(
+      `SELECT 1 AS hit FROM users
+       WHERE LOWER(TRIM(grade_class)) = LOWER(?) AND COALESCE(is_demo, 0) = 1
+       LIMIT 1`,
+      canonicalName
+    );
+    const parentLinkDemoFlag = showDemo && hasDemoEntity ? 1 : 0;
+    const parentLink = isElementary
+      ? await ensureClassParentLink(db, canonicalName, parentLinkDemoFlag)
+      : null;
+
     return res.json({
       grade_class: canonicalName,
       is_elementary: isElementary,
@@ -1852,6 +1867,40 @@ function createLibrarianRoutes(db, authMiddleware) {
       library_visits: libraryVisits,
       students,
       recent_logs: recentLogs,
+      parent_link: parentLink
+        ? {
+            grade_class: parentLink.grade_class,
+            token: parentLink.token,
+            is_active: Number(parentLink.is_active) !== 0,
+            url_path: `/lapor/${parentLink.token}`,
+          }
+        : null,
+    });
+  });
+
+  router.post('/classes/:gradeClass/parent-link/reset', async (req, res) => {
+    const rawClass = decodeURIComponent(req.params.gradeClass || '').trim();
+    if (!rawClass) {
+      return res.status(400).json({ error: 'Class name is required.' });
+    }
+    const showDemo = canSeeDemoData(req.user);
+    const hasDemoEntity = await db.get(
+      `SELECT 1 AS hit FROM users
+       WHERE LOWER(TRIM(grade_class)) = LOWER(?) AND COALESCE(is_demo, 0) = 1
+       LIMIT 1`,
+      rawClass
+    );
+    const demoFlag = showDemo && hasDemoEntity ? 1 : 0;
+    const link = await ensureClassParentLink(db, rawClass, demoFlag, { reset: true });
+    return res.json({
+      parent_link: link
+        ? {
+            grade_class: link.grade_class,
+            token: link.token,
+            is_active: Number(link.is_active) !== 0,
+            url_path: `/lapor/${link.token}`,
+          }
+        : null,
     });
   });
 

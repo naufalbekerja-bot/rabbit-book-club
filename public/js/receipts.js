@@ -1,7 +1,19 @@
 (() => {
   const { openModal, showToast } = window.RabbitUI;
   let cachedAppQr = null;
+  const cachedQrByUrl = new Map();
   const cachedTintedRabbits = new Map();
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
 
   async function loadTintedRabbitCanvas(rgb = [196, 30, 36]) {
     const key = rgb.join(',');
@@ -60,21 +72,264 @@
     return loadTintedRabbitCanvas([252, 76, 2]);
   }
 
-  async function loadAppQrMatrix() {
-    if (cachedAppQr) return cachedAppQr;
+  async function loadQrMatrixForUrl(targetUrl) {
+    const url = String(targetUrl || '').trim();
+    if (!url) return null;
+    if (cachedQrByUrl.has(url)) return cachedQrByUrl.get(url);
     try {
-      const origin = window.location && window.location.origin ? window.location.origin : 'https://rabbit-book-club.vercel.app';
-      const res = await fetch(`/api/auth/app-qr?url=${encodeURIComponent(origin)}`);
+      const res = await fetch(`/api/auth/app-qr?url=${encodeURIComponent(url)}`);
       if (!res.ok) return null;
       const data = await res.json();
       if (data && data.size && Array.isArray(data.modules)) {
-        cachedAppQr = data;
-        return cachedAppQr;
+        cachedQrByUrl.set(url, data);
+        return data;
       }
     } catch {
       // ignore fallback
     }
     return null;
+  }
+
+  async function loadAppQrMatrix() {
+    if (cachedAppQr) return cachedAppQr;
+    const origin = window.location && window.location.origin ? window.location.origin : 'https://rabbit-book-club.vercel.app';
+    cachedAppQr = await loadQrMatrixForUrl(origin);
+    return cachedAppQr;
+  }
+
+  async function renderQrToCanvas(canvas, qrUrl, ink = '#0E6042', paper = '#FFFFFF') {
+    if (!canvas || !qrUrl) return false;
+    const qrData = await loadQrMatrixForUrl(qrUrl);
+    if (!qrData) return false;
+    const sizePx = canvas.width || 240;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, sizePx, sizePx);
+    drawQrCode(ctx, qrData, 0, 0, sizePx, ink, paper);
+    return true;
+  }
+
+  function rrPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  async function downloadClassQrPoster({
+    className = '1 Bintang',
+    teacherName = '',
+    schoolName = 'Labschool Cibubur',
+    qrUrl = '',
+    fileName = '',
+  } = {}) {
+    if (document.fonts && document.fonts.load) {
+      await Promise.race([
+        Promise.all([
+          document.fonts.load('500 20px "Montserrat"'),
+          document.fonts.load('800 46px "Montserrat"'),
+        ]).catch(() => {}),
+        new Promise((r) => setTimeout(r, 700)),
+      ]);
+    }
+    const W = 1080;
+    const H = 1440;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    const [qrData, logoImg] = await Promise.all([
+      loadQrMatrixForUrl(qrUrl),
+      loadImg('/assets/rabbit-logo.png'),
+    ]);
+
+    // Sage background
+    ctx.fillStyle = '#F6FAF7';
+    ctx.fillRect(0, 0, W, H);
+
+    // Top Emerald Hero Gradient (0..520)
+    const heroH = 520;
+    const grad = ctx.createLinearGradient(0, 0, W, heroH);
+    grad.addColorStop(0, '#093D2A');
+    grad.addColorStop(0.55, '#0E6042');
+    grad.addColorStop(1, '#147A55');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, heroH);
+
+    // Subtle decorative circles clipped inside hero banner
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, heroH);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.beginPath();
+    ctx.arc(W - 60, 70, 180, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(217,107,39,0.18)';
+    ctx.beginPath();
+    ctx.arc(80, heroH - 40, 150, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Brand Pill
+    rrPath(ctx, 270, 44, 540, 72, 36);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    rrPath(ctx, 290, 56, 48, 48, 12);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    if (logoImg) {
+      ctx.drawImage(logoImg, 295, 61, 38, 38);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 20px "Montserrat", sans-serif';
+    ctx.fillText('Rabbit · Reading Habit Activity', 354, 78);
+    ctx.fillStyle = '#D8EFE3';
+    ctx.font = '600 14px "Montserrat", sans-serif';
+    ctx.fillText(`Perpustakaan SD ${schoolName}`, 354, 100);
+
+    // Hero Headline
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 46px "Montserrat", sans-serif';
+    ctx.fillText('Yuk, Catat Bacaan Ananda', W / 2, 182);
+    ctx.fillText('dari Rumah!', W / 2, 238);
+
+    ctx.fillStyle = '#E2F4EA';
+    ctx.font = '500 20px "Montserrat", sans-serif';
+    ctx.fillText('Cukup scan QR di bawah ini dari HP Ayah/Bunda setiap selesai', W / 2, 286);
+    ctx.fillText('menemani anak membaca — tanpa login dan tanpa PIN.', W / 2, 316);
+
+    // Orange Class Badge
+    const classLine = teacherName
+      ? `KELAS ${String(className).toUpperCase()} · ${teacherName.toUpperCase()}`
+      : `KELAS ${String(className).toUpperCase()}`;
+    const badgeW = Math.min(860, Math.max(460, classLine.length * 14 + 70));
+    rrPath(ctx, (W - badgeW) / 2, 348, badgeW, 54, 27);
+    ctx.fillStyle = '#D96B27';
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 19px "Montserrat", sans-serif';
+    ctx.fillText(classLine, W / 2, 382);
+
+    // Center White Card containing QR
+    const cardX = 130;
+    const cardY = 438;
+    const cardW = 820;
+    const cardH = 576;
+    ctx.save();
+    ctx.shadowColor = 'rgba(14, 96, 66, 0.14)';
+    ctx.shadowBlur = 32;
+    ctx.shadowOffsetY = 14;
+    rrPath(ctx, cardX, cardY, cardW, cardH, 32);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.restore();
+    rrPath(ctx, cardX, cardY, cardW, cardH, 32);
+    ctx.strokeStyle = '#C5DFD0';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Inner QR Border Frame
+    const frameS = 404;
+    const frameX = (W - frameS) / 2;
+    const frameY = cardY + 34;
+    rrPath(ctx, frameX, frameY, frameS, frameS, 24);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.strokeStyle = '#147A55';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    if (qrData) {
+      drawQrCode(ctx, qrData, frameX + 22, frameY + 22, frameS - 44, '#0E6042', '#FFFFFF');
+    }
+
+    // Scan CTA pill
+    rrPath(ctx, 290, frameY + frameS + 22, 500, 44, 22);
+    ctx.fillStyle = '#EAF5F0';
+    ctx.fill();
+    ctx.strokeStyle = '#C5DFD0';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#0E6042';
+    ctx.font = '800 18px "Montserrat", sans-serif';
+    ctx.fillText('SCAN QR CODE INI DARI KAMERA / WA', W / 2, frameY + frameS + 50);
+
+    // Fallback URL line
+    ctx.fillStyle = '#55695E';
+    ctx.font = '600 14px "Montserrat", sans-serif';
+    ctx.fillText(`Atau buka: ${qrUrl}`, W / 2, frameY + frameS + 92);
+
+    // 3 Easy Steps Row
+    ctx.fillStyle = '#0E6042';
+    ctx.font = '800 16px "Montserrat", sans-serif';
+    ctx.fillText('HANYA 3 LANGKAH MUDAH (±25 DETIK)', W / 2, 1068);
+
+    const stepCards = [
+      { n: '1', title: 'Scan QR Kelas', body1: 'Arahkan kamera HP ke QR.', body2: 'Langsung masuk form kelas.', col: '#147A55' },
+      { n: '2', title: 'Pilih Nama & Buku', body1: 'Pilih nama Ananda, tulis', body2: 'judul buku & halaman.', col: '#147A55' },
+      { n: '3', title: 'Kirim & Unduh Struk', body1: 'Poin otomatis masuk dan', body2: 'Struk/Strava siap unduh!', col: '#D96B27' },
+    ];
+    stepCards.forEach((sc, idx) => {
+      const sx = 64 + idx * 324;
+      const sy = 1094;
+      const sw = 304;
+      const sh = 244;
+      rrPath(ctx, sx, sy, sw, sh, 20);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#DCE8E1';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(sx + sw / 2, sy + 46, 23, 0, Math.PI * 2);
+      ctx.fillStyle = sc.col;
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 20px "Montserrat", sans-serif';
+      ctx.fillText(sc.n, sx + sw / 2, sy + 53);
+
+      ctx.fillStyle = '#11261C';
+      ctx.font = '800 17px "Montserrat", sans-serif';
+      ctx.fillText(sc.title, sx + sw / 2, sy + 104);
+
+      ctx.fillStyle = '#55695E';
+      ctx.font = '500 14px "Montserrat", sans-serif';
+      ctx.fillText(sc.body1, sx + sw / 2, sy + 142);
+      ctx.fillText(sc.body2, sx + sw / 2, sy + 166);
+    });
+
+    // Footer Strip
+    ctx.fillStyle = '#0E6042';
+    ctx.fillRect(0, H - 62, W, 62);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 14px "Montserrat", sans-serif';
+    ctx.fillText(`Perpustakaan ${schoolName} · Program Membaca SD`, 64, H - 26);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#D8EFE3';
+    ctx.fillText(`Otomatis Terhubung ke Kelas ${className} ✓`, W - 64, H - 26);
+
+    const blob = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+    if (!blob) return false;
+    const slug = String(className || 'kelas').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadBlob(blob, fileName || `poster-qr-${slug}.png`);
+    return true;
   }
 
   const THEMES = {
@@ -1719,17 +1974,6 @@
           return `rabbit-receipt-${suffix}${currentTheme === 'strava' ? '-strava' : ''}.png`;
         };
 
-        const downloadBlob = (blob, filename) => {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1500);
-        };
-
         const getReadyBlob = async () => {
           const activeKey = `${currentTheme}:${spec.month || ''}:${spec.book?.id || ''}`;
           if (cachedBlob && cachedBlobKey === activeKey) return cachedBlob;
@@ -1782,5 +2026,7 @@
     renderStarPickerMarkup,
     bindStarPicker,
     renderStarString,
+    renderQrToCanvas,
+    downloadClassQrPoster,
   };
 })();
