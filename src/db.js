@@ -90,7 +90,7 @@ function createSqliteAdapter(dbPath) {
   };
 }
 
-const DB_SCHEMA_VERSION = '20261215-3';
+const DB_SCHEMA_VERSION = '20261215-4';
 
 function createPostgresAdapter(connectionString) {
   const { Pool } = require('pg');
@@ -210,6 +210,7 @@ async function initSqliteSchema(db) {
       logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       activity_mode TEXT NOT NULL DEFAULT 'self',
       mood_reaction TEXT NOT NULL DEFAULT '',
+      duration_seconds INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -515,6 +516,9 @@ async function initSqliteSchema(db) {
   if (!(await hasCol('users', 'yearly_goal_books'))) {
     await db.exec('ALTER TABLE users ADD COLUMN yearly_goal_books INTEGER NOT NULL DEFAULT 24;');
   }
+  if (!(await hasCol('reading_logs', 'duration_seconds'))) {
+    await db.exec('ALTER TABLE reading_logs ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 0;');
+  }
 }
 
 async function initPostgresSchema(db) {
@@ -585,6 +589,7 @@ async function initPostgresSchema(db) {
       logged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       activity_mode TEXT NOT NULL DEFAULT 'self',
       mood_reaction TEXT NOT NULL DEFAULT '',
+      duration_seconds INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
     );
 
@@ -785,6 +790,7 @@ async function initPostgresSchema(db) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS weekly_goal_pages INTEGER NOT NULL DEFAULT 100;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_goal_books INTEGER NOT NULL DEFAULT 2;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS yearly_goal_books INTEGER NOT NULL DEFAULT 24;
+    ALTER TABLE reading_logs ADD COLUMN IF NOT EXISTS duration_seconds INTEGER NOT NULL DEFAULT 0;
     UPDATE books SET rating = CASE WHEN (id % 3) = 0 THEN 4 ELSE 5 END WHERE status = 'finished' AND rating = 0;
   `);
 }

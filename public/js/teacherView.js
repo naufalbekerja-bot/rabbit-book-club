@@ -48,6 +48,9 @@ window.RabbitTeacherView = (() => {
     bindMobileSettingsView,
     renderCollapseCard,
     bindCollapseCards,
+    openFocusReadSetupModal,
+    resumeFocusSessionIfActive,
+    formatReadableDuration,
   } = window.RabbitUI;
   const { t, translateTag, translateDay } = window.RabbitI18n;
 
@@ -721,6 +724,10 @@ window.RabbitTeacherView = (() => {
                 <div class="kpi-value">${detail.stats.total_logs}</div>
               </div>
               <div class="card kpi-card">
+                <div class="kpi-label">${escapeHtml(t('kpi_total_points'))}</div>
+                <div class="kpi-value">${detail.stats.points || 0}</div>
+              </div>
+              <div class="card kpi-card">
                 <div class="kpi-label">${escapeHtml(t('kpi_streak_short'))}</div>
                 <div class="kpi-value">${detail.stats.streak_days}d</div>
               </div>
@@ -972,13 +979,14 @@ window.RabbitTeacherView = (() => {
       });
     }
 
-    function openPersonalLogModal(preselectedBookId = null) {
+    function openPersonalLogModal(preselectedBookId = null, opts = {}) {
       const myBooks = data.my_books || [];
       if (!myBooks.length) {
         showToast(t('toast_need_book_first'), true);
         openPersonalBookModal();
         return;
       }
+      const focusDurationSeconds = Math.max(0, Math.round(Number(opts?.durationSeconds) || 0));
       const defaultBook =
         myBooks.find((b) => b.id === preselectedBookId) ||
         myBooks.find((b) => b.status === 'reading') ||
@@ -989,6 +997,11 @@ window.RabbitTeacherView = (() => {
         bodyHtml: `
           <form id="t-plog-form" class="form-grid">
             <div id="tpl-err" class="form-error" style="display:none"></div>
+            ${
+              focusDurationSeconds > 0
+                ? `<div class="focus-duration-badge">${svgIcon('bookOpen', 14)} <span>${escapeHtml(t('focus_logged_duration', { label: formatReadableDuration(focusDurationSeconds) }))}</span></div>`
+                : ''
+            }
             <div class="field">
               <label for="tpl-book">${escapeHtml(t('lbl_book'))}</label>
               <select id="tpl-book" class="select">
@@ -1063,6 +1076,7 @@ window.RabbitTeacherView = (() => {
                   tag: body.querySelector('#tpl-tag').value,
                   reflection: body.querySelector('#tpl-reflection').value,
                   rating: tplStarCtrl.getRating(),
+                  duration_seconds: focusDurationSeconds,
                 },
               });
               if (willFinish) {
@@ -1242,7 +1256,7 @@ window.RabbitTeacherView = (() => {
                   ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
                   <div class="rail-mini-info">
                     <strong>${escapeHtml(r.full_name)} ${renderMedalBadge(r.medal, 'sm')}</strong>
-                    <small>${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</small>
+                    <small>${escapeHtml(t('rank_unit_points', { count: r.points || 0 }))} · ${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</small>
                   </div>
                 </div>
               `
@@ -1269,7 +1283,7 @@ window.RabbitTeacherView = (() => {
                 ${svgIcon('edit', 18)} <span>${escapeHtml(t('m_menu_t_checkin'))}</span>
               </button>
               <button type="button" class="btn btn-secondary" id="m-fab-t-personal" style="justify-content:flex-start;padding:13px 16px;">
-                ${svgIcon('bookOpen', 18)} <span>${escapeHtml(t('btn_log_reading'))}</span>
+                ${svgIcon('bookOpen', 18)} <span>${escapeHtml(t('focus_opt_timer_title'))}</span>
               </button>
             </div>
           `,
@@ -1286,7 +1300,12 @@ window.RabbitTeacherView = (() => {
             });
             body.querySelector('#m-fab-t-personal')?.addEventListener('click', () => {
               close();
-              openPersonalLogModal();
+              openFocusReadSetupModal({
+                user,
+                books: data.my_books || [],
+                onDirectLog: () => openPersonalLogModal(),
+                onComplete: ({ bookId, durationSeconds }) => openPersonalLogModal(bookId, { durationSeconds }),
+              });
             });
           },
         });
@@ -1340,6 +1359,7 @@ window.RabbitTeacherView = (() => {
                               ? `${escapeHtml(s.latest_log.mood_reaction || '📖')} ${escapeHtml(s.latest_log.book_title)}`
                               : escapeHtml(t('t_not_logged_yet'))
                           }
+                          · <strong>${escapeHtml(t('rank_unit_points', { count: s.stats.points || 0 }))}</strong>
                         </div>
                       </div>
                       <span class="badge ${s.logged_today ? 'badge-success' : 'badge-neutral'}">
@@ -1938,6 +1958,7 @@ window.RabbitTeacherView = (() => {
                         </div>
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                           <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.78rem;">
+                            <span class="badge badge-orange">${svgIcon('award', 12)} ${escapeHtml(t('rank_unit_points', { count: s.stats.points || 0 }))}</span>
                             <span class="badge badge-green">${s.stats.books_finished} ${escapeHtml(t('th_finished'))}</span>
                             <span class="badge badge-neutral">${s.stats.total_pages_logged} ${escapeHtml(t('unit_pages'))}</span>
                           </div>
@@ -1955,6 +1976,7 @@ window.RabbitTeacherView = (() => {
                     <tr>
                       <th>${escapeHtml(t('th_student'))}</th>
                       <th>${escapeHtml(t('t_th_latest_book'))}</th>
+                      <th>${escapeHtml(t('kpi_total_points'))}</th>
                       <th>${escapeHtml(t('th_finished'))}</th>
                       <th>${escapeHtml(t('kpi_total_pages'))}</th>
                       <th>${escapeHtml(t('th_last_log'))}</th>
@@ -1973,6 +1995,7 @@ window.RabbitTeacherView = (() => {
                           </div>
                         </td>
                         <td>${s.latest_log ? `${escapeHtml(s.latest_log.mood_reaction || '')} ${escapeHtml(s.latest_log.book_title)}` : '-'}</td>
+                        <td><span class="badge badge-green">${svgIcon('award', 13)} ${s.stats.points || 0}</span></td>
                         <td><strong>${s.stats.books_finished}</strong></td>
                         <td><strong>${s.stats.total_pages_logged}</strong></td>
                         <td>${s.stats.last_log_date ? escapeHtml(formatDate(s.stats.last_log_date)) : escapeHtml(t('never'))}</td>
@@ -2099,6 +2122,7 @@ window.RabbitTeacherView = (() => {
                           <div style="font-weight:700;">${escapeHtml(r.full_name)} ${renderMedalBadge(r.medal, 'sm')}</div>
                           <div style="font-size:0.82rem;color:var(--text-muted);">${escapeHtml(t('t_wall_reader_stats', { logs: r.total_logs, pages: r.total_pages_logged }))}</div>
                         </div>
+                        <span class="badge badge-green">${svgIcon('award', 13)} ${escapeHtml(t('rank_unit_points', { count: r.points || 0 }))}</span>
                       </div>
                     `;
                       })
@@ -2879,7 +2903,14 @@ window.RabbitTeacherView = (() => {
       }
     }
 
-    load().catch((err) => showToast(err.message, true));
+    load()
+      .then(() => {
+        resumeFocusSessionIfActive({
+          user,
+          onComplete: ({ bookId, durationSeconds }) => openPersonalLogModal(bookId, { durationSeconds }),
+        });
+      })
+      .catch((err) => showToast(err.message, true));
   }
 
   return { render };

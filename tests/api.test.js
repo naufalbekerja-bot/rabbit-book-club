@@ -1588,6 +1588,8 @@ test('Personal reading targets (daily/weekly pages, monthly/yearly books) for St
     assert.equal(tDash.json.class_target.is_configured, true);
     assert.equal(tDash.json.class_target.weekly_goal_pages, 75);
     assert.ok(tDash.json.class_target_summary && tDash.json.class_target_summary.total_students >= 1);
+    assert.ok(tDash.json.students.length >= 1 && typeof tDash.json.students[0].stats.points === 'number');
+    assert.ok(tDash.json.appreciation.top_readers.length >= 1 && typeof tDash.json.appreciation.top_readers[0].points === 'number');
 
     // Student registered in 1 Bintang sees teacher's class_target on dashboard
     const sdStu = await request('/api/auth/register', {
@@ -1729,6 +1731,26 @@ test('Web Push VAPID provisioning, subscription validation, targeted dispatch, a
     });
     assert.equal(delSub.status, 200);
     assert.equal(delSub.json.deleted, 1);
+
+    // Verify reading_logs.duration_seconds saves & aggregates into stats.duration_seconds_this_month
+    const focusBook = await request('/api/student/books', {
+      method: 'POST',
+      cookie: s1Cookie,
+      body: { title: 'Bumi Fokus', total_pages: 300, current_page: 20, status: 'reading', duration_seconds: 1850 },
+    });
+    assert.equal(focusBook.status, 201);
+    assert.equal(focusBook.json.initial_log.duration_seconds, 1850);
+
+    const focusCont = await request('/api/student/logs', {
+      method: 'POST',
+      cookie: s1Cookie,
+      body: { book_id: focusBook.json.book.id, page_to: 55, reflection: 'Fokus tanpa gangguan', duration_seconds: 900 },
+    });
+    assert.equal(focusCont.status, 201);
+    assert.equal(focusCont.json.log.duration_seconds, 900);
+
+    const s1FocusDash = await request('/api/student/dashboard', { cookie: s1Cookie });
+    assert.equal(s1FocusDash.json.stats.duration_seconds_this_month, 2750);
 
     await db.close();
   } finally {

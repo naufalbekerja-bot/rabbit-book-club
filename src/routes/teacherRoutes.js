@@ -257,7 +257,7 @@ function createTeacherRoutes(db, authMiddleware) {
     }));
 
     const topReaders = [...studentRosterWithMedals]
-      .sort((a, b) => b.stats.total_logs - a.stats.total_logs || b.stats.total_pages_logged - a.stats.total_pages_logged)
+      .sort((a, b) => (b.stats.points || 0) - (a.stats.points || 0) || b.stats.total_pages_logged - a.stats.total_pages_logged)
       .slice(0, 5)
       .map((s) => ({
         id: s.id,
@@ -265,6 +265,7 @@ function createTeacherRoutes(db, authMiddleware) {
         avatar_color: s.avatar_color,
         avatar_image: s.avatar_image || '',
         medal: s.medal || null,
+        points: s.stats.points || 0,
         total_logs: s.stats.total_logs,
         books_finished: s.stats.books_finished,
         total_pages_logged: s.stats.total_pages_logged,

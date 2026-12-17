@@ -1,10 +1,11 @@
 (() => {
   const { openModal, showToast } = window.RabbitUI;
   let cachedAppQr = null;
-  let cachedRedRabbitStamp = null;
+  const cachedTintedRabbits = new Map();
 
-  async function loadRedRabbitStampCanvas() {
-    if (cachedRedRabbitStamp) return cachedRedRabbitStamp;
+  async function loadTintedRabbitCanvas(rgb = [196, 30, 36]) {
+    const key = rgb.join(',');
+    if (cachedTintedRabbits.has(key)) return cachedTintedRabbits.get(key);
     const img = await loadImg('/assets/rabbit-logo.png');
     if (!img) return null;
     try {
@@ -21,43 +22,42 @@
       const d = imgData.data;
 
       for (let i = 0; i < d.length; i += 4) {
-        const pyIdx = Math.floor((i / 4) / sw);
+        const pyIdx = Math.floor(i / 4 / sw);
         const r = d[i];
         const g = d[i + 1];
         const b = d[i + 2];
         const a = d[i + 3];
-        if (a < 20) {
+        if (a < 20 || (r > 236 && g > 236 && b > 236)) {
           d[i + 3] = 0;
           continue;
         }
-        // Strip pure white / near-white fur & backdrop
-        if (r > 236 && g > 236 && b > 236) {
-          d[i + 3] = 0;
-          continue;
-        }
-        // Strip bright lime halo & bookmark in top illustration (preserve i-dot on "Rabbit" text below y=388)
         const isLime = g > 170 && r > 145 && b < 130;
         if (isLime && sy + pyIdx < 388) {
           d[i + 3] = 0;
           continue;
         }
         const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-        // Map darker navy/blue ink cleanly to crisp crimson red stamp ink (#C41E24)
-        const strength = isLime
-          ? 235
-          : Math.min(255, Math.max(70, Math.round((255 - luma) * 1.45)));
-        d[i] = 196;
-        d[i + 1] = 30;
-        d[i + 2] = 36;
+        const strength = isLime ? 235 : Math.min(255, Math.max(70, Math.round((255 - luma) * 1.45)));
+        d[i] = rgb[0];
+        d[i + 1] = rgb[1];
+        d[i + 2] = rgb[2];
         d[i + 3] = Math.round((a / 255) * strength);
       }
 
       tctx.putImageData(imgData, 0, 0);
-      cachedRedRabbitStamp = c;
-      return cachedRedRabbitStamp;
+      cachedTintedRabbits.set(key, c);
+      return c;
     } catch {
       return null;
     }
+  }
+
+  function loadRedRabbitStampCanvas() {
+    return loadTintedRabbitCanvas([196, 30, 36]);
+  }
+
+  function loadOrangeRabbitCanvas() {
+    return loadTintedRabbitCanvas([252, 76, 2]);
   }
 
   async function loadAppQrMatrix() {
@@ -355,6 +355,30 @@
     ctx.restore();
   }
 
+  function formatStravaDuration(totalSec) {
+    const s = Math.max(0, Math.round(Number(totalSec) || 0));
+    if (s <= 0) return '';
+    if (s < 60) return `${s}s`;
+    const mins = Math.floor(s / 60);
+    const remSec = s % 60;
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hrs > 0) {
+      return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+    }
+    if (mins < 10 && remSec > 0) {
+      return `${mins}m ${remSec}s`;
+    }
+    return `${mins}m`;
+  }
+
+  function formatMonthHeadingEnglish(ym) {
+    const [y, m] = String(ym || '').split('-').map(Number);
+    if (!y || !m) return String(ym || '').toUpperCase();
+    const d = new Date(y, m - 1, 1);
+    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toUpperCase();
+  }
+
   function computeBookReceiptMetrics(book, logs, stats) {
     const bookLogs = (logs || [])
       .filter((l) => Number(l.book_id) === Number(book.id))
@@ -405,6 +429,7 @@
       estFinish,
       lastSessionPages: latestLog ? Number(latestLog.pages_read) || 0 : curPages,
       streakDays: Number(stats && stats.streak_days) || 0,
+      totalDurationSec: bookLogs.reduce((sum, l) => sum + (Number(l.duration_seconds) || 0), 0),
       quoteText: quoteLog ? quoteLog.reflection : '',
       quotePage: quoteLog ? quoteLog.page_to : null,
       tags,
@@ -497,12 +522,172 @@
       bestDayPages,
       activeDays: byDate.size,
       longestStreak: Number(stats && stats.streak_days) || byDate.size,
+      totalDurationSec: monthLogs.reduce((sum, l) => sum + (Number(l.duration_seconds) || 0), 0),
       topTag,
       bookOfMonth,
     };
   }
 
+  function drawStravaOrangeBookIcon(ctx, cx, cy, size = 128, color = '#FC4C02') {
+    const w = size;
+    const h = size * 0.78;
+    const x = cx - w / 2;
+    const y = cy - h / 2;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 8.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Left page contour
+    ctx.beginPath();
+    ctx.moveTo(cx, y + 14);
+    ctx.bezierCurveTo(cx - w * 0.16, y + 2, cx - w * 0.36, y + 2, x + 6, y + 14);
+    ctx.lineTo(x + 6, y + h - 8);
+    ctx.bezierCurveTo(cx - w * 0.36, y + h - 20, cx - w * 0.16, y + h - 18, cx, y + h - 4);
+    ctx.stroke();
+
+    // Right page contour
+    ctx.beginPath();
+    ctx.moveTo(cx, y + 14);
+    ctx.bezierCurveTo(cx + w * 0.16, y + 2, cx + w * 0.36, y + 2, x + w - 6, y + 14);
+    ctx.lineTo(x + w - 6, y + h - 8);
+    ctx.bezierCurveTo(cx + w * 0.36, y + h - 20, cx + w * 0.16, y + h - 18, cx, y + h - 4);
+    ctx.stroke();
+
+    // Center spine crease
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, y + 14);
+    ctx.lineTo(cx, y + h - 4);
+    ctx.stroke();
+
+    // Page accent lines (left & right)
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(x + 22, y + h * 0.36);
+    ctx.lineTo(cx - 18, y + h * 0.34);
+    ctx.moveTo(x + 22, y + h * 0.56);
+    ctx.lineTo(cx - 18, y + h * 0.54);
+    ctx.moveTo(cx + 18, y + h * 0.34);
+    ctx.lineTo(x + w - 22, y + h * 0.36);
+    ctx.stroke();
+
+    // Small bookmark ribbon on top right page
+    ctx.beginPath();
+    ctx.moveTo(cx + w * 0.24, y + 8);
+    ctx.lineTo(cx + w * 0.24, y + h * 0.44);
+    ctx.lineTo(cx + w * 0.31, y + h * 0.37);
+    ctx.lineTo(cx + w * 0.38, y + h * 0.44);
+    ctx.lineTo(cx + w * 0.38, y + 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  async function renderStravaStickerToCanvas(canvas, spec) {
+    const STRAVA_ORANGE = '#FC4C02';
+    const STRAVA_WHITE = '#FFFFFF';
+    const W = 1080;
+    const H = 1350;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+
+    // Ensure Figtree / Inter (Strava Boathouse & Maison Neue geometric sans match) is loaded before drawing
+    if (document.fonts && document.fonts.load) {
+      await Promise.all([
+        document.fonts.load('700 32px "Figtree"'),
+        document.fonts.load('800 84px "Figtree"'),
+        document.fonts.load('700 32px "Inter"'),
+      ]).catch(() => {});
+    }
+
+    const midX = W / 2;
+    const rows = [];
+    let monthBadge = '';
+    let durationSec = 0;
+
+    if (spec.type === 'monthly') {
+      const ym = spec.month || new Date().toISOString().slice(0, 7);
+      const m = computeMonthlyMetrics(ym, spec.books, spec.logs, spec.stats);
+      monthBadge = formatMonthHeadingEnglish(ym);
+      durationSec = m.totalDurationSec || Number(spec.stats && spec.stats.duration_seconds_this_month) || 0;
+      rows.push({ label: 'Distance', value: `${m.totalPages} ${m.totalPages === 1 ? 'Page' : 'Pages'}` });
+      rows.push({ label: 'Counts', value: `${m.totalBooks} ${m.totalBooks === 1 ? 'Book' : 'Books'}` });
+      rows.push({ label: 'Streak', value: `${m.longestStreak} ${m.longestStreak === 1 ? 'Day' : 'Days'}` });
+    } else {
+      const m = computeBookReceiptMetrics(spec.book || {}, spec.logs, spec.stats);
+      durationSec = m.totalDurationSec || 0;
+      rows.push({ label: 'Distance', value: `${m.curPages} ${m.curPages === 1 ? 'Page' : 'Pages'}` });
+      rows.push({ label: 'Streak', value: `${m.streakDays} ${m.streakDays === 1 ? 'Day' : 'Days'}` });
+    }
+
+    const formattedTime = formatStravaDuration(durationSec);
+    if (formattedTime) {
+      rows.push({ label: 'Time', value: formattedTime });
+    }
+
+    const rabbitImg = await loadOrangeRabbitCanvas();
+
+    const iconH = 112;
+    const monthH = monthBadge ? 64 : 0;
+    const rowStep = rows.length >= 4 ? 170 : 194;
+    const rowsH = rows.length * rowStep;
+    const rabbitMaxW = 232;
+    const rabbitH = rabbitImg
+      ? Math.round(rabbitMaxW * ((rabbitImg.height || rabbitImg.naturalHeight || 508) / Math.max(1, rabbitImg.width || rabbitImg.naturalWidth || 536)))
+      : 160;
+    const totalStackH = iconH + monthH + 44 + rowsH + 34 + rabbitH;
+    let y = Math.max(76, Math.round((H - totalStackH) / 2));
+
+    // Top Orange Book Icon (only the Book logo & Rabbit logo are orange)
+    drawStravaOrangeBookIcon(ctx, midX, y + iconH / 2, 130, STRAVA_ORANGE);
+    y += iconH + 18;
+
+    // Crisp pure white Strava-style typography ("Figtree" geometric sans)
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = STRAVA_WHITE;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 3;
+
+    if (monthBadge) {
+      ctx.font = '700 32px "Figtree", "Inter", "Montserrat", system-ui, sans-serif';
+      ctx.fillText(monthBadge, midX, y + 30);
+      y += monthH;
+    } else {
+      y += 24;
+    }
+
+    rows.forEach((row) => {
+      ctx.font = '600 32px "Figtree", "Inter", "Montserrat", system-ui, sans-serif';
+      ctx.fillText(row.label, midX, y + 30);
+
+      ctx.font = '800 84px "Figtree", "Inter", "Montserrat", system-ui, sans-serif';
+      ctx.fillText(row.value, midX, y + 118);
+      y += rowStep;
+    });
+    ctx.restore();
+
+    y += 22;
+    if (rabbitImg) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.24)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 2;
+      ctx.drawImage(rabbitImg, Math.round(midX - rabbitMaxW / 2), y, rabbitMaxW, rabbitH);
+      ctx.restore();
+    }
+  }
+
   async function renderReceiptToCanvas(canvas, spec, themeName = 'classic') {
+    if (themeName === 'strava' && (spec.type === 'book' || spec.type === 'monthly')) {
+      return renderStravaStickerToCanvas(canvas, spec);
+    }
     const theme = THEMES[themeName] || THEMES.classic;
     const W = 1080;
     const H = 1920;
@@ -1379,6 +1564,7 @@
               ? 'Struk Membaca Buku (Siap Story)'
               : 'Reading Receipt';
 
+    const supportsStrava = spec.type === 'book' || spec.type === 'monthly';
     openModal({
       title,
       bodyHtml: `
@@ -1387,6 +1573,11 @@
             <div class="receipt-theme-pills">
               <button type="button" class="tab-btn active" data-rcpt-theme="classic">${isId ? 'Kertas Struk Klasik' : 'Classic Thermal'}</button>
               <button type="button" class="tab-btn" data-rcpt-theme="rabbit">${isId ? 'Tema Hijau Rabbit' : 'Rabbit Green'}</button>
+              ${
+                supportsStrava
+                  ? `<button type="button" class="tab-btn" data-rcpt-theme="strava">${isId ? 'Strava (Transparan)' : 'Strava Sticker'}</button>`
+                  : ''
+              }
             </div>
             ${
               spec.type === 'monthly'
@@ -1403,26 +1594,51 @@
             }
           </div>
 
-          <div class="receipt-preview-stage">
+          <div class="receipt-preview-stage" id="rcpt-preview-stage">
             <canvas id="rabbit-receipt-canvas" class="receipt-canvas-preview"></canvas>
           </div>
 
           <div class="receipt-actions">
             <button type="button" class="btn btn-primary" id="btn-rcpt-download">
-              <span>↓ ${isId ? 'Unduh PNG (9:16)' : 'Download PNG (9:16)'}</span>
+              <span id="rcpt-dl-lbl">↓ ${isId ? 'Unduh PNG (9:16)' : 'Download PNG (9:16)'}</span>
             </button>
             <button type="button" class="btn btn-accent" id="btn-rcpt-share">
               <span>${isId ? 'Bagikan ke WA / Story' : 'Share to Story'}</span>
             </button>
           </div>
-          <p class="field-hint" style="text-align:center;">
+          <p class="field-hint" id="rcpt-hint-text" style="text-align:center;">
             ${isId ? 'Resolusi 1080×1920px (rasio 9:16), siap unggah ke WhatsApp Status & Instagram Story.' : '1080×1920px (9:16 ratio), ready for Instagram Story & WhatsApp Status.'}
           </p>
         </div>
       `,
       onMount: (body) => {
         const canvas = body.querySelector('#rabbit-receipt-canvas');
-        const drawNow = () => renderReceiptToCanvas(canvas, spec, currentTheme);
+        const stageEl = body.querySelector('#rcpt-preview-stage');
+        const dlLabelEl = body.querySelector('#rcpt-dl-lbl');
+        const hintEl = body.querySelector('#rcpt-hint-text');
+        const drawNow = () => {
+          const isStrava = currentTheme === 'strava' && supportsStrava;
+          if (stageEl) stageEl.classList.toggle('is-transparent-preview', isStrava);
+          if (dlLabelEl) {
+            dlLabelEl.textContent = isStrava
+              ? isId
+                ? '↓ Unduh Stiker PNG Transparan'
+                : '↓ Download Transparent PNG'
+              : isId
+                ? '↓ Unduh PNG (9:16)'
+                : '↓ Download PNG (9:16)';
+          }
+          if (hintEl) {
+            hintEl.textContent = isStrava
+              ? isId
+                ? 'Background PNG 100% transparan — bisa langsung ditempel di atas foto Story/Status seperti stiker Strava!'
+                : '100% transparent PNG sticker — ready to overlay on top of your Story photo like Strava!'
+              : isId
+                ? 'Resolusi 1080×1920px (rasio 9:16), siap unggah ke WhatsApp Status & Instagram Story.'
+                : '1080×1920px (9:16 ratio), ready for Instagram Story & WhatsApp Status.';
+          }
+          return renderReceiptToCanvas(canvas, spec, currentTheme);
+        };
 
         drawNow();
 
@@ -1505,6 +1721,7 @@
 
   window.RabbitReceipts = {
     openReceiptModal,
+    renderReceiptToCanvas,
     renderStarPickerMarkup,
     bindStarPicker,
     renderStarString,

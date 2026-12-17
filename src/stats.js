@@ -170,6 +170,7 @@ function assembleStudentStats({
     pages_this_week: Number(logSummary.pages_this_week) || 0,
     logs_this_week: Number(logSummary.logs_this_week) || 0,
     pages_this_month: pagesThisMonth,
+    duration_seconds_this_month: Number(logSummary.duration_seconds_this_month) || 0,
     review_count: reviewCount,
     class_visits_count: classVisitsCount,
     points: totalPoints,
@@ -198,12 +199,14 @@ async function computeStudentStats(db, userId) {
          COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_week,
          COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week,
          COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month,
+         COALESCE(SUM(CASE WHEN log_date >= ? THEN COALESCE(duration_seconds, 0) ELSE 0 END), 0) AS duration_seconds_this_month,
          COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS review_count,
          COALESCE(SUM(CASE WHEN activity_mode = 'library_visit' THEN 1 ELSE 0 END), 0) AS library_visit_count
        FROM reading_logs
        WHERE user_id = ?`,
       weekStart,
       weekStart,
+      monthStart,
       monthStart,
       userId
     ),
@@ -260,6 +263,7 @@ async function computeStatsForUsers(db, userIds = []) {
               COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_week,
               COALESCE(SUM(CASE WHEN log_date >= ? THEN 1 ELSE 0 END), 0) AS logs_this_week,
               COALESCE(SUM(CASE WHEN log_date >= ? THEN pages_read ELSE 0 END), 0) AS pages_this_month,
+              COALESCE(SUM(CASE WHEN log_date >= ? THEN COALESCE(duration_seconds, 0) ELSE 0 END), 0) AS duration_seconds_this_month,
               COALESCE(SUM(CASE WHEN LENGTH(TRIM(reflection)) >= 10 THEN 1 ELSE 0 END), 0) AS review_count,
               COALESCE(SUM(CASE WHEN activity_mode = 'library_visit' THEN 1 ELSE 0 END), 0) AS library_visit_count
        FROM reading_logs
@@ -267,6 +271,7 @@ async function computeStatsForUsers(db, userIds = []) {
        GROUP BY user_id`,
       weekStart,
       weekStart,
+      monthStart,
       monthStart,
       ...ids
     ),

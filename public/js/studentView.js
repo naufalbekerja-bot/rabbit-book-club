@@ -49,6 +49,9 @@ window.RabbitStudentView = (() => {
     bindMobileSettingsView,
     renderCollapseCard,
     bindCollapseCards,
+    openFocusReadSetupModal,
+    resumeFocusSessionIfActive,
+    formatReadableDuration,
   } = window.RabbitUI;
   const { t, translateTag, translateDay } = window.RabbitI18n;
 
@@ -200,6 +203,10 @@ window.RabbitStudentView = (() => {
         rankings: rankRes,
       };
       draw();
+      resumeFocusSessionIfActive({
+        user,
+        onComplete: ({ bookId, durationSeconds }) => openLogModal(bookId, { durationSeconds }),
+      });
       if (state.class_update_prompt && state.class_update_prompt.required) {
         openForceClassUpdateModal(state.class_update_prompt);
       }
@@ -523,12 +530,13 @@ window.RabbitStudentView = (() => {
       });
     }
 
-    function openLogModal(preselectedBookId = null) {
+    function openLogModal(preselectedBookId = null, opts = {}) {
       if (!state.books.length) {
         showToast(t('toast_need_book_first'), true);
         openBookModal();
         return;
       }
+      const focusDurationSeconds = Math.max(0, Math.round(Number(opts?.durationSeconds) || 0));
 
       const defaultBook =
         state.books.find((b) => b.id === preselectedBookId) ||
@@ -542,6 +550,11 @@ window.RabbitStudentView = (() => {
         bodyHtml: `
           <form id="log-form" class="form-grid">
             <div id="log-err" class="form-error" style="display:none"></div>
+            ${
+              focusDurationSeconds > 0
+                ? `<div class="focus-duration-badge">${svgIcon('bookOpen', 14)} <span>${escapeHtml(t('focus_logged_duration', { label: formatReadableDuration(focusDurationSeconds) }))}</span></div>`
+                : ''
+            }
             ${
               !preselectedBookId && quickPickBooks.length > 1
                 ? `
@@ -660,6 +673,7 @@ window.RabbitStudentView = (() => {
                   tag: body.querySelector('#l-tag').value,
                   reflection: body.querySelector('#l-reflection').value,
                   rating: logStarCtrl.getRating(),
+                  duration_seconds: focusDurationSeconds,
                 },
               });
               if (willFinish) {
@@ -1747,7 +1761,14 @@ window.RabbitStudentView = (() => {
         onMobileBottom: (id) => {
           if (id === 'home') return setStudentMobileView('hub', 'literasi');
           if (id === 'books') return setStudentMobileView('books');
-          if (id === 'fab-log') return openLogModal();
+          if (id === 'fab-log') {
+            return openFocusReadSetupModal({
+              user,
+              books: state.books,
+              onDirectLog: () => openLogModal(),
+              onComplete: ({ bookId, durationSeconds }) => openLogModal(bookId, { durationSeconds }),
+            });
+          }
           if (id === 'aktivitas') return setStudentMobileView('hub', 'aktivitas');
           if (id === 'settings') return setStudentMobileView('settings');
         },

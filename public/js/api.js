@@ -2132,7 +2132,7 @@ window.RabbitUI = (() => {
   }
 
   function showNextMobileChatPopup() {
-    if (liveState.popupShowing || !liveState.popupQueue.length) return;
+    if (window.__rabbitFocusActive || liveState.popupShowing || !liveState.popupQueue.length) return;
     const popupEl = document.getElementById('mobile-activity-popup');
     if (!popupEl) {
       liveState.popupQueue = [];
@@ -4188,6 +4188,401 @@ window.RabbitUI = (() => {
     });
   }
 
+  function formatClockMmSs(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function formatReadableDuration(totalSec) {
+    const isId = window.RabbitI18n.getLang() === 'id';
+    const s = Math.max(0, Math.round(Number(totalSec) || 0));
+    if (s < 60) return isId ? `${s} dtk` : `${s}s`;
+    const mins = Math.floor(s / 60);
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hrs > 0) {
+      return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+    }
+    return isId ? `${mins} mnt` : `${mins}m`;
+  }
+
+  function playSoftFocusChime() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.16;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.48);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.52);
+      });
+    } catch {
+      // ignore audio context restrictions
+    }
+  }
+
+  function getFocusStorageKey(user) {
+    const uid = user && user.id ? user.id : 'anon';
+    return `rabbit_focus_session_${uid}`;
+  }
+
+  function readSavedFocusSession(user) {
+    try {
+      const raw = localStorage.getItem(getFocusStorageKey(user));
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || !obj.startedAtMs || !obj.targetMs) return null;
+      return obj;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSavedFocusSession(user) {
+    try {
+      localStorage.removeItem(getFocusStorageKey(user));
+    } catch {
+      // ignore
+    }
+  }
+
+  let activeFocusCleanup = null;
+
+  function launchFocusOverlay({ user, session, onComplete }) {
+    const { t } = window.RabbitI18n;
+    if (activeFocusCleanup) {
+      activeFocusCleanup();
+      activeFocusCleanup = null;
+    }
+    try {
+      localStorage.setItem(getFocusStorageKey(user), JSON.stringify(session));
+    } catch {
+      // ignore
+    }
+
+    window.__rabbitFocusActive = true;
+    document.getElementById('rabbit-focus-overlay')?.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'rabbit-focus-overlay';
+    overlay.className = 'rabbit-focus-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+
+    const radius = 104;
+    const circum = Math.round(2 * Math.PI * radius);
+
+    overlay.innerHTML = `
+      <div class="focus-shell">
+        <div class="focus-top-meta">
+          <span class="focus-pill">${svgIcon('bookOpen', 14)} <span>${escapeHtml(t('focus_badge'))}</span></span>
+          ${session.bookTitle ? `<div class="focus-book-name">${escapeHtml(session.bookTitle)}</div>` : ''}
+        </div>
+
+        <div class="focus-clock-ring-wrap">
+          <svg class="focus-ring-svg" viewBox="0 0 240 240" aria-hidden="true">
+            <circle cx="120" cy="120" r="${radius}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="10" />
+            <circle id="focus-ring-arc" cx="120" cy="120" r="${radius}" fill="none" stroke="#FF8A3D" stroke-width="10"
+              stroke-linecap="round" stroke-dasharray="${circum}" stroke-dashoffset="0"
+              transform="rotate(-90 120 120)" />
+          </svg>
+          <div class="focus-clock-center">
+            <div class="focus-countdown" id="focus-countdown">00:00</div>
+            <div class="focus-elapsed" id="focus-elapsed">${escapeHtml(t('focus_elapsed_lbl'))}: 00:00</div>
+          </div>
+        </div>
+
+        <div class="focus-done-banner" id="focus-done-banner" style="display:none;">
+          ✓ ${escapeHtml(t('focus_done_badge'))}
+        </div>
+
+        <div class="focus-reassure-pill">
+          ${svgIcon('lock', 14)} <span>${escapeHtml(t('focus_screen_off_ok'))}</span>
+        </div>
+
+        <label class="focus-wakelock-toggle">
+          <input type="checkbox" id="focus-wakelock-chk" />
+          <span>${escapeHtml(t('focus_keep_awake'))}</span>
+        </label>
+
+        <div class="focus-actions">
+          <button type="button" class="btn btn-accent focus-btn-finish" id="focus-btn-finish">
+            <span>✓ ${escapeHtml(t('focus_btn_finish'))}</span>
+          </button>
+          <button type="button" class="btn focus-btn-cancel" id="focus-btn-cancel">
+            ${escapeHtml(t('focus_btn_cancel'))}
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const countdownEl = overlay.querySelector('#focus-countdown');
+    const elapsedEl = overlay.querySelector('#focus-elapsed');
+    const arcEl = overlay.querySelector('#focus-ring-arc');
+    const doneBanner = overlay.querySelector('#focus-done-banner');
+    const wakeChk = overlay.querySelector('#focus-wakelock-chk');
+
+    let wakeLockSentinel = null;
+    let chimed = false;
+
+    const releaseWakeLock = async () => {
+      if (wakeLockSentinel) {
+        try {
+          await wakeLockSentinel.release();
+        } catch {
+          // ignore
+        }
+        wakeLockSentinel = null;
+      }
+    };
+
+    const requestWakeLock = async () => {
+      if (!('wakeLock' in navigator) || !navigator.wakeLock) return;
+      try {
+        wakeLockSentinel = await navigator.wakeLock.request('screen');
+      } catch {
+        // ignore if unsupported or battery saver active
+      }
+    };
+
+    wakeChk?.addEventListener('change', () => {
+      if (wakeChk.checked) requestWakeLock();
+      else releaseWakeLock();
+    });
+
+    const syncClock = () => {
+      const elapsedMs = Math.max(0, Date.now() - session.startedAtMs);
+      const remainingMs = Math.max(0, session.targetMs - elapsedMs);
+      const remainingSec = Math.ceil(remainingMs / 1000);
+      const elapsedSec = Math.floor(elapsedMs / 1000);
+
+      if (countdownEl) countdownEl.textContent = formatClockMmSs(remainingSec);
+      if (elapsedEl) elapsedEl.textContent = `${t('focus_elapsed_lbl')}: ${formatClockMmSs(elapsedSec)}`;
+
+      if (arcEl) {
+        const progress = Math.min(1, elapsedMs / Math.max(1000, session.targetMs));
+        arcEl.setAttribute('stroke-dashoffset', String(Math.round(circum * (1 - progress))));
+        if (remainingMs === 0) arcEl.setAttribute('stroke', '#38D399');
+      }
+
+      if (remainingMs === 0) {
+        if (doneBanner) doneBanner.style.display = 'inline-flex';
+        if (!chimed) {
+          chimed = true;
+          playSoftFocusChime();
+          if (navigator.vibrate) navigator.vibrate([160, 80, 160]);
+        }
+      }
+    };
+
+    syncClock();
+    const tickTimer = setInterval(syncClock, 1000);
+    const onVisChange = () => {
+      syncClock();
+      if (!document.hidden && wakeChk?.checked && !wakeLockSentinel) {
+        requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pageshow', onVisChange);
+
+    const teardown = () => {
+      clearInterval(tickTimer);
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pageshow', onVisChange);
+      releaseWakeLock();
+      window.__rabbitFocusActive = false;
+      overlay.remove();
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      activeFocusCleanup = null;
+    };
+    activeFocusCleanup = teardown;
+
+    overlay.querySelector('#focus-btn-finish')?.addEventListener('click', () => {
+      const durationSeconds = Math.max(10, Math.round((Date.now() - session.startedAtMs) / 1000));
+      clearSavedFocusSession(user);
+      teardown();
+      if (onComplete) {
+        onComplete({
+          bookId: session.bookId ? Number(session.bookId) : null,
+          durationSeconds,
+        });
+      }
+    });
+
+    overlay.querySelector('#focus-btn-cancel')?.addEventListener('click', () => {
+      if (!confirm(t('focus_confirm_cancel'))) return;
+      clearSavedFocusSession(user);
+      teardown();
+    });
+  }
+
+  function resumeFocusSessionIfActive({ user, onComplete } = {}) {
+    if (!user || window.__rabbitFocusActive) return false;
+    const saved = readSavedFocusSession(user);
+    if (!saved) return false;
+    launchFocusOverlay({ user, session: saved, onComplete });
+    return true;
+  }
+
+  function openFocusReadSetupModal({ user, books = [], onDirectLog, onComplete } = {}) {
+    const { t } = window.RabbitI18n;
+    if (resumeFocusSessionIfActive({ user, onComplete })) return;
+
+    const readingFirst = books.find((b) => b.status === 'reading') || books[0] || null;
+    let selectedMin = 30;
+
+    openModal({
+      title: t('focus_choose_title'),
+      bodyHtml: `
+        <div style="display:grid;gap:14px;">
+          <button type="button" class="card card-pad focus-choice-direct" id="fc-btn-direct">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;">
+              <div style="display:flex;align-items:center;gap:11px;text-align:left;">
+                <span class="focus-choice-ico">${svgIcon('edit', 18)}</span>
+                <div>
+                  <strong style="display:block;font-size:0.94rem;color:var(--text);">${escapeHtml(t('focus_opt_direct_title'))}</strong>
+                  <small style="color:var(--text-muted);font-size:0.78rem;">${escapeHtml(t('focus_opt_direct_sub'))}</small>
+                </div>
+              </div>
+              <span style="color:var(--text-muted);font-weight:700;">→</span>
+            </div>
+          </button>
+
+          <form id="fc-timer-form" class="card card-pad focus-setup-card" style="display:grid;gap:12px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="focus-choice-ico primary">${svgIcon('bookOpen', 18)}</span>
+              <div>
+                <strong style="display:block;font-size:0.96rem;color:var(--primary);">${escapeHtml(t('focus_opt_timer_title'))}</strong>
+                <small style="color:var(--text-muted);font-size:0.78rem;">${escapeHtml(t('focus_opt_timer_sub'))}</small>
+              </div>
+            </div>
+
+            ${
+              books.length
+                ? `
+              <div class="field">
+                <label for="fc-book">${escapeHtml(t('focus_lbl_book'))}</label>
+                <select id="fc-book" class="select">
+                  <option value="">${escapeHtml(t('focus_opt_pick_later'))}</option>
+                  ${books
+                    .map(
+                      (b) => `
+                    <option value="${b.id}" ${readingFirst && b.id === readingFirst.id ? 'selected' : ''}>
+                      ${escapeHtml(b.title)} (${b.current_page}/${b.total_pages})
+                    </option>
+                  `
+                    )
+                    .join('')}
+                </select>
+              </div>
+            `
+                : ''
+            }
+
+            <div class="field">
+              <label>${escapeHtml(t('focus_lbl_duration'))}</label>
+              <div class="focus-duration-pills">
+                ${[15, 30, 45, 60]
+                  .map(
+                    (m) => `
+                  <button type="button" class="focus-min-pill ${m === selectedMin ? 'active' : ''}" data-fc-min="${m}">
+                    ${m} ${window.RabbitI18n.getLang() === 'id' ? 'mnt' : 'min'}
+                  </button>
+                `
+                  )
+                  .join('')}
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+                <input id="fc-custom-min" class="input" type="number" min="5" max="180" value="${selectedMin}" style="max-width:120px;" />
+                <span class="field-hint">${escapeHtml(t('focus_custom_min'))}</span>
+              </div>
+            </div>
+
+            <div class="focus-dnd-note">
+              ${svgIcon('bell', 15)} <span>${escapeHtml(t('focus_dnd_tip'))}</span>
+            </div>
+
+            <button type="submit" class="btn btn-accent" style="width:100%;">
+              ${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('focus_btn_start'))}</span>
+            </button>
+          </form>
+        </div>
+      `,
+      onMount: (body, close) => {
+        body.querySelector('#fc-btn-direct')?.addEventListener('click', () => {
+          close();
+          if (onDirectLog) onDirectLog();
+        });
+
+        const customInp = body.querySelector('#fc-custom-min');
+        const syncPills = (val) => {
+          body.querySelectorAll('[data-fc-min]').forEach((btn) => {
+            btn.classList.toggle('active', Number(btn.dataset.fcMin) === Number(val));
+          });
+        };
+
+        body.querySelectorAll('[data-fc-min]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            selectedMin = Number(btn.dataset.fcMin);
+            if (customInp) customInp.value = selectedMin;
+            syncPills(selectedMin);
+          });
+        });
+
+        customInp?.addEventListener('input', () => {
+          const parsed = Number.parseInt(customInp.value, 10);
+          if (Number.isInteger(parsed)) syncPills(parsed);
+        });
+
+        body.querySelector('#fc-timer-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const mins = Math.max(5, Math.min(180, Number.parseInt(customInp?.value || '30', 10) || 30));
+          const bookSel = body.querySelector('#fc-book');
+          const bookId = bookSel && bookSel.value ? Number(bookSel.value) : null;
+          const bookObj = bookId ? books.find((b) => Number(b.id) === bookId) : null;
+
+          close();
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(() => {});
+          }
+          launchFocusOverlay({
+            user,
+            session: {
+              userId: user?.id || null,
+              role: user?.role || 'student',
+              bookId,
+              bookTitle: bookObj ? bookObj.title : '',
+              targetMinutes: mins,
+              targetMs: mins * 60 * 1000,
+              startedAtMs: Date.now(),
+            },
+            onComplete,
+          });
+        });
+      },
+    });
+  }
+
   return {
     escapeHtml,
     initials,
@@ -4256,5 +4651,8 @@ window.RabbitUI = (() => {
     maybeStartOnboardingTour,
     renderCollapseCard,
     bindCollapseCards,
+    openFocusReadSetupModal,
+    resumeFocusSessionIfActive,
+    formatReadableDuration,
   };
 })();

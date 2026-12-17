@@ -38,12 +38,13 @@ function isValidISODate(str) {
  */
 async function recordBookProgressLog(
   db,
-  { user, book, logDate, pageFrom, pageTo, pagesRead, reflection = '', tag = 'Reflection', isNewBook = false }
+  { user, book, logDate, pageFrom, pageTo, pagesRead, reflection = '', tag = 'Reflection', isNewBook = false, durationSeconds = 0 }
 ) {
   const activityMode = isNewBook ? 'new_book' : 'self';
+  const cleanDurationSec = Math.max(0, Math.min(86400, Math.round(Number(durationSeconds) || 0)));
   const insertLogRes = await db.run(
-    `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO reading_logs (user_id, book_id, log_date, page_from, page_to, pages_read, reflection, tag, activity_mode, duration_seconds)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     user.id,
     book.id,
     logDate,
@@ -52,7 +53,8 @@ async function recordBookProgressLog(
     pagesRead,
     reflection,
     tag,
-    activityMode
+    activityMode,
+    cleanDurationSec
   );
   const log = await db.get(
     `SELECT l.*, b.title AS book_title, b.author AS book_author, b.total_pages AS book_total_pages, b.cover_color AS book_cover_color
@@ -112,6 +114,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       rating = 0,
       reflection = '',
       tag = '',
+      duration_seconds = 0,
     } = req.body || {};
 
     const cleanSource = ALLOWED_SOURCES.has(book_source) ? book_source : 'personal';
@@ -223,6 +226,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
         reflection: cleanReflection,
         tag: logTag,
         isNewBook: true,
+        durationSeconds: duration_seconds,
       });
     } else {
       await recordActivity(db, {
@@ -381,6 +385,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       reflection = '',
       tag = 'Reflection',
       rating,
+      duration_seconds = 0,
     } = req.body || {};
 
     const bookId = Number.parseInt(book_id, 10);
@@ -490,6 +495,7 @@ function attachPersonalReadingRoutes(router, db, prefix = '') {
       reflection: cleanReflection,
       tag: cleanTag,
       isNewBook: isNewBookStart,
+      durationSeconds: duration_seconds,
     });
 
     return res.status(201).json({ log });
