@@ -4545,6 +4545,10 @@ body.has-live-ticker .global-loader {
   display: block;
 }
 
+.receipt-canvas-preview.is-strava {
+  aspect-ratio: 4 / 5;
+}
+
 .receipt-actions {
   display: flex;
   gap: 10px;

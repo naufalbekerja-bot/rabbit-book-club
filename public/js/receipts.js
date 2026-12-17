@@ -161,10 +161,16 @@
         return;
       }
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      const s = String(src);
+      const isExternalHttp =
+        /^https?:\/\//i.test(s) &&
+        !(typeof window !== 'undefined' && window.location && s.startsWith(window.location.origin));
+      if (isExternalHttp) {
+        img.crossOrigin = 'anonymous';
+      }
       img.onload = () => resolve(img);
       img.onerror = () => resolve(null);
-      img.src = src;
+      img.src = s;
     });
   }
 
@@ -591,18 +597,17 @@
     const STRAVA_WHITE = '#FFFFFF';
     const W = 1080;
     const H = 1350;
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
 
-    // Ensure Figtree / Inter (Strava Boathouse & Maison Neue geometric sans match) is loaded before drawing
+    // Never stall if Google Fonts takes long or is unavailable (e.g. offline/iOS cold load)
     if (document.fonts && document.fonts.load) {
-      await Promise.all([
-        document.fonts.load('700 32px "Figtree"'),
-        document.fonts.load('800 84px "Figtree"'),
-        document.fonts.load('700 32px "Inter"'),
-      ]).catch(() => {});
+      await Promise.race([
+        Promise.all([
+          document.fonts.load('700 32px "Figtree"'),
+          document.fonts.load('800 84px "Figtree"'),
+          document.fonts.load('700 32px "Inter"'),
+        ]).catch(() => {}),
+        new Promise((r) => setTimeout(r, 700)),
+      ]);
     }
 
     const midX = W / 2;
@@ -632,6 +637,14 @@
 
     const rabbitImg = await loadOrangeRabbitCanvas();
 
+    // Render everything onto an offscreen canvas first so target canvas is NEVER cleared blank mid-await
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = W;
+    offCanvas.height = H;
+    const ctx = offCanvas.getContext('2d');
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, W, H);
+
     const iconH = 112;
     const monthH = monthBadge ? 64 : 0;
     const rowStep = rows.length >= 4 ? 170 : 194;
@@ -643,11 +656,9 @@
     const totalStackH = iconH + monthH + 44 + rowsH + 34 + rabbitH;
     let y = Math.max(76, Math.round((H - totalStackH) / 2));
 
-    // Top Orange Book Icon (only the Book logo & Rabbit logo are orange)
     drawStravaOrangeBookIcon(ctx, midX, y + iconH / 2, 130, STRAVA_ORANGE);
     y += iconH + 18;
 
-    // Crisp pure white Strava-style typography ("Figtree" geometric sans)
     ctx.save();
     ctx.textAlign = 'center';
     ctx.fillStyle = STRAVA_WHITE;
@@ -682,6 +693,13 @@
       ctx.drawImage(rabbitImg, Math.round(midX - rabbitMaxW / 2), y, rabbitMaxW, rabbitH);
       ctx.restore();
     }
+
+    canvas.width = W;
+    canvas.height = H;
+    const outCtx = canvas.getContext('2d');
+    outCtx.globalCompositeOperation = 'source-over';
+    outCtx.clearRect(0, 0, W, H);
+    outCtx.drawImage(offCanvas, 0, 0);
   }
 
   async function renderReceiptToCanvas(canvas, spec, themeName = 'classic') {
@@ -1616,9 +1634,27 @@
         const stageEl = body.querySelector('#rcpt-preview-stage');
         const dlLabelEl = body.querySelector('#rcpt-dl-lbl');
         const hintEl = body.querySelector('#rcpt-hint-text');
+        const dlBtn = body.querySelector('#btn-rcpt-download');
+        const shareBtn = body.querySelector('#btn-rcpt-share');
+
+        let renderSeq = 0;
+        let currentRenderPromise = Promise.resolve();
+        let cachedBlob = null;
+        let cachedBlobKey = '';
+
+        const canvasToPngBlob = () =>
+          new Promise((resolve) => {
+            canvas.toBlob((blob) => resolve(blob || null), 'image/png');
+          });
+
         const drawNow = () => {
+          const seq = ++renderSeq;
           const isStrava = currentTheme === 'strava' && supportsStrava;
+          const renderKey = `${currentTheme}:${spec.month || ''}:${spec.book?.id || ''}`;
+          cachedBlob = null;
+          cachedBlobKey = '';
           if (stageEl) stageEl.classList.toggle('is-transparent-preview', isStrava);
+          canvas.classList.toggle('is-strava', isStrava);
           if (dlLabelEl) {
             dlLabelEl.textContent = isStrava
               ? isId
@@ -1631,13 +1667,27 @@
           if (hintEl) {
             hintEl.textContent = isStrava
               ? isId
-                ? 'Background PNG 100% transparan — bisa langsung ditempel di atas foto Story/Status seperti stiker Strava!'
-                : '100% transparent PNG sticker — ready to overlay on top of your Story photo like Strava!'
+                ? 'Background PNG 100% transparan — di iPhone pilih "Simpan ke File" lalu di IG Story ketuk menu Stiker → Tambah Foto (jangan Copy-Paste).'
+                : '100% transparent PNG sticker — on iPhone choose "Save to Files", then in IG Story tap Stickers → Photo (avoid Copy-Paste).'
               : isId
                 ? 'Resolusi 1080×1920px (rasio 9:16), siap unggah ke WhatsApp Status & Instagram Story.'
                 : '1080×1920px (9:16 ratio), ready for Instagram Story & WhatsApp Status.';
           }
-          return renderReceiptToCanvas(canvas, spec, currentTheme);
+
+          currentRenderPromise = (async () => {
+            try {
+              await renderReceiptToCanvas(canvas, spec, currentTheme);
+              if (seq !== renderSeq) return;
+              const blob = await canvasToPngBlob();
+              if (seq === renderSeq && blob) {
+                cachedBlob = blob;
+                cachedBlobKey = renderKey;
+              }
+            } catch {
+              // keep previous/fallback state safely
+            }
+          })();
+          return currentRenderPromise;
         };
 
         drawNow();
@@ -1666,7 +1716,7 @@
                 : spec.type === 'library_visit'
                   ? `visit-${String(spec.visit?.grade_class || 'class').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${spec.visit?.visit_date || 'date'}`
                   : `book-${spec.book?.id || 'read'}`;
-          return `rabbit-receipt-${suffix}.png`;
+          return `rabbit-receipt-${suffix}${currentTheme === 'strava' ? '-strava' : ''}.png`;
         };
 
         const downloadBlob = (blob, filename) => {
@@ -1680,40 +1730,47 @@
           setTimeout(() => URL.revokeObjectURL(url), 1500);
         };
 
-        body.querySelector('#btn-rcpt-download').addEventListener('click', () => {
-          canvas.toBlob((blob) => {
-            if (!blob) return;
-            downloadBlob(blob, makeFileName());
-            showToast(isId ? 'Struk PNG berhasil diunduh!' : 'Receipt PNG downloaded!');
-          }, 'image/png');
+        const getReadyBlob = async () => {
+          const activeKey = `${currentTheme}:${spec.month || ''}:${spec.book?.id || ''}`;
+          if (cachedBlob && cachedBlobKey === activeKey) return cachedBlob;
+          await currentRenderPromise;
+          if (cachedBlob && cachedBlobKey === activeKey) return cachedBlob;
+          return canvasToPngBlob();
+        };
+
+        dlBtn?.addEventListener('click', async () => {
+          const blob = await getReadyBlob();
+          if (!blob) return;
+          downloadBlob(blob, makeFileName());
+          showToast(isId ? 'Struk PNG berhasil diunduh!' : 'Receipt PNG downloaded!');
         });
 
-        body.querySelector('#btn-rcpt-share').addEventListener('click', () => {
-          canvas.toBlob(async (blob) => {
-            if (!blob) return;
-            const filename = makeFileName();
-            const file = new File([blob], filename, { type: 'image/png' });
-            if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-              try {
-                await navigator.share({
-                  files: [file],
-                  title: 'Rabbit Reading Receipt',
-                  text: isId
-                    ? 'Progress membacaku di Rabbit · Perpustakaan Labschool Cibubur!'
-                    : 'My reading receipt on Rabbit · Labschool Cibubur Library!',
-                });
-                return;
-              } catch (err) {
-                if (err && err.name === 'AbortError') return;
-              }
+        shareBtn?.addEventListener('click', async () => {
+          const activeKey = `${currentTheme}:${spec.month || ''}:${spec.book?.id || ''}`;
+          const blob = cachedBlob && cachedBlobKey === activeKey ? cachedBlob : await getReadyBlob();
+          if (!blob) return;
+          const filename = makeFileName();
+          const file = new File([blob], filename, { type: 'image/png' });
+          if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({
+                files: [file],
+                title: 'Rabbit Reading Receipt',
+                text: isId
+                  ? 'Progress membacaku di Rabbit · Perpustakaan Labschool Cibubur!'
+                  : 'My reading receipt on Rabbit · Labschool Cibubur Library!',
+              });
+              return;
+            } catch (err) {
+              if (err && err.name === 'AbortError') return;
             }
-            downloadBlob(blob, filename);
-            showToast(
-              isId
-                ? 'Gambar struk diunduh — tinggal unggah ke WA Status / IG Story!'
-                : 'Receipt PNG downloaded — ready to upload to your story!'
-            );
-          }, 'image/png');
+          }
+          downloadBlob(blob, filename);
+          showToast(
+            isId
+              ? 'Gambar struk diunduh — tinggal unggah ke WA Status / IG Story!'
+              : 'Receipt PNG downloaded — ready to upload to your story!'
+          );
         });
       },
     });
