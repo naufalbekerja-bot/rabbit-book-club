@@ -2204,17 +2204,11 @@ window.RabbitUI = (() => {
     if (!liveState.pollAbortCtrl || liveState.pollAbortCtrl.signal.aborted) {
       liveState.pollAbortCtrl = new AbortController();
     }
-    if (!liveState.notifTimer) {
+    if (liveState.notifTimer === null) {
       syncNotifications();
       bindPushServiceWorkerMessages();
       syncPushIfGranted();
       liveState.notifTimer = setInterval(syncNotifications, 15000);
-    }
-    if (role === 'student' || role === 'teacher') {
-      if (!liveState.tickerTimer) {
-        syncActivityStream();
-        liveState.tickerTimer = setInterval(syncActivityStream, 10000);
-      }
     }
   }
 
@@ -2230,7 +2224,6 @@ window.RabbitUI = (() => {
       liveState.pulseBound = true;
       window.addEventListener('rabbit-activity-pulse', () => {
         syncNotifications();
-        if (liveState.role === 'student' || liveState.role === 'teacher') syncActivityStream();
       });
     }
 
@@ -2261,15 +2254,10 @@ window.RabbitUI = (() => {
       resetQuoteAutoRefresh();
     }
 
-    if (user.role === 'librarian') {
-      document.body.classList.remove('has-live-ticker');
-      const host = document.getElementById('live-activity-root');
-      if (host) host.innerHTML = '';
-      startActiveTimersForRole('librarian');
-    } else {
-      renderDesktopTickerMarkup();
-      startActiveTimersForRole(user.role);
-    }
+    document.body.classList.remove('has-live-ticker');
+    const host = document.getElementById('live-activity-root');
+    if (host) host.innerHTML = '';
+    startActiveTimersForRole(user.role);
   }
 
   function renderMedalBadge(medal, size = 'sm', withText = false) {
@@ -2494,6 +2482,8 @@ window.RabbitUI = (() => {
     mainHtml = '',
     rightRailHtml = '',
     mobileBottomItems = [],
+    hideAccountNav = false,
+    hideSidebarQuote = false,
   }) {
     lastTopbarUser = user;
     const { t, renderLangToggle } = window.RabbitI18n;
@@ -2579,6 +2569,10 @@ window.RabbitUI = (() => {
                 : ''
             }
 
+            ${
+              hideAccountNav
+                ? ''
+                : `
             <div class="sidebar-section">
               <div class="sidebar-section-label">${escapeHtml(t('nav_group_account'))}</div>
               <div class="sidebar-nav">
@@ -2592,8 +2586,14 @@ window.RabbitUI = (() => {
                 </button>
               </div>
             </div>
+            `
+            }
           </div>
 
+          ${
+            hideSidebarQuote
+              ? ''
+              : `
           <div class="sidebar-footer">
             ${(() => {
               const q = getActiveReadingQuote();
@@ -2615,6 +2615,8 @@ window.RabbitUI = (() => {
               `;
             })()}
           </div>
+          `
+          }
         </aside>
 
         <div class="app-workspace">
@@ -3236,7 +3238,7 @@ window.RabbitUI = (() => {
     if (role === 'teacher') {
       return [
         {
-          desktopSel: '#btn-t-session, [data-shell-action="session"]',
+          desktopSel: '#btn-t-session, [data-shell-nav="selasa"]',
           mobileSel: '[data-m-bottom="fab-teacher"]',
           title: t('tour_t1_title'),
           desc: t('tour_t1_desc'),
@@ -3254,7 +3256,7 @@ window.RabbitUI = (() => {
           desc: t('tour_t3_desc'),
         },
         {
-          desktopSel: '[data-shell-nav="wall"], [data-shell-nav="my-reading"]',
+          desktopSel: '[data-shell-nav="wall"], [data-shell-nav="teacher-corner"]',
           mobileSel: '[data-m-tile="wall"]',
           title: t('tour_t4_title'),
           desc: t('tour_t4_desc'),
@@ -3303,13 +3305,13 @@ window.RabbitUI = (() => {
     }
     return [
       {
-        desktopSel: '#btn-log-reading, [data-shell-action="log-reading"]',
+        desktopSel: '#btn-log-reading, [data-shell-nav="journal"]',
         mobileSel: '[data-m-bottom="fab-log"]',
         title: t('tour_s1_title'),
         desc: t('tour_s1_desc'),
       },
       {
-        desktopSel: '#btn-add-book, [data-shell-action="add-book"]',
+        desktopSel: '#btn-add-book, [data-shell-nav="journal"]',
         mobileSel: '[data-m-tile="books"]',
         title: t('tour_s2_title'),
         desc: t('tour_s2_desc'),

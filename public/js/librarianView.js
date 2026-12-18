@@ -184,6 +184,7 @@ window.RabbitLibrarianView = (() => {
     let feedClassFilter = 'all';
     let feedStatusFilter = 'all';
     let feedRoleFilter = 'all';
+    let settingsSubTab = sessionStorage.getItem('rabbit_lib_settings_sub') || 'general'; // 'general' | 'carts' | 'accounts' | 'promote'
     let rankPeriod = 'month';
     let selectedRankClass = '';
     let sdBoardMode = 'all';
@@ -2106,65 +2107,15 @@ window.RabbitLibrarianView = (() => {
       ).length;
 
       const navItems = [
-        { id: 'roster', icon: 'users', label: t('nav_roster_short'), badge: overview.students.length },
-        { id: 'classes', icon: 'school', label: t('nav_classes_short'), badge: classDirectory.length },
-        { id: 'feed', icon: 'message', label: t('nav_lib_feed_short'), badge: unreviewedFeedCount > 0 ? unreviewedFeedCount : recent_logs.length },
+        { id: 'roster', icon: 'users', label: t('nav_roster_short') },
+        { id: 'classes', icon: 'school', label: t('nav_classes_short') },
+        { id: 'feed', icon: 'message', label: t('nav_lib_feed_short'), badge: unreviewedFeedCount > 0 ? unreviewedFeedCount : null },
         { id: 'rankings', icon: 'trophy', label: t('lib_tab_rankings') },
         { id: 'settings', icon: 'settings', label: t('tab_settings') },
       ];
       const isRosterTab = activeTab === 'roster';
-      const featureItems = [
-        isRosterTab
-          ? { id: 'log-library-reading', icon: 'bookOpen', label: t('lib_roster_log_clean_btn'), accent: true }
-          : { id: 'class-library-visit', icon: 'school', label: t('lib_visit_btn'), accent: true },
-        { id: 'export-xlsx', icon: 'download', label: t('btn_export_excel') },
-        { id: 'export-csv', icon: 'file', label: t('btn_export_csv') },
-      ];
-
-      const topReaders = (overview.rankings?.school_top_points || overview.rankings?.school_top_pages || []).slice(0, 3);
-      const rightRailHtml = `
-        ${renderRightProfileCard(user, `${t('role_librarian')} · ${settings.school_name}`, [
-          { value: summary.total_students, label: t('kpi_club_members') },
-          { value: summary.books_finished, label: t('kpi_books_finished') },
-        ])}
-        ${renderRightProgressCard({
-          title: t('rail_lib_pulse'),
-          subtitle: t('rail_active_ratio', {
-            active: summary.active_this_week,
-            total: summary.total_students,
-          }),
-          value: summary.active_this_week,
-          max: summary.total_students || 1,
-          barLabel: t('sub_reading_logs', { count: summary.logs_this_week }),
-        })}
-        ${
-          topReaders.length
-            ? `
-          <div class="card rail-card">
-            <div class="rail-card-head">
-              <h4 class="section-heading-row">${svgIcon('trophy', 16)} <span>${escapeHtml(t('rail_top_readers'))}</span></h4>
-            </div>
-            <div class="rail-mini-list">
-              ${topReaders
-                .map(
-                  (r, idx) => `
-                <div class="rail-mini-row">
-                  <span class="wall-rank-pill ${idx < 3 ? `top-${idx + 1}` : ''}">${idx === 0 ? svgIcon('trophy', 13) : `#${idx + 1}`}</span>
-                  ${renderAvatarDot(r.full_name, r.avatar_color, r.avatar_image)}
-                  <div class="rail-mini-info">
-                    <strong>${escapeHtml(r.full_name)}</strong>
-                    <small>${escapeHtml(t('role_class_prefix', { cls: r.grade_class }))} · ${escapeHtml(t('rank_unit_points', { count: r.points || 0 }))} · ${escapeHtml(t('rank_unit_pages', { count: r.pages_read || 0 }))}</small>
-                  </div>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
-          </div>
-        `
-            : ''
-        }
-      `;
+      const featureItems = [];
+      const rightRailHtml = '';
 
       const isMobile = mqMobile.matches;
 
@@ -2263,15 +2214,15 @@ window.RabbitLibrarianView = (() => {
                 </div>
               `
                     : `
-                <table class="roster-table">
+                <table class="roster-table teacher-roster-table">
                   <thead>
                     <tr>
                       <th>${escapeHtml(t('th_student'))}</th>
                       <th>${escapeHtml(t('th_current_book'))}</th>
                       <th>${escapeHtml(t('th_finished'))}</th>
-                      <th>${escapeHtml(t('th_pages'))}</th>
+                      <th>${escapeHtml(t('lib_roster_th_pages_short'))}</th>
                       <th>${escapeHtml(t('th_streak'))}</th>
-                      <th>${escapeHtml(t('th_last_log'))}</th>
+                      <th>${escapeHtml(t('lib_roster_th_last_short'))}</th>
                       <th></th>
                     </tr>
                   </thead>
@@ -2295,7 +2246,7 @@ window.RabbitLibrarianView = (() => {
                               ${
                                 b
                                   ? `
-                                <div style="font-weight:600;font-size:0.88rem;">${escapeHtml(b.title)}</div>
+                                <div style="font-weight:600;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px;">${escapeHtml(b.title)}</div>
                                 <div class="mini-progress">
                                   <div class="progress-meta" style="margin:3px 0;">
                                     <span>${b.current_page}/${b.total_pages}</span>
@@ -2320,16 +2271,16 @@ window.RabbitLibrarianView = (() => {
                                 ${s.stats.streak_days}d
                               </span>
                             </td>
-                            <td style="font-size:0.85rem;color:var(--text-muted);">
+                            <td style="font-size:0.82rem;color:var(--text-muted);">
                               ${s.stats.last_log_date ? escapeHtml(formatDate(s.stats.last_log_date)) : escapeHtml(t('never'))}
                             </td>
                             <td style="text-align:right;white-space:nowrap;">
-                              <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                              <div style="display:inline-flex;gap:6px;flex-wrap:nowrap;">
                                 <button type="button" class="btn btn-primary btn-sm" data-roster-log-student="${s.id}">
-                                  ${svgIcon('bookOpen', 13)} <span>${escapeHtml(t('lib_roster_row_log_btn'))}</span>
+                                  ${escapeHtml(t('t_btn_quick_log_short'))}
                                 </button>
                                 <button type="button" class="btn btn-secondary btn-sm" data-view-student="${s.id}">
-                                  ${escapeHtml(t('btn_view_journal'))}
+                                  ${escapeHtml(t('t_btn_journal_short'))}
                                 </button>
                               </div>
                             </td>
@@ -2648,11 +2599,35 @@ window.RabbitLibrarianView = (() => {
                     });
 
                     return `
-            ${
-              unreviewedFeedCount > 0 && feedStatusFilter !== 'unreviewed'
-                ? `<div style="margin-bottom:10px;"><button type="button" class="badge badge-orange" id="lib-feed-unreviewed-chip" style="border:none;cursor:pointer;padding:6px 12px;">${svgIcon('sparkles', 13)} <span>${escapeHtml(t('lib_feed_unreviewed_pill', { count: unreviewedFeedCount }))}</span></button></div>`
-                : ''
-            }
+            <div class="teacher-corner-tabs" role="tablist" aria-label="Filter status ulasan" style="margin-bottom:12px;">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${feedStatusFilter === 'unreviewed' ? 'true' : 'false'}"
+                class="teacher-corner-tab ${feedStatusFilter === 'unreviewed' ? 'active' : ''}"
+                data-lib-feed-focus="unreviewed"
+              >
+                ${svgIcon('sparkles', 14)} <span>${escapeHtml(t('lib_feed_focus_unreviewed', { count: unreviewedFeedCount }))}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${feedStatusFilter === 'all' ? 'true' : 'false'}"
+                class="teacher-corner-tab ${feedStatusFilter === 'all' ? 'active' : ''}"
+                data-lib-feed-focus="all"
+              >
+                <span>${escapeHtml(t('lib_feed_focus_all', { count: recent_logs.length }))}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${feedStatusFilter === 'reviewed' ? 'true' : 'false'}"
+                class="teacher-corner-tab ${feedStatusFilter === 'reviewed' ? 'active' : ''}"
+                data-lib-feed-focus="reviewed"
+              >
+                <span>${escapeHtml(t('lib_feed_focus_reviewed'))}</span>
+              </button>
+            </div>
             <div class="filter-bar">
               <input id="lib-feed-search" class="input" type="search" placeholder="${escapeHtml(t('feed_filter_search_ph'))}" value="${escapeHtml(feedSearchQuery)}" />
               <select id="lib-feed-role" class="select">
@@ -2667,11 +2642,6 @@ window.RabbitLibrarianView = (() => {
                     (c) => `<option value="${escapeHtml(c)}" ${feedClassFilter === c ? 'selected' : ''}>${escapeHtml(t('filter_class_item', { cls: c }))}</option>`
                   )
                   .join('')}
-              </select>
-              <select id="lib-feed-status" class="select">
-                <option value="all" ${feedStatusFilter === 'all' ? 'selected' : ''}>${escapeHtml(t('feed_filter_all_status'))}</option>
-                <option value="unreviewed" ${feedStatusFilter === 'unreviewed' ? 'selected' : ''}>${escapeHtml(t('feed_filter_unreviewed'))}</option>
-                <option value="reviewed" ${feedStatusFilter === 'reviewed' ? 'selected' : ''}>${escapeHtml(t('feed_filter_reviewed'))}</option>
               </select>
             </div>
 
@@ -3264,52 +3234,82 @@ window.RabbitLibrarianView = (() => {
         }
 
         return `
-          <div class="student-layout">
-            <section style="display:grid;gap:20px;">
-              <div class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_profile_title'))} & ${escapeHtml(t('settings_club_title'))}</h2>
-                ${clubCardBody}
-              </div>
-              ${
-                Number(user.is_demo) === 1
-                  ? `
-                <div class="card card-pad">
-                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
-                  <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
-                  <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
-                </div>
-              `
-                  : ''
-              }
-              <div class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_sec_prompt_title'))}</h2>
-                ${secPromptCardBody}
-              </div>
-              <div class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_excel_title'))}</h2>
-                ${excelPromoteBody}
-              </div>
-            </section>
-            <section style="display:grid;gap:20px;">
-              <div class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_teachers_title'))}</h2>
-                ${teachersBody}
-              </div>
+          <section>
+            <div class="teacher-corner-tabs" role="tablist" aria-label="${escapeHtml(t('tab_settings'))}">
+              <button type="button" role="tab" aria-selected="${settingsSubTab === 'general' ? 'true' : 'false'}" class="teacher-corner-tab ${settingsSubTab === 'general' ? 'active' : ''}" data-lib-set-sub="general">
+                ${svgIcon('school', 14)} <span>${escapeHtml(t('lib_set_sub_general'))}</span>
+              </button>
+              <button type="button" role="tab" aria-selected="${settingsSubTab === 'carts' ? 'true' : 'false'}" class="teacher-corner-tab ${settingsSubTab === 'carts' ? 'active' : ''}" data-lib-set-sub="carts">
+                ${svgIcon('cart', 14)} <span>${escapeHtml(t('lib_set_sub_carts'))}</span>
+              </button>
+              <button type="button" role="tab" aria-selected="${settingsSubTab === 'accounts' ? 'true' : 'false'}" class="teacher-corner-tab ${settingsSubTab === 'accounts' ? 'active' : ''}" data-lib-set-sub="accounts">
+                ${svgIcon('users', 14)} <span>${escapeHtml(t('lib_set_sub_accounts'))}</span>
+              </button>
+              <button type="button" role="tab" aria-selected="${settingsSubTab === 'promote' ? 'true' : 'false'}" class="teacher-corner-tab ${settingsSubTab === 'promote' ? 'active' : ''}" data-lib-set-sub="promote">
+                ${svgIcon('graduation', 14)} <span>${escapeHtml(t('lib_set_sub_promote'))}</span>
+              </button>
+            </div>
+
+            ${
+              settingsSubTab === 'carts'
+                ? `
               <div class="card card-pad">
                 <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_carts_title'))}</h2>
                 ${cartsBody}
               </div>
-              <div class="card card-pad">
-                <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_librarians_title'))}</h2>
-                ${libsBody}
+            `
+                : settingsSubTab === 'accounts'
+                  ? `
+              <div class="student-layout">
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_teachers_title'))}</h2>
+                  ${teachersBody}
+                </div>
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_librarians_title'))}</h2>
+                  ${libsBody}
+                </div>
               </div>
-            </section>
-          </div>
+            `
+                  : settingsSubTab === 'promote'
+                    ? `
+              <div class="student-layout">
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_sec_prompt_title'))}</h2>
+                  ${secPromptCardBody}
+                </div>
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_excel_title'))}</h2>
+                  ${excelPromoteBody}
+                </div>
+              </div>
+            `
+                    : `
+              <div class="student-layout">
+                <div class="card card-pad">
+                  <h2 class="section-title" style="margin-bottom:14px;">${escapeHtml(t('settings_profile_title'))} & ${escapeHtml(t('settings_club_title'))}</h2>
+                  ${clubCardBody}
+                </div>
+                ${
+                  Number(user.is_demo) === 1
+                    ? `
+                  <div class="card card-pad">
+                    <h2 class="section-title" style="margin-bottom:8px;">${escapeHtml(t('settings_demo_title'))}</h2>
+                    <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">${escapeHtml(t('settings_demo_desc'))}</p>
+                    <button type="button" class="btn btn-accent" id="btn-load-demo-nov">${escapeHtml(t('btn_load_demo'))}</button>
+                  </div>
+                `
+                    : ''
+                }
+              </div>
+            `
+            }
+          </section>
         `;
       };
 
       const desktopMainHtml = `
-          <section class="hero-banner">
+          <section class="hero-banner teacher-calm-hero">
             ${renderHeroIllustration()}
             <div>
               <h1>${escapeHtml(t('lib_banner_title', { club: settings.club_name }))}</h1>
@@ -3321,31 +3321,16 @@ window.RabbitLibrarianView = (() => {
                   ? `<button type="button" class="btn btn-accent" id="btn-hero-log-reading">${svgIcon('bookOpen', 16)} <span>${escapeHtml(t('lib_roster_log_clean_btn'))}</span></button>`
                   : `<button type="button" class="btn btn-accent" id="btn-hero-library-visit">${svgIcon('school', 16)} <span>${escapeHtml(t('lib_visit_btn'))}</span></button>`
               }
-              <button type="button" class="btn btn-secondary" id="btn-open-export-xlsx">${svgIcon('download', 15)} <span>${escapeHtml(t('btn_export_excel'))}</span></button>
-              <button type="button" class="btn btn-secondary" id="btn-open-export-csv">${svgIcon('file', 15)} <span>${escapeHtml(t('btn_export_csv'))}</span></button>
+              <button type="button" class="btn btn-secondary" id="btn-open-export-report">${svgIcon('download', 15)} <span>${escapeHtml(t('lib_btn_download_report'))}</span></button>
             </div>
           </section>
 
-          <section class="kpi-grid">
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_club_members'))}</div>
-              <div class="kpi-value">${summary.total_students}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_active_week', { count: summary.active_this_week }))}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_pages_week'))}</div>
-              <div class="kpi-value">${summary.pages_this_week}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_reading_logs', { count: summary.logs_this_week }))}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_books_finished'))}</div>
-              <div class="kpi-value">${summary.books_finished}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_currently_in_progress', { count: summary.books_reading }))}</div>
-            </div>
-            <div class="card kpi-card">
-              <div class="kpi-label">${escapeHtml(t('kpi_club_total_pages'))}</div>
-              <div class="kpi-value">${summary.total_pages_logged}</div>
-              <div class="kpi-sub">${escapeHtml(t('sub_all_recorded'))}</div>
+          <section class="teacher-calm-strip" aria-label="Ringkasan Perpustakaan">
+            <div class="teacher-calm-metrics">
+              <span class="teacher-calm-pill"><strong>${summary.total_students}</strong> Siswa (${summary.active_this_week} aktif mgg ini)</span>
+              <span class="teacher-calm-pill"><strong>${summary.pages_this_week}</strong> Hlm Mgg Ini · <strong>${summary.logs_this_week}</strong> Catatan</span>
+              <span class="teacher-calm-pill"><strong>${summary.books_finished}</strong> Tamat (${summary.books_reading} aktif baca)</span>
+              <span class="teacher-calm-pill"><strong>${summary.total_pages_logged}</strong> Total Hlm</span>
             </div>
           </section>
 
@@ -3363,11 +3348,11 @@ window.RabbitLibrarianView = (() => {
       `;
 
       const libMenuItems = [
-        { id: 'roster', icon: 'users', label: t('m_menu_l_roster'), badge: overview.students.length || null },
-        { id: 'classes', icon: 'school', label: t('m_menu_l_classes'), badge: classDirectory.length || null },
+        { id: 'roster', icon: 'users', label: t('m_menu_l_roster') },
+        { id: 'classes', icon: 'school', label: t('m_menu_l_classes') },
         { id: 'visit', icon: 'calendar', label: t('m_menu_l_visit') },
         { id: 'rankings', icon: 'trophy', label: t('m_menu_l_rankings') },
-        { id: 'carts', icon: 'cart', label: t('m_menu_l_carts'), badge: (settings.carts || []).length || null },
+        { id: 'carts', icon: 'cart', label: t('m_menu_l_carts') },
         { id: 'promote', icon: 'graduation', label: t('m_menu_l_promote') },
         { id: 'export', icon: 'download', label: t('m_menu_l_export') },
         { id: 'settings', icon: 'settings', label: t('m_menu_l_settings') },
@@ -3493,6 +3478,8 @@ window.RabbitLibrarianView = (() => {
         mainHtml,
         rightRailHtml,
         mobileBottomItems,
+        hideAccountNav: true,
+        hideSidebarQuote: true,
       });
 
       const setLibMobileView = (view, sw = null) => {
@@ -3640,8 +3627,14 @@ window.RabbitLibrarianView = (() => {
       root
         .querySelector('#btn-hero-library-visit')
         ?.addEventListener('click', () => openClassLibraryVisitModal(selectedClassName || ''));
-      root.querySelector('#btn-open-export-xlsx')?.addEventListener('click', () => openExportModal('xlsx'));
-      root.querySelector('#btn-open-export-csv')?.addEventListener('click', () => openExportModal('csv'));
+      root.querySelector('#btn-open-export-report')?.addEventListener('click', () => openExportModal('xlsx'));
+      root.querySelectorAll('[data-lib-set-sub]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          settingsSubTab = btn.dataset.libSetSub || 'general';
+          sessionStorage.setItem('rabbit_lib_settings_sub', settingsSubTab);
+          draw();
+        });
+      });
 
       if ((!isMobile && activeTab === 'roster') || (isMobile && mobileView === 'roster')) {
         root.querySelectorAll('[data-roster-log-student]').forEach((btn) => {
@@ -3815,15 +3808,12 @@ window.RabbitLibrarianView = (() => {
           resetLazyCount('librarian_feed');
           draw();
         });
-        root.querySelector('#lib-feed-unreviewed-chip')?.addEventListener('click', () => {
-          feedStatusFilter = 'unreviewed';
-          resetLazyCount('librarian_feed');
-          draw();
-        });
-        root.querySelector('#lib-feed-status')?.addEventListener('change', (e) => {
-          feedStatusFilter = e.target.value;
-          resetLazyCount('librarian_feed');
-          draw();
+        root.querySelectorAll('[data-lib-feed-focus]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            feedStatusFilter = btn.dataset.libFeedFocus || 'all';
+            resetLazyCount('librarian_feed');
+            draw();
+          });
         });
 
         root.querySelectorAll('[data-feed-feedback]').forEach((btn) => {
