@@ -3013,18 +3013,29 @@ window.RabbitUI = (() => {
   }
 
   function renderMobileMenuGrid({ title, items = [] }) {
+    const isTwoCol = items.length === 2 || items.length === 4;
+    const colsCls = isTwoCol
+      ? ' is-cols-2'
+      : items.length === 3 || items.length === 6
+        ? ' is-cols-3'
+        : '';
+    const iconPx = isTwoCol ? 28 : 23;
     return `
       <section class="mobile-menu-section">
-        <div class="mobile-menu-head">
+        ${
+          title
+            ? `<div class="mobile-menu-head">
           <h3 class="mobile-menu-title">${escapeHtml(title)}</h3>
-        </div>
-        <div class="mobile-menu-grid">
+        </div>`
+            : ''
+        }
+        <div class="mobile-menu-grid${colsCls}">
           ${items
             .map(
               (item) => `
             <button type="button" class="m-menu-tile" data-m-tile="${escapeHtml(item.id)}">
               <span class="m-menu-icon-box">
-                ${svgIcon(item.icon || 'book', 23)}
+                ${svgIcon(item.icon || 'book', iconPx)}
                 ${
                   item.badge !== undefined && item.badge !== null && item.badge !== '' && Number(item.badge) > 0
                     ? `<span class="m-menu-badge">${escapeHtml(item.badge)}</span>`
@@ -3038,6 +3049,16 @@ window.RabbitUI = (() => {
             .join('')}
         </div>
       </section>
+    `;
+  }
+
+  function renderMobileFirstStepBanner(text) {
+    if (!text) return '';
+    return `
+      <div class="mobile-first-step-tip" role="note">
+        <span style="flex-shrink:0;margin-top:1px;">${svgIcon('sparkles', 16)}</span>
+        <div>${escapeHtml(text)}</div>
+      </div>
     `;
   }
 
@@ -3251,13 +3272,13 @@ window.RabbitUI = (() => {
         },
         {
           desktopSel: '[data-shell-nav="cart"], [data-shell-nav="students"]',
-          mobileSel: '[data-m-tile="students"]',
+          mobileSel: '[data-m-tile="cart"], [data-m-bottom="students"]',
           title: t('tour_t3_title'),
           desc: t('tour_t3_desc'),
         },
         {
           desktopSel: '[data-shell-nav="wall"], [data-shell-nav="teacher-corner"]',
-          mobileSel: '[data-m-tile="wall"]',
+          mobileSel: '[data-m-bottom="wall"], [data-m-tile="teacher-corner"]',
           title: t('tour_t4_title'),
           desc: t('tour_t4_desc'),
         },
@@ -3279,7 +3300,7 @@ window.RabbitUI = (() => {
         },
         {
           desktopSel: '[data-shell-nav="classes"]',
-          mobileSel: '[data-m-tile="classes"]',
+          mobileSel: '[data-m-bottom="classes"]',
           title: t('tour_l2_title'),
           desc: t('tour_l2_desc'),
         },
@@ -3312,7 +3333,7 @@ window.RabbitUI = (() => {
       },
       {
         desktopSel: '#btn-add-book, [data-shell-nav="journal"]',
-        mobileSel: '[data-m-tile="books"]',
+        mobileSel: '[data-m-bottom="books"]',
         title: t('tour_s2_title'),
         desc: t('tour_s2_desc'),
       },
@@ -4644,6 +4665,7 @@ window.RabbitUI = (() => {
     renderMobileSwitchPill,
     bindMobileSwitchAndSwipe,
     renderMobileMenuGrid,
+    renderMobileFirstStepBanner,
     renderMobileSubpageBar,
     renderMobileQuoteCompact,
     renderMobileSettingsView,

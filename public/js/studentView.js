@@ -43,6 +43,7 @@ window.RabbitStudentView = (() => {
     renderMobileSwitchPill,
     bindMobileSwitchAndSwipe,
     renderMobileMenuGrid,
+    renderMobileFirstStepBanner,
     renderMobileSubpageBar,
     renderMobileQuoteCompact,
     renderMobileSettingsView,
@@ -83,6 +84,7 @@ window.RabbitStudentView = (() => {
     let studentTab = sessionStorage.getItem('rabbit_student_tab') || 'journal';
     if (studentTab === 'clan') studentTab = 'feed';
     let journalSubTab = sessionStorage.getItem('rabbit_student_journal_sub') || 'shelf'; // 'shelf' | 'progress'
+    let mobileBooksSub = 'shelf'; // 'shelf' | 'logs'
     let shelfFilter = 'all';
     let feedQuery = '';
     let feedSourceFilter = 'all';
@@ -1539,26 +1541,36 @@ window.RabbitStudentView = (() => {
       `;
 
       const studentMenuItems = [
-        { id: 'books', icon: 'book', label: t('m_menu_books') },
-        { id: 'logs', icon: 'edit', label: t('m_menu_logs') },
-        { id: 'badges', icon: 'award', label: t('m_menu_badges') },
+        { id: 'progress', icon: 'award', label: t('m_menu_stu_progress') },
         { id: 'rankings', icon: 'trophy', label: t('m_menu_rankings') },
         { id: 'receipt', icon: 'file', label: t('m_menu_receipt') },
-        { id: 'goal', icon: 'target', label: t('m_menu_goal') },
         ...(!isElementaryStudent
           ? [{ id: 'qr-card', icon: 'qrCode', label: t('m_menu_qr') }]
           : [{ id: 'add-book', icon: 'plus', label: t('m_menu_add_book') }]),
       ];
 
+      const activeBook = books.find((b) => b.status === 'reading') || books[0] || null;
+      const activeBookPct = activeBook && activeBook.total_pages
+        ? Math.min(100, Math.round((activeBook.current_page / activeBook.total_pages) * 100))
+        : 0;
+
       const renderStudentMobileMain = () => {
         if (mobileView === 'books') {
           return `
             <div class="mobile-screen-enter">
-              ${renderMobileSubpageBar(t('m_menu_books'))}
-              <div style="margin-bottom:12px;display:flex;justify-content:flex-end;">
+              ${renderMobileSubpageBar(t('m_nav_books_logs'))}
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                <div class="teacher-corner-tabs" role="tablist" style="margin-bottom:0;">
+                  <button type="button" role="tab" aria-selected="${mobileBooksSub === 'shelf' ? 'true' : 'false'}" class="teacher-corner-tab ${mobileBooksSub === 'shelf' ? 'active' : ''}" data-m-stu-books-sub="shelf">
+                    ${escapeHtml(t('m_menu_books'))}
+                  </button>
+                  <button type="button" role="tab" aria-selected="${mobileBooksSub === 'logs' ? 'true' : 'false'}" class="teacher-corner-tab ${mobileBooksSub === 'logs' ? 'active' : ''}" data-m-stu-books-sub="logs">
+                    ${escapeHtml(t('m_menu_logs'))}
+                  </button>
+                </div>
                 <button type="button" class="btn btn-primary btn-sm" id="m-btn-add-book-inline">${svgIcon('plus', 14)} <span>${escapeHtml(t('btn_add_book'))}</span></button>
               </div>
-              ${renderShelfSectionHtml()}
+              ${mobileBooksSub === 'logs' ? renderLogsSectionHtml() : renderShelfSectionHtml()}
             </div>
           `;
         }
@@ -1567,6 +1579,23 @@ window.RabbitStudentView = (() => {
             <div class="mobile-screen-enter">
               ${renderMobileSubpageBar(t('m_menu_logs'))}
               ${renderLogsSectionHtml()}
+            </div>
+          `;
+        }
+        if (mobileView === 'progress') {
+          return `
+            <div class="mobile-screen-enter" style="display:grid;gap:14px;">
+              ${renderMobileSubpageBar(t('m_menu_stu_progress'))}
+              ${renderReadingTargetsPanel({
+                title: t('target_panel_title'),
+                subtitle: t('target_panel_sub'),
+                targets: state.personal_targets || state.user || user,
+                stats,
+                editButtonId: 'btn-edit-goal-panel',
+                classTarget: state.class_target || null,
+              })}
+              ${habitCardHtml}
+              ${badgesSectionHtml}
             </div>
           `;
         }
@@ -1674,19 +1703,35 @@ window.RabbitStudentView = (() => {
                 <div class="${slideCls}">
                   <section class="card mobile-hub-summary">
                     <div class="mobile-hub-top">
-                      <div>
+                      <div style="min-width:0;">
                         <div class="mobile-hub-title">${escapeHtml(t('student_greeting', { name: user.full_name.split(' ')[0] }))}</div>
-                        <div class="mobile-hub-sub">${escapeHtml(roleText)} · ${pagesThisMonth}/${monthlyGoal} ${escapeHtml(t('unit_pages'))} (${monthlyPct}%) · <strong>${escapeHtml(t('rank_unit_points', { count: stats.points || 0 }))}</strong></div>
+                        <div class="mobile-hub-sub">${escapeHtml(roleText)} · ${pagesThisMonth}/${monthlyGoal} ${escapeHtml(t('unit_pages'))} · <strong>${escapeHtml(t('rank_unit_points', { count: stats.points || 0 }))}</strong></div>
                       </div>
-                      <button type="button" class="btn btn-secondary btn-sm" id="m-btn-add-book-inline">${svgIcon('plus', 13)} <span>${escapeHtml(t('m_menu_add_book'))}</span></button>
+                      ${
+                        activeBook
+                          ? `<button type="button" class="btn btn-secondary btn-sm" id="m-stu-quick-log">${svgIcon('bookOpen', 13)} <span>${escapeHtml(t('m_stu_log_page_btn'))}</span></button>`
+                          : `<button type="button" class="btn btn-secondary btn-sm" id="m-btn-add-book-inline">${svgIcon('plus', 13)} <span>${escapeHtml(t('m_menu_add_book'))}</span></button>`
+                      }
                     </div>
-                    <div class="progress-track" style="height:6px;margin-bottom:10px;"><div class="progress-fill" style="width:${monthlyPct}%"></div></div>
+                    ${
+                      activeBook
+                        ? `<div class="mobile-active-book-pill">
+                             <span class="mobile-active-book-title">📖 ${escapeHtml(t('m_stu_reading_now', { title: activeBook.title }))}</span>
+                             <span style="flex-shrink:0;font-weight:700;">${activeBookPct}%</span>
+                           </div>`
+                        : `<div class="progress-track" style="height:6px;margin-bottom:10px;"><div class="progress-fill" style="width:${monthlyPct}%"></div></div>`
+                    }
                     <div class="mobile-hub-stats">
                       <button type="button" class="mobile-hub-stat" data-m-kpi="streak"><strong>${stats.streak_days} ${escapeHtml(streakUnit)}</strong><span>${escapeHtml(t('kpi_streak'))}</span></button>
                       <button type="button" class="mobile-hub-stat" data-m-kpi="finished"><strong>${stats.books_finished}</strong><span>${escapeHtml(t('kpi_books_finished'))}</span></button>
                       <button type="button" class="mobile-hub-stat" data-m-kpi="pages"><strong>${stats.total_pages_logged}</strong><span>${escapeHtml(t('kpi_total_pages'))}</span></button>
                     </div>
                   </section>
+                  ${
+                    logs.length === 0
+                      ? renderMobileFirstStepBanner(books.length === 0 ? t('m_tip_stu_no_book') : t('m_tip_stu_first_log'))
+                      : ''
+                  }
                   ${renderMobileMenuGrid({ title: t('m_menu_title'), items: studentMenuItems })}
                   ${renderMobileQuoteCompact()}
                 </div>
@@ -1699,7 +1744,7 @@ window.RabbitStudentView = (() => {
       const mainHtml = isMobile ? renderStudentMobileMain() : desktopMainHtml;
       const mobileBottomItems = [
         { id: 'home', icon: 'home', label: t('m_nav_home'), active: mobileView === 'hub' && mobileSwitch === 'literasi' },
-        { id: 'books', icon: 'book', label: t('m_nav_books'), active: mobileView === 'books' },
+        { id: 'books', icon: 'book', label: t('m_nav_books_logs'), active: mobileView === 'books' || mobileView === 'logs' },
         { id: 'fab-log', icon: 'plus', label: t('m_fab_log'), isFab: true },
         { id: 'aktivitas', icon: 'school', label: t('m_nav_activity'), active: (mobileView === 'hub' && mobileSwitch === 'aktivitas') || mobileView === 'rankings' },
         { id: 'settings', icon: 'settings', label: t('m_nav_settings'), active: mobileView === 'settings' },
@@ -1792,24 +1837,35 @@ window.RabbitStudentView = (() => {
         bindCollapseCards(root, collapseState);
         root.querySelector('#m-btn-back-home')?.addEventListener('click', () => setStudentMobileView('hub'));
         root.querySelector('#m-btn-add-book-inline')?.addEventListener('click', () => openBookModal());
+        root.querySelector('#m-stu-quick-log')?.addEventListener('click', () => {
+          if (activeBook) openLogModal(activeBook.id);
+          else openLogModal();
+        });
+        root.querySelectorAll('[data-m-stu-books-sub]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            mobileBooksSub = btn.dataset.mStuBooksSub === 'logs' ? 'logs' : 'shelf';
+            draw();
+          });
+        });
         root.querySelectorAll('[data-m-kpi]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const kpi = btn.dataset.mKpi;
-            if (kpi === 'streak') {
-              collapseState.m_stu_habit = true;
-              return setStudentMobileView('badges');
-            }
+            if (kpi === 'streak') return setStudentMobileView('progress');
             if (kpi === 'finished') {
               shelfFilter = 'finished';
+              mobileBooksSub = 'shelf';
               return setStudentMobileView('books');
             }
-            if (kpi === 'pages') return setStudentMobileView('logs');
+            if (kpi === 'pages') {
+              mobileBooksSub = 'logs';
+              return setStudentMobileView('books');
+            }
           });
         });
         root.querySelectorAll('[data-m-tile]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const tileId = btn.dataset.mTile;
-            if (tileId === 'books' || tileId === 'logs' || tileId === 'badges' || tileId === 'rankings') {
+            if (tileId === 'books' || tileId === 'logs' || tileId === 'badges' || tileId === 'rankings' || tileId === 'progress') {
               setStudentMobileView(tileId);
             } else if (tileId === 'receipt') {
               window.RabbitReceipts.openReceiptModal({

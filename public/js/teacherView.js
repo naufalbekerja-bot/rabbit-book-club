@@ -42,6 +42,7 @@ window.RabbitTeacherView = (() => {
     renderMobileSwitchPill,
     bindMobileSwitchAndSwipe,
     renderMobileMenuGrid,
+    renderMobileFirstStepBanner,
     renderMobileSubpageBar,
     renderMobileQuoteCompact,
     renderMobileSettingsView,
@@ -2414,17 +2415,21 @@ window.RabbitTeacherView = (() => {
       const teacherMenuItems = [
         { id: 'checkin', icon: 'edit', label: t('m_menu_t_checkin') },
         { id: 'selasa', icon: 'megaphone', label: t('m_menu_t_selasa') },
-        { id: 'students', icon: 'users', label: t('m_menu_t_students') },
         { id: 'parent-reports', icon: 'file', label: t('m_menu_t_parent_reports'), badge: parentReportsToday > 0 ? parentReportsToday : null },
         { id: 'cart', icon: 'cart', label: t('m_menu_t_cart') },
-        { id: 'wall', icon: 'trophy', label: t('m_menu_t_wall') },
-        { id: 'my-reading', icon: 'award', label: t('m_menu_t_my_reading') },
         { id: 'class-target', icon: 'target', label: t('target_class_edit_btn') },
-        { id: 'teacher-feed', icon: 'message', label: t('m_menu_t_feed') },
-        { id: 'receipt', icon: 'file', label: t('m_menu_t_receipt') },
+        { id: 'teacher-corner', icon: 'award', label: t('t_tab_teacher_corner') },
       ];
 
       const renderTeacherMobileMain = () => {
+        if (mobileView === 'teacher-corner') {
+          return `
+            <div class="mobile-screen-enter">
+              ${renderMobileSubpageBar(t('t_tab_teacher_corner'))}
+              ${renderTeacherCornerSectionHtml()}
+            </div>
+          `;
+        }
         if (mobileView === 'checkin') {
           return `
             <div class="mobile-screen-enter">
@@ -2568,14 +2573,19 @@ window.RabbitTeacherView = (() => {
                           ${summary.my_class_rank ? ` · #${summary.my_class_rank}` : ''}
                         </div>
                       </div>
-                      <button type="button" class="btn btn-accent btn-sm" id="m-t-quick-session">${svgIcon('megaphone', 13)} <span>Selter</span></button>
+                      <button type="button" class="btn btn-accent btn-sm" id="m-t-quick-session">${svgIcon('megaphone', 13)} <span>${escapeHtml(t('m_t_btn_readaloud'))}</span></button>
                     </div>
                     <div class="mobile-hub-stats">
                       <button type="button" class="mobile-hub-stat" data-m-kpi="students"><strong>${summary.total_students}</strong><span>${escapeHtml(t('nav_students_short'))}</span></button>
                       <button type="button" class="mobile-hub-stat" data-m-kpi="checkin"><strong>${summary.logged_today_count}</strong><span>${escapeHtml(t('m_today_badge'))}</span></button>
-                      <button type="button" class="mobile-hub-stat" data-m-kpi="my-reading"><strong>${myStats.total_pages_logged}</strong><span>${escapeHtml(t('m_menu_t_my_reading'))}</span></button>
+                      <button type="button" class="mobile-hub-stat" data-m-kpi="teacher-corner"><strong>${myStats.total_pages_logged}</strong><span>${escapeHtml(t('m_menu_t_my_reading'))}</span></button>
                     </div>
                   </section>
+                  ${
+                    sessions.length === 0 && summary.logged_today_count === 0
+                      ? renderMobileFirstStepBanner(t('m_tip_t_first'))
+                      : ''
+                  }
                   ${renderMobileMenuGrid({ title: t('m_menu_title'), items: teacherMenuItems })}
                   ${renderMobileQuoteCompact()}
                 </div>
@@ -2684,7 +2694,9 @@ window.RabbitTeacherView = (() => {
         root.querySelectorAll('[data-m-kpi]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const kpi = btn.dataset.mKpi;
-            if (kpi === 'students' || kpi === 'checkin' || kpi === 'my-reading') setTeacherMobileView(kpi);
+            if (kpi === 'students' || kpi === 'checkin' || kpi === 'my-reading' || kpi === 'teacher-corner') {
+              setTeacherMobileView(kpi);
+            }
           });
         });
         root.querySelectorAll('[data-m-tile]').forEach((btn) => {
@@ -2818,7 +2830,7 @@ window.RabbitTeacherView = (() => {
 
       if (
         (!isMobile && activeTab === 'teacher-corner' && teacherCornerSubTab === 'reading') ||
-        (isMobile && mobileView === 'my-reading')
+        (isMobile && (mobileView === 'my-reading' || (mobileView === 'teacher-corner' && teacherCornerSubTab === 'reading')))
       ) {
         root.querySelector('#btn-t-log-personal')?.addEventListener('click', () => openPersonalLogModal());
         root.querySelector('#t-mylog-filter')?.addEventListener('change', (e) => {
@@ -2905,7 +2917,7 @@ window.RabbitTeacherView = (() => {
 
       if (
         (!isMobile && activeTab === 'teacher-corner' && teacherCornerSubTab === 'feed') ||
-        (isMobile && (mobileView === 'teacher-feed' || (mobileView === 'hub' && mobileSwitch === 'aktivitas')))
+        (isMobile && (mobileView === 'teacher-feed' || (mobileView === 'teacher-corner' && teacherCornerSubTab === 'feed') || (mobileView === 'hub' && mobileSwitch === 'aktivitas')))
       ) {
         root.querySelectorAll('[data-wall-period]').forEach((btn) => {
           btn.addEventListener('click', async () => {

@@ -37,6 +37,7 @@ window.RabbitLibrarianView = (() => {
     renderMobileSwitchPill,
     bindMobileSwitchAndSwipe,
     renderMobileMenuGrid,
+    renderMobileFirstStepBanner,
     renderMobileSubpageBar,
     renderMobileQuoteCompact,
     renderMobileSettingsView,
@@ -3349,13 +3350,11 @@ window.RabbitLibrarianView = (() => {
 
       const libMenuItems = [
         { id: 'roster', icon: 'users', label: t('m_menu_l_roster') },
-        { id: 'classes', icon: 'school', label: t('m_menu_l_classes') },
         { id: 'visit', icon: 'calendar', label: t('m_menu_l_visit') },
         { id: 'rankings', icon: 'trophy', label: t('m_menu_l_rankings') },
         { id: 'carts', icon: 'cart', label: t('m_menu_l_carts') },
         { id: 'promote', icon: 'graduation', label: t('m_menu_l_promote') },
         { id: 'export', icon: 'download', label: t('m_menu_l_export') },
-        { id: 'settings', icon: 'settings', label: t('m_menu_l_settings') },
       ];
 
       const renderLibMobileMain = () => {
@@ -3449,8 +3448,12 @@ window.RabbitLibrarianView = (() => {
                       <button type="button" class="mobile-hub-stat" data-m-kpi="rankings"><strong>${summary.pages_this_week}</strong><span>Hal/Mgg</span></button>
                     </div>
                   </section>
+                  ${
+                    (recent_logs || []).length === 0
+                      ? renderMobileFirstStepBanner(t('m_tip_lib_first'))
+                      : ''
+                  }
                   ${renderMobileMenuGrid({ title: t('m_menu_title'), items: libMenuItems })}
-                  ${renderMobileQuoteCompact()}
                 </div>
               `
             }
